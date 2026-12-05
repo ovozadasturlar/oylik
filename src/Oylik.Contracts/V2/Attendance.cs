@@ -12,6 +12,12 @@ public enum DayStatus
     Off = 4,
     Excused = 5,
     OpenNoOut = 6,
+    /// <summary>Hozir ichkarida (bugun, Keldi bor, Ketdi yo'q).</summary>
+    Inside = 7,
+    /// <summary>Jadvalli: kechikib kelgan (H12 sariq).</summary>
+    Late = 8,
+    /// <summary>Jadvalli: smena hali boshlanmagan (bugun).</summary>
+    NotStarted = 9,
 }
 
 public sealed record AttendanceMonthDto(int Year, int Month, DateOnly From, DateOnly To, IReadOnlyList<AttendanceEmployeeDto> Employees);
@@ -64,6 +70,6 @@ public sealed record PendingEventDto(EventV2Dto Event, Guid EmployeeId, string F
 /// <summary>A11: qo'lda voqea (audit bilan). Yopiq oyga ham yoziladi (davomat), oylik hisobi H10 bo'yicha muzlagan.</summary>
 public sealed record CreateManualEventRequest(Guid EmployeeId, AttendanceType Type, DateTimeOffset OccurredAt, string? Note = null);
 
-public sealed record AuditEntryDto(Guid Id, DateTimeOffset At, string? UserLogin, string? Machine, string Action, Guid? EmployeeId, string? Target, string? OldValue, string? NewValue);
+public sealed record AuditEntryDto(long Id, DateTimeOffset At, string? UserLogin, string? Machine, string Action, Guid? EmployeeId, string? Target, string? OldValue, string? NewValue);
 
 public sealed record AuditPageDto(IReadOnlyList<AuditEntryDto> Items, string? Next);
