@@ -1,0 +1,279 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Oylik.Contracts;
+using Oylik.Contracts.V2;
+using UserRole = Oylik.Contracts.V2.UserRole;
+
+namespace Oylik.Server.Tests.V2;
+
+/// <summary>
+/// B1.4 (docs/api-v2.md §4–5): xodimlar (tabel, ochiq oy, tarix, rowVersion), Staff ↔ v1 snapshot (telefon/agent/eski desktop),
+/// jadvallar va biriktirish (H10, H14), kun istisnolari, sozlamalar, davomat (A1–A11, H12), audit sahifalash, yuz.
+/// </summary>
+public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
+{
+    private readonly TestServer _server = new();
+    private HttpClient _admin = null!;
+    private HttpClient _bux = null!;
+    private HttpClient _rahbar = null!;
+    private HttpClient _qorovul = null!;
+    private HttpClient _desktopKey = null!;
+    private Guid _installation;
+
+    // FakeClock: 2026-10-12 (dushanba) 08:00 +05
+    private static DateTimeOffset At(int day, int hour, int minute = 0) => new(2026, 10, day, hour, minute, 0, TimeSpan.FromHours(5));
+
+    public async Task InitializeAsync()
+    {
+        var (desktop, id, apiKey, password) = await _server.RegisterV2Async();
+        _desktopKey = desktop;
+        _installation = id;
+        (_admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        foreach (var (login, role) in new[] { ("bux", UserRole.Buxgalter), ("rahbar", UserRole.Rahbar), ("qorovul", UserRole.Qorovul) })
+            (await _admin.PostAsJsonAsync(ApiV2.Routes.Users, new CreateUserRequest(login, login, role, "parol-123"), Api.Json)).EnsureSuccessStatusCode();
+        (_bux, _) = await _server.LoginV2Async(apiKey, "bux", "parol-123");
+        (_rahbar, _) = await _server.LoginV2Async(apiKey, "rahbar", "parol-123");
+        (_qorovul, _) = await _server.LoginV2Async(apiKey, "qorovul", "parol-123");
+    }
+
+    public Task DisposeAsync()
+    {
+        _server.Dispose();
+        return Task.CompletedTask;
+    }
+
+    private static async Task<T> Ok<T>(HttpResponseMessage res)
+    {
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+        return (await res.Content.ReadFromJsonAsync<T>(Api.Json))!;
+    }
+
+    private static async Task<ProblemDto> ProblemAsync(HttpResponseMessage res, HttpStatusCode status, string code)
+    {
+        res.StatusCode.Should().Be(status, await res.Content.ReadAsStringAsync());
+        var problem = (await res.Content.ReadFromJsonAsync<ProblemDto>(Api.Json))!;
+        problem.Code.Should().Be(code);
+        return problem;
+    }
+
+    private async Task<EmployeeV2Dto> CreateAsync(string name, CalcMode mode = CalcMode.Daily, long salary = 6_000_000, string? tabel = null) =>
+        await Ok<EmployeeV2Dto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest(name, CalcMode: mode, MonthlySalary: salary, TabelNo: tabel), Api.Json));
+
+    private async Task<List<EmployeeDto>> PhoneEmployeesAsync()
+    {
+        var (phone, _) = await _server.PairAsync(_desktopKey, _installation);
+        return (await phone.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!;
+    }
+
+    private async Task<EventV2Dto> ManualAsync(Guid employeeId, AttendanceType type, DateTimeOffset at, string? note = "qo'lda") =>
+        await Ok<EventV2Dto>(await _bux.PostAsJsonAsync(ApiV2.Routes.AttendanceEvents, new CreateManualEventRequest(employeeId, type, at, note), Api.Json));
+
+    [Fact]
+    public async Task Employees_get_tabels_join_open_period_and_reach_phones()
+    {
+        var period = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        var nodir = await CreateAsync("Нодир");
+        var gayrat = await CreateAsync("Гайрат");
+        nodir.TabelNo.Should().Be("1");
+        gayrat.TabelNo.Should().Be("2");
+        nodir.DailyRate.Should().Be(200_000);
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Бекзод", TabelNo: "2"), Api.Json),
+            HttpStatusCode.Conflict, ProblemCodes.Validation);
+        await ProblemAsync(await _rahbar.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Бекзод"), Api.Json),
+            HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+        await ProblemAsync(await _qorovul.GetAsync(ApiV2.Routes.Employees), HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+
+        // Yangi xodim ochiq oyga ham (kun 0 dan)
+        var page = await _bux.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id), Api.Json);
+        page!.Lines.Select(l => l.FullName).Should().BeEquivalentTo(["Нодир", "Гайрат"]);
+
+        // Telefon (v1) ko'radi; ism o'zgarsa — telefonga ham
+        (await PhoneEmployeesAsync()).Select(e => (e.FullName, e.TabelNo)).Should().BeEquivalentTo([("Нодир", "1"), ("Гайрат", "2")]);
+        var renamed = await Ok<EmployeeV2Dto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id), new UpdateEmployeeRequest(FullName: "Нодир ака", RowVersion: nodir.RowVersion), Api.Json));
+        await ProblemAsync(await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id), new UpdateEmployeeRequest(Note: "x", RowVersion: nodir.RowVersion), Api.Json),
+            HttpStatusCode.Conflict, ProblemCodes.RowConflict);
+        (await PhoneEmployeesAsync()).Should().Contain(e => e.Id == nodir.Id && e.FullName == "Нодир ака");
+
+        // Tarixsiz — o'chiriladi (telefonda nofaol iz); tarixli — 409, faqat nofaol
+        (await _bux.DeleteAsync(ApiV2.Routes.Employee(gayrat.Id))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await PhoneEmployeesAsync()).Should().Contain(e => e.Id == gayrat.Id && !e.IsActive);
+        (await _bux.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id), Api.Json))!.Lines.Should().ContainSingle();
+        await ManualAsync(nodir.Id, AttendanceType.In, At(12, 8));
+        var withHistory = (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Single();
+        withHistory.HasHistory.Should().BeTrue();
+        await ProblemAsync(await _bux.DeleteAsync(ApiV2.Routes.Employee(nodir.Id)), HttpStatusCode.Conflict, ProblemCodes.EmployeeHasHistory);
+        var inactive = await Ok<EmployeeV2Dto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id), new UpdateEmployeeRequest(IsActive: false, RowVersion: withHistory.RowVersion), Api.Json));
+        inactive.IsActive.Should().BeFalse();
+        (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Should().BeEmpty();
+        (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true", Api.Json))!.Should().ContainSingle();
+        renamed.FullName.Should().Be("Нодир ака");
+    }
+
+    [Fact]
+    public async Task Legacy_v1_put_creates_staff_and_open_period_line()
+    {
+        var period = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        var id = Guid.NewGuid();
+        await TestServer.PutEmployeesAsync(_desktopKey, new EmployeeDto(id, "Жамшид", null, true, DateTimeOffset.UtcNow, TabelNo: "42"));
+        var staff = (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Single();
+        staff.Should().Match<EmployeeV2Dto>(e => e.Id == id && e.FullName == "Жамшид" && e.TabelNo == "42" && e.MonthlySalary == 0);
+        (await _bux.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id), Api.Json))!.Lines.Should().ContainSingle(l => l.EmployeeId == id);
+
+        await TestServer.PutEmployeesAsync(_desktopKey, new EmployeeDto(id, "Жамшид ака", null, false, DateTimeOffset.UtcNow, TabelNo: "42"));
+        (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true", Api.Json))!.Single()
+            .Should().Match<EmployeeV2Dto>(e => e.FullName == "Жамшид ака" && !e.IsActive);
+    }
+
+    [Fact]
+    public async Task Schedules_assignment_overrides_drive_schedule_lines_and_phone_limit()
+    {
+        var period = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        var schedules = (await _bux.GetFromJsonAsync<List<ScheduleDto>>(ApiV2.Routes.Schedules, Api.Json))!;
+        schedules.Should().HaveCount(3, "yangi o'rnatma seed'i");
+        schedules[0].WeekDays.Should().Equal(1, 2, 3, 4, 5, 6);
+
+        var created = await Ok<ScheduleDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Schedules,
+            new SaveScheduleRequest("Du–Ju 09:00", ScheduleKind.Weekly, "09:00", 9 * 60, 60, [1, 2, 3, 4, 5]), Api.Json));
+        created.Should().Match<ScheduleDto>(s => s.Start == "09:00" && s.WeekDays.SequenceEqual(new[] { 1, 2, 3, 4, 5 }) && !s.InUse);
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.Schedules, new SaveScheduleRequest("x", ScheduleKind.Weekly, "09:00", 10, 0, [1]), Api.Json),
+            HttpStatusCode.BadRequest, ProblemCodes.Validation);
+
+        var bekzod = await CreateAsync("Бекзод", CalcMode.Schedule, 8_000_000);
+        await Ok<EmployeeV2Dto>(await _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeSchedule(bekzod.Id), new AssignScheduleRequest(created.Id, new DateOnly(2026, 10, 1)), Api.Json));
+        (await PhoneEmployeesAsync()).Single(e => e.Id == bekzod.Id).MaxShiftMinutes.Should().Be(9 * 60 + (int)Api.ShiftPairingSlack.TotalMinutes, "H14");
+        await ProblemAsync(await _bux.DeleteAsync(ApiV2.Routes.Schedule(created.Id)), HttpStatusCode.Conflict, ProblemCodes.Validation);
+
+        // Bugun ishladi (09:00–18:00) → jadvalli qator (H10) jonli; reja: oktyabrda 22 ish kuni × 8 soat
+        await ManualAsync(bekzod.Id, AttendanceType.In, At(12, 9));
+        await ManualAsync(bekzod.Id, AttendanceType.Out, At(12, 18));
+        _server.Clock.Now = At(12, 19);
+        var line = (await _bux.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id), Api.Json))!.Lines.Single();
+        line.Should().Match<PayrollLineDto>(l => l.CalcMode == CalcMode.Schedule && l.WorkedMinutes == 8 * 60 && l.HourlyRate == 45_455 && l.Total == 363_636);
+
+        // Shablon o'zgardi (10 soat) → telefon chegarasi va qator qayta hisoblanadi; eski rowVersion — 409
+        var fresh = (await _bux.GetFromJsonAsync<List<ScheduleDto>>(ApiV2.Routes.Schedules, Api.Json))!.Single(s => s.Id == created.Id);
+        fresh.InUse.Should().BeTrue();
+        await Ok<ScheduleDto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Schedule(created.Id),
+            new SaveScheduleRequest("Du–Ju 09:00", ScheduleKind.Weekly, "09:00", 10 * 60, 60, [1, 2, 3, 4, 5], RowVersion: fresh.RowVersion), Api.Json));
+        await ProblemAsync(await _bux.PatchAsJsonAsync(ApiV2.Routes.Schedule(created.Id),
+            new SaveScheduleRequest("x", ScheduleKind.Weekly, "09:00", 60, 0, [1], RowVersion: fresh.RowVersion), Api.Json), HttpStatusCode.Conflict, ProblemCodes.RowConflict);
+        (await PhoneEmployeesAsync()).Single(e => e.Id == bekzod.Id).MaxShiftMinutes.Should().Be(10 * 60 + (int)Api.ShiftPairingSlack.TotalMinutes);
+
+        // Kun istisnosi: izoh majburiy; sababli kun (to'lanadigan) → holat Excused
+        await ProblemAsync(await _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 13)), new DayOverrideRequest(DayOverrideKind.Excused, Paid: true), Api.Json),
+            HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        (await _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 13)), new DayOverrideRequest(DayOverrideKind.Excused, Paid: true, Note: "kasal"), Api.Json))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 14)), new DayOverrideRequest(DayOverrideKind.Off, Note: "dam"), Api.Json))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var month = (await _rahbar.GetFromJsonAsync<AttendanceMonthDto>(ApiV2.Routes.Attendance + "?year=2026&month=10", Api.Json))!;
+        var days = month.Employees.Single().Days;
+        days.Single(d => d.Date.Day == 12).Should().Be(new AttendanceDayDto(new DateOnly(2026, 10, 12), DayStatus.Partial, 480, null, "09:00–19:00", true, false),
+            "10 soatlik smenada 8 soat (9 rejadan 89 %) — sariq");
+        days.Single(d => d.Date.Day == 13).Status.Should().Be(DayStatus.Excused);
+        days.Single(d => d.Date.Day == 14).Status.Should().Be(DayStatus.Off);
+        days.Single(d => d.Date.Day == 15).Status.Should().Be(DayStatus.None, "kelajak — boshlanmagan");
+        days.Single(d => d.Date.Day == 11).Status.Should().Be(DayStatus.Off, "yakshanba");
+        (await _bux.DeleteAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 14)))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "izohsiz");
+        (await _bux.DeleteAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 14)) + "?note=xato")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task Manual_events_today_pending_void_and_phone_sync()
+    {
+        var olim = await CreateAsync("Олим ака");
+        var sanjar = await CreateAsync("Санжар");
+        var sardor = await CreateAsync("Сардор");
+        var nodir = await CreateAsync("Нодир");
+        _server.Clock.Now = At(12, 15);
+
+        await ManualAsync(olim.Id, AttendanceType.In, At(12, 8));                // ichkarida
+        await ManualAsync(sanjar.Id, AttendanceType.In, At(12, 7));
+        await ManualAsync(sanjar.Id, AttendanceType.Out, At(12, 12, 30));       // ketdi
+        await ManualAsync(sardor.Id, AttendanceType.In, At(10, 8));             // 10-okt: ketdi yo'q → tasdiqlash kerak
+        var orphan = await ManualAsync(nodir.Id, AttendanceType.Out, At(11, 18), "eshik"); // yetim Out
+
+        var today = (await _qorovul.GetFromJsonAsync<TodayDto>(ApiV2.Routes.AttendanceToday, Api.Json))!;
+        today.Inside.Should().ContainSingle(x => x.EmployeeId == olim.Id && x.Since == At(12, 8));
+        today.Left.Should().ContainSingle(x => x.EmployeeId == sanjar.Id && x.Minutes == 330);
+        today.Absent.Select(x => x.FullName).Should().BeEquivalentTo(["Сардор", "Нодир"]);
+        await ProblemAsync(await _qorovul.GetAsync(ApiV2.Routes.Attendance + "?year=2026&month=10"), HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+        await ProblemAsync(await _qorovul.PostAsJsonAsync(ApiV2.Routes.AttendanceEvents, new CreateManualEventRequest(olim.Id, AttendanceType.Out, At(12, 15)), Api.Json),
+            HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+
+        var pending = (await _bux.GetFromJsonAsync<List<PendingEventDto>>(ApiV2.Routes.AttendancePending, Api.Json))!;
+        pending.Select(p => (p.FullName, p.Kind)).Should().BeEquivalentTo([("Сардор", PendingKind.OpenNoOut), ("Нодир", PendingKind.OrphanOut)]);
+        pending.Single(p => p.Kind == PendingKind.OrphanOut).Event.Should().Match<EventV2Dto>(e => e.Source == "qo'lda" && e.IsManual && e.Note == "eshik");
+
+        // Bekor qilish: sabab majburiy; takror — 409; tasdiqlash ro'yxatidan chiqadi; kun tafsilotida bekor qilingan ko'rinadi
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.VoidEvent(orphan.Id), new VoidEventRequest(" "), Api.Json), HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        (await Ok<EventV2Dto>(await _bux.PostAsJsonAsync(ApiV2.Routes.VoidEvent(orphan.Id), new VoidEventRequest("xato bosilgan"), Api.Json))).IsVoided.Should().BeTrue();
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.VoidEvent(orphan.Id), new VoidEventRequest("yana"), Api.Json), HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        (await _bux.GetFromJsonAsync<List<PendingEventDto>>(ApiV2.Routes.AttendancePending, Api.Json))!.Should().ContainSingle(p => p.FullName == "Сардор");
+        var detail = (await _rahbar.GetFromJsonAsync<DayDetailDto>($"{ApiV2.Routes.AttendanceDay}?employeeId={nodir.Id}&date=2026-10-11", Api.Json))!;
+        detail.Events.Should().ContainSingle(e => e.IsVoided && e.VoidReason == "xato bosilgan");
+        var sanjarDay = (await _rahbar.GetFromJsonAsync<DayDetailDto>($"{ApiV2.Routes.AttendanceDay}?employeeId={sanjar.Id}&date=2026-10-12", Api.Json))!;
+        sanjarDay.Should().Match<DayDetailDto>(d => d.Events.Count == 2 && d.Pairs.Count == 1 && d.WorkedMinutes == 330);
+
+        // Telefon (v1 sinceSeq) qo'lda voqealarni va bekor qilishni ko'radi
+        var (phone, _) = await _server.PairAsync(_desktopKey, _installation);
+        var events = (await phone.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0", Api.Json))!;
+        events.Events.Should().HaveCount(5).And.ContainSingle(e => e.Id == orphan.Id && e.IsVoided);
+
+        // Audit: qo'lda va bekor qilish, kim — bux
+        var audit = (await _bux.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?employeeId={nodir.Id}", Api.Json))!;
+        audit.Items.Select(a => a.Action).Should().Contain(["AttendanceEvent.Added", "AttendanceEvent.Voided"]);
+        audit.Items.Should().OnlyContain(a => a.UserLogin == "bux" || a.Action.StartsWith("Employee"));
+    }
+
+    [Fact]
+    public async Task Settings_branches_audit_paging_and_face()
+    {
+        var settings = (await _rahbar.GetFromJsonAsync<SettingsDto>(ApiV2.Routes.Settings, Api.Json))!;
+        settings.Should().Match<SettingsDto>(s => s.CompanyName == "Korxona" && s.DaysInMonth == 30 && s.Policy.GraceMinutes == 5 && s.Policy.OvertimeMode == OvertimeMode.None);
+        await ProblemAsync(await _bux.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(DaysInMonth: 26, RowVersion: settings.RowVersion), Api.Json),
+            HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+        var updated = await Ok<SettingsDto>(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings,
+            new UpdateSettingsRequest(DaysInMonth: 26, Policy: new SettingsPolicyDto(10, OvertimeMode.Coefficient, 1.5m), RowVersion: settings.RowVersion), Api.Json));
+        updated.Should().Match<SettingsDto>(s => s.DaysInMonth == 26 && s.Policy.OvertimeMode == OvertimeMode.Coefficient && s.Policy.OvertimeCoefficient == 1.5m);
+        await ProblemAsync(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(HoursPerDay: 9, RowVersion: settings.RowVersion), Api.Json),
+            HttpStatusCode.Conflict, ProblemCodes.RowConflict);
+        (await CreateAsync("Алишер", salary: 2_600_000)).DailyRate.Should().Be(100_000, "R1: ÷ 26");
+
+        // Tarmoqlar
+        var branch = await Ok<BranchDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Branches, new CreateBranchRequest("3-sex"), Api.Json));
+        branch.SortOrder.Should().Be(3);
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.Branches, new CreateBranchRequest("3-SEX"), Api.Json), HttpStatusCode.Conflict, ProblemCodes.Validation);
+        (await Ok<BranchDto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Branch(branch.Id), new UpdateBranchRequest(Name: "Sex 3", RowVersion: branch.RowVersion), Api.Json)))
+            .Name.Should().Be("Sex 3");
+
+        // Audit sahifalash: eng yangisidan, kursor bilan to'liq aylanadi, takrorsiz
+        var seen = new List<AuditEntryDto>();
+        string? next = null;
+        do
+        {
+            var page = (await _admin.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?limit=3{(next is null ? "" : "&after=" + next)}", Api.Json))!;
+            page.Items.Count.Should().BeLessThanOrEqualTo(3);
+            seen.AddRange(page.Items);
+            next = page.Next;
+        } while (next is not null);
+        seen.Select(a => a.Id).Should().OnlyHaveUniqueItems();
+        seen.Select(a => a.At).Should().BeInDescendingOrder();
+        seen.Should().Contain(a => a.Action == "Settings.DaysInMonth" && a.OldValue == "30" && a.NewValue == "26" && a.UserLogin == "admin");
+        seen.Should().Contain(a => a.Action == "Branch.Name" && a.NewValue == "Sex 3");
+        await ProblemAsync(await _rahbar.GetAsync(ApiV2.Routes.Audit), HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+
+        // Yuz: JPEG PUT → GET → DELETE
+        var alisher = (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Single();
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 };
+        var content = new ByteArrayContent(jpeg);
+        content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        (await _bux.PutAsync(ApiV2.Routes.EmployeeFace(alisher.Id), content)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await _rahbar.GetByteArrayAsync(ApiV2.Routes.EmployeeFace(alisher.Id))).Should().Equal(jpeg);
+        (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Single().HasFace.Should().BeTrue();
+        await ProblemAsync(await _bux.PutAsync(ApiV2.Routes.EmployeeFace(alisher.Id), new ByteArrayContent([1, 2, 3, 4])), HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        (await _bux.DeleteAsync(ApiV2.Routes.EmployeeFace(alisher.Id))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await _rahbar.GetAsync(ApiV2.Routes.EmployeeFace(alisher.Id))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+}

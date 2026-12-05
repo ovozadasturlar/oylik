@@ -47,6 +47,9 @@ Toza kompyuterda server bitta buyruq bilan ishga tushadi. `docker-compose.yml` o
 docker compose -f src/Oylik.Server/docker-compose.yml exec db pg_dump -U oylik oylik > oylik-server.sql
 ```
 
+Oy yopish zaxirasi — `pg_dump` jadvali bo'yicha (kunlik + boshqa joyga nusxa): server oy yopishdan oldin alohida nusxa olmaydi
+(desktopdagi R6 `.db` nusxasi o'rnida); xato yopilgan oy R8 bilan qayta ochiladi.
+
 `down -v` buyrug'i `oylik-pgdata` volume'ini, ya'ni barcha ma'lumotni **o'chiradi**. Prod'da faqat `down` ishlating.
 
 ## 2. Muqobil: mavjud tashqi PostgreSQL (`docker-compose.external-pg.yml`)

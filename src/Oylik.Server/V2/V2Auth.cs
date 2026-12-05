@@ -165,7 +165,7 @@ public static class V2Audit
         {
             InstallationId = caller.InstallationId,
             At = at,
-            UserId = caller.UserId,
+            UserId = caller.UserId == Guid.Empty ? null : caller.UserId, // v1 kalit (agent/eski desktop) — hisobsiz
             UserLogin = caller.Login,
             Machine = caller.Machine,
             IpAddress = caller.IpAddress,

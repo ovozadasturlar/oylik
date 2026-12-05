@@ -39,8 +39,25 @@ public sealed class PayrollGate
 /// orqali; saqlashda ochiq oylarning jadvalli qatorlari qayta hisoblanadi (H10) va audit chaqiruvchi nomi bilan yoziladi.
 /// 60–150 xodim × bir necha yil — xotirada bemalol.
 /// </summary>
-public sealed class PayrollWorkspace(ServerDb db, TimeProvider clock, IOptions<ServerOptions> options)
+public sealed class PayrollWorkspace
 {
+    private readonly ServerDb db;
+    private readonly TimeProvider clock;
+
+    public PayrollWorkspace(ServerDb db, TimeProvider clock, IOptions<ServerOptions> options)
+    {
+        this.db = db;
+        Zone = ResolveZone(options.Value.TimeZone);
+        this.clock = new ZonedClock(clock, Zone); // Core: GetLocalNow / LocalTimeZone — o'rnatma vaqti (konteyner UTC)
+    }
+
+    /// <summary>Asosiy soat + o'rnatma zonasi (Core'dagi LocalTimeZone/GetLocalNow uchun).</summary>
+    private sealed class ZonedClock(TimeProvider inner, TimeZoneInfo zone) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
+        public override TimeZoneInfo LocalTimeZone => zone;
+    }
+
     public const string CopiedFromAttendanceComment = "Davomatdan ko'chirildi";
 
     public ServerDb Db => db;
@@ -48,7 +65,7 @@ public sealed class PayrollWorkspace(ServerDb db, TimeProvider clock, IOptions<S
     public Guid InstallationId { get; private set; }
     public InstallationSettings SettingsRow { get; private set; } = null!;
     public Domain.AppSettings Settings { get; private set; } = null!;
-    public TimeZoneInfo Zone { get; } = ResolveZone(options.Value.TimeZone);
+    public TimeZoneInfo Zone { get; }
     public List<Domain.Employee> Staff { get; private set; } = [];
     public List<Domain.PayrollPeriod> Periods { get; private set; } = [];
     public List<Domain.Branch> Branches { get; private set; } = [];
@@ -108,6 +125,12 @@ public sealed class PayrollWorkspace(ServerDb db, TimeProvider clock, IOptions<S
         return row;
     }
 
+    public void UseSettings(Domain.AppSettings settings)
+    {
+        Settings = settings;
+        _analysis = null;
+    }
+
     public static Domain.AppSettings ToAppSettings(InstallationSettings s) => new()
     {
         InstallationId = s.InstallationId,
@@ -159,9 +182,48 @@ public sealed class PayrollWorkspace(ServerDb db, TimeProvider clock, IOptions<S
         IsVoided = e.IsVoided,
         VoidedAt = e.VoidedAt,
         VoidReason = e.VoidReason,
+        Note = e.Note,
     };
 
     public IEnumerable<Domain.AttendanceEvent> Events => _events;
+
+    /// <summary>Yangi/o'zgargan voqea (qo'lda, bekor) — tahlil qayta quriladi (H10 qayta hisob shu bilan).</summary>
+    public void PutEvent(Domain.AttendanceEvent e)
+    {
+        _events.RemoveAll(x => x.Id == e.Id);
+        _events.Add(e);
+        _analysis = null;
+    }
+
+    public IReadOnlyList<Domain.EmployeeScheduleAssignment> Assignments => _assignments;
+    public IReadOnlyList<Domain.ScheduleOverride> Overrides => _overrides;
+    public IReadOnlyList<Domain.ExcusedDay> Excused => _excused;
+
+    public void Add(Domain.EmployeeScheduleAssignment a) { db.ScheduleAssignments.Add(a); _assignments.Add(a); _analysis = null; }
+    public void Remove(Domain.EmployeeScheduleAssignment a) { db.ScheduleAssignments.Remove(a); _assignments.Remove(a); _analysis = null; }
+    public void Add(Domain.ScheduleOverride o) { db.ScheduleOverrides.Add(o); _overrides.Add(o); _analysis = null; }
+    public void Remove(Domain.ScheduleOverride o) { db.ScheduleOverrides.Remove(o); _overrides.Remove(o); _analysis = null; }
+    public void Add(Domain.ExcusedDay x) { db.ExcusedDays.Add(x); _excused.Add(x); }
+    public void Remove(Domain.ExcusedDay x) { db.ExcusedDays.Remove(x); _excused.Remove(x); }
+
+    public void AddSchedule(Domain.WorkSchedule s) { db.Schedules.Add(s); Schedules[s.Id] = s; }
+    public void RemoveSchedule(Domain.WorkSchedule s) { db.Schedules.Remove(s); Schedules.Remove(s.Id); }
+    public void AddBranch(Domain.Branch b) { db.Branches.Add(b); Branches.Add(b); }
+
+    public void RemoveEmployee(Domain.Employee e)
+    {
+        foreach (var a in _assignments.Where(x => x.EmployeeId == e.Id).ToList()) Remove(a);
+        foreach (var o in _overrides.Where(x => x.EmployeeId == e.Id).ToList()) Remove(o);
+        foreach (var x in _excused.Where(x => x.EmployeeId == e.Id).ToList()) Remove(x);
+        db.Staff.Remove(e);
+        Staff.Remove(e);
+    }
+
+    /// <summary>H14: telefon «Ichkarida» chegarasi — jadvalli xodimda smenadan; kunbayda null.</summary>
+    public int? MaxShiftMinutesFor(Domain.Employee employee) => employee.PayMode != Domain.PayMode.Schedule
+        ? null
+        : Domain.AttendanceRules.MaxShiftMinutesFor(_assignments.Where(a => a.EmployeeId == employee.Id), Schedules,
+            _overrides.Where(o => o.EmployeeId == employee.Id), Today.AddDays(-1));
 
     // ---------- Davomat va jadval (A1–A8, H9–H14) ----------
 
@@ -256,24 +318,95 @@ public sealed class PayrollWorkspace(ServerDb db, TimeProvider clock, IOptions<S
     /// H10 qayta hisob → yangi yozuvlarga o'rnatma Id → audit (chaqiruvchi, kompyuter, IP) → SaveChanges.
     /// Klient yuborgan eski rowVersion (ExpectRowVersion) bo'lsa — <see cref="DbUpdateConcurrencyException"/>.
     /// </summary>
-    public async Task SaveAsync(Domain.PayrollEngine engine, V2Caller caller, Guid? periodId = null)
+    public Task<bool> SaveAsync(Domain.PayrollEngine engine, V2Caller caller, Guid? periodId = null, bool syncSnapshots = true,
+        IEnumerable<Guid>? touchedEmployees = null) =>
+        SaveAsync(engine.Audit, caller, periodId, syncSnapshots, touchedEmployees);
+
+    /// <returns>v1 xodimlar snapshot'i (telefon/agent) o'zgardi — chaqiruvchi <c>Nudge(Employees)</c> yuboradi.</returns>
+    public async Task<bool> SaveAsync(List<Domain.AuditEntry> audit, V2Caller caller, Guid? periodId = null, bool syncSnapshots = true,
+        IEnumerable<Guid>? touchedEmployees = null)
     {
         RecalculateOpenSchedules();
         db.ChangeTracker.DetectChanges();
+        var snapshotsChanged = syncSnapshots && await SyncSnapshotsAsync(touchedEmployees);
         foreach (var entry in db.ChangeTracker.Entries().Where(e => e.State == EntityState.Added))
         {
             if (entry.Metadata.FindProperty(ServerDb.InstallationColumn) is not null
                 && entry.Property(ServerDb.InstallationColumn).CurrentValue is Guid g && g == Guid.Empty)
                 entry.Property(ServerDb.InstallationColumn).CurrentValue = InstallationId;
         }
-        foreach (var a in engine.Audit)
+        foreach (var a in audit)
         {
             var (employeeId, auditPeriod) = Owner(a);
             V2Audit.Add(db, caller, a.At, a.Entity, a.EntityId, a.Field, a.OldValue, a.NewValue, a.Comment,
                 employeeId, auditPeriod ?? periodId);
         }
-        engine.Audit.Clear();
+        audit.Clear();
         await db.SaveChangesAsync();
+        return snapshotsChanged;
+    }
+
+    /// <summary>
+    /// Staff → v1 xodimlar snapshot'i (telefon <c>GET /api/employees</c>, agent, voqea tekshiruvi): shu saqlashda o'zgargan xodimlar
+    /// (karta, jadval biriktirish, istisno) va <paramref name="touched"/>. O'chirilgan xodim — snapshot'da nofaol (iz).
+    /// </summary>
+    private async Task<bool> SyncSnapshotsAsync(IEnumerable<Guid>? touched)
+    {
+        var ids = new HashSet<Guid>(touched ?? []);
+        foreach (var entry in db.ChangeTracker.Entries())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+                continue;
+            switch (entry.Entity)
+            {
+                case Domain.Employee e: ids.Add(e.Id); break;
+                case Domain.EmployeeScheduleAssignment a: ids.Add(a.EmployeeId); break;
+                case Domain.ScheduleOverride o: ids.Add(o.EmployeeId); break;
+            }
+        }
+        if (ids.Count == 0)
+            return false;
+        var snapshots = await db.Employees.Where(s => s.InstallationId == InstallationId && ids.Contains(s.EmployeeId))
+            .ToDictionaryAsync(s => s.EmployeeId);
+        var changed = false;
+        foreach (var id in ids)
+        {
+            var employee = Staff.FirstOrDefault(e => e.Id == id);
+            snapshots.TryGetValue(id, out var snap);
+            if (employee is null)
+            {
+                if (snap is { IsActive: true })
+                {
+                    snap.IsActive = false; // o'chirilgan — telefonlarda «tirilmasin»
+                    snap.UpdatedAt = Now;
+                    changed = true;
+                }
+                continue;
+            }
+            var tabel = employee.TabelNo > 0 ? employee.TabelNo.ToString(System.Globalization.CultureInfo.InvariantCulture) : snap?.TabelNo;
+            var maxShift = MaxShiftMinutesFor(employee);
+            if (snap is null)
+            {
+                db.Employees.Add(new EmployeeSnapshot
+                {
+                    InstallationId = InstallationId, EmployeeId = id, FullName = employee.FullName, Note = employee.Note,
+                    IsActive = employee.IsActive, MaxShiftMinutes = maxShift, TabelNo = tabel, UpdatedAt = Now,
+                });
+                changed = true;
+                continue;
+            }
+            if (snap.FullName == employee.FullName && snap.Note == employee.Note && snap.IsActive == employee.IsActive
+                && snap.MaxShiftMinutes == maxShift && snap.TabelNo == tabel)
+                continue;
+            snap.FullName = employee.FullName;
+            snap.Note = employee.Note;
+            snap.IsActive = employee.IsActive;
+            snap.MaxShiftMinutes = maxShift;
+            snap.TabelNo = tabel;
+            snap.UpdatedAt = Now;
+            changed = true;
+        }
+        return changed;
     }
 
     /// <summary>Audit filtri uchun: yozuv qaysi xodim/oyga tegishli.</summary>
@@ -285,6 +418,10 @@ public sealed class PayrollWorkspace(ServerDb db, TimeProvider clock, IOptions<S
                 return (a.EntityId, null);
             case "PayrollPeriod":
                 return (null, a.EntityId);
+            case Domain.AttendanceEngine.EntityName:
+                return (_events.FirstOrDefault(e => e.Id == a.EntityId)?.EmployeeId, null);
+            case "ScheduleOverride" or "ExcusedDay":
+                return (a.EntityId, null); // Core: EntityId = xodim
             case "PayrollLine":
                 foreach (var p in Periods)
                     if (p.Lines.FirstOrDefault(l => l.Id == a.EntityId) is { } line)

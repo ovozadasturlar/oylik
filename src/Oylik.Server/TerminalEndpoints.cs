@@ -48,7 +48,7 @@ public static class TerminalEndpoints
         return Convert.TryFromBase64String(base64.Trim(), buffer, out var n) && n is > 0 and <= MaxBlobBytes ? buffer[..n] : null;
     }
 
-    private static bool IsJpeg(byte[] bytes) => bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    internal static bool IsJpeg(byte[] bytes) => bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
 
     private static TerminalCommandDto ToDto(TerminalCommand c, bool forAgent) => new(
         c.Id, c.Type, c.EmployeeId, c.Status, c.CreatedAt, c.FinishedAt, c.Error,
@@ -310,7 +310,7 @@ public static class TerminalEndpoints
         return Results.Ok(new EmployeeFaceDto(id, Convert.ToBase64String(jpeg), now));
     }
 
-    private static async Task UpsertFaceAsync(ServerDb db, Guid installationId, Guid employeeId, byte[] jpeg, DateTimeOffset now)
+    internal static async Task UpsertFaceAsync(ServerDb db, Guid installationId, Guid employeeId, byte[] jpeg, DateTimeOffset now)
     {
         var face = db.EmployeeFaces.Local.FirstOrDefault(f => f.InstallationId == installationId && f.EmployeeId == employeeId)
                    ?? await db.EmployeeFaces.FirstOrDefaultAsync(f => f.InstallationId == installationId && f.EmployeeId == employeeId);

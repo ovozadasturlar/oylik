@@ -502,6 +502,10 @@ namespace Oylik.Server.Migrations
                     b.Property<bool>("IsVoided")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<DateTimeOffset>("OccurredAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("OccurredAt");

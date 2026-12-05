@@ -130,6 +130,9 @@ public sealed class AttendanceEvent
     public DateTimeOffset? VoidedAt { get; set; }
     public string? VoidReason { get; set; }
 
+    /// <summary>Bosqich 7 (A11): qo'lda (v2 desktop) qo'shilgan voqea izohi; terminal/telefon voqeasida null.</summary>
+    public string? Note { get; set; }
+
     public ServerEventDto ToDto() => new(Seq, Id, EmployeeId, Type, OccurredAt, DeviceId, ReceivedAt, IsVoided, VoidedAt, VoidReason);
 }
 
@@ -297,6 +300,7 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
             if (Database.IsNpgsql())
                 occurred.HasConversion((ValueConverter?)null).HasColumnType("timestamp with time zone");
             e.Property(x => x.VoidReason).HasMaxLength(200);
+            e.Property(x => x.Note).HasMaxLength(200);
         });
 
         b.Entity<SeqCounter>(e => e.Property(x => x.Id).ValueGeneratedNever());

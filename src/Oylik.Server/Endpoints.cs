@@ -74,6 +74,8 @@ public static class Endpoints
         TerminalEndpoints.Map(app);
         V2.AuthEndpoints.Map(app);
         V2.PayrollEndpoints.Map(app);
+        V2.EmployeeEndpoints.Map(app);
+        V2.AttendanceEndpoints.Map(app);
     }
 
     private static IResult Problem(int status, string title) => Results.Problem(statusCode: status, title: title);
@@ -294,7 +296,8 @@ public static class Endpoints
     /// <summary>H14: juftlik chegarasi yuqori chegarasi (sutkalik 28 s dan ortig'i bilan).</summary>
     private const int MaxShiftMinutesLimit = 48 * 60;
 
-    private static async Task<IResult> PutEmployees(List<EmployeeDto> items, HttpContext http, ServerDb db, TimeProvider clock, SyncNotifier sync)
+    private static async Task<IResult> PutEmployees(List<EmployeeDto> items, HttpContext http, ServerDb db, TimeProvider clock, SyncNotifier sync,
+        V2.PayrollWorkspace ws, V2.PayrollGate payrollGate)
     {
         var caller = Caller.Get(http);
         if (items.Any(e => e.Id == Guid.Empty || string.IsNullOrWhiteSpace(e.FullName) || e.FullName.Trim().Length > MaxNameLength))
@@ -311,6 +314,7 @@ public static class Endpoints
             ? existing.Values.Where(e => e.TabelNo is not null).Select(e => e.TabelNo!).ToHashSet(StringComparer.Ordinal)
             : null;
         int changed = 0, skipped = 0;
+        var applied = new List<(EmployeeDto Dto, string Name, string? Note, string? Tabel)>();
         foreach (var dto in items)
         {
             var name = dto.FullName.Trim();
@@ -336,6 +340,7 @@ public static class Endpoints
                     TabelNo = tabel,
                     UpdatedAt = now,
                 });
+                applied.Add((dto, name, note, tabel));
                 changed++;
                 continue;
             }
@@ -349,14 +354,67 @@ public static class Endpoints
             snap.MaxShiftMinutes = dto.MaxShiftMinutes;
             snap.TabelNo = tabel;
             snap.UpdatedAt = now;
+            applied.Add((dto, name, note, tabel));
             changed++;
         }
         // Bosqich 3: upsert-only. Ro'yxatda yo'q xodim nofaol QILINMAYDI — bir o'rnatmaga bir nechta zavod (desktop) yozadi,
         // har biri faqat o'zi bilganini jo'natadi. Nofaol qilish faqat IsActive=false ni push qilish orqali.
-        await db.SaveChangesAsync();
+        if (applied.Count == 0)
+            await db.SaveChangesAsync();
+        else
+            await ApplyToStaffAsync(applied, http, caller, ws, payrollGate); // snapshot bilan birga saqlanadi
         if (changed > 0)
             sync.Nudge(caller.InstallationId, SyncTopic.Employees);
         return Results.Ok(new { changed, skipped }); // skipped — agent kaliti uchun e'tiborsiz qolganlar
+    }
+
+    /// <summary>
+    /// Bosqich 7: v1 yo'li (eski desktop, agent yaratgan xodim) → server oylik xodimlari (Staff): yangi — kartasi (maoshsiz) va faol bo'lsa
+    /// ochiq oylarga qator; bor — ism, izoh, faollik, tabel. Snapshot'ni o'zi yozgan — qayta sinxronlanmaydi (MaxShiftMinutes v1 dan).
+    /// </summary>
+    private static async Task ApplyToStaffAsync(List<(EmployeeDto Dto, string Name, string? Note, string? Tabel)> applied, HttpContext http,
+        Caller caller, V2.PayrollWorkspace ws, V2.PayrollGate gate)
+    {
+        using var lease = await gate.EnterAsync(caller.InstallationId);
+        await ws.LoadAsync(caller.InstallationId);
+        var machine = caller.ApiKeyId is { } keyId
+            ? await ws.Db.ApiKeys.Where(k => k.Id == keyId).Select(k => k.Name).FirstOrDefaultAsync()
+            : null;
+        var system = new V2.V2Caller(caller.InstallationId, caller.ApiKeyId ?? Guid.Empty, machine ?? "", Guid.Empty,
+            caller.IsAgent ? "agent" : "desktop-v1", Contracts.V2.UserRole.Admin, Guid.Empty, http.Connection.RemoteIpAddress?.ToString());
+        var engine = ws.NewEngine();
+        foreach (var (dto, name, note, tabelText) in applied)
+        {
+            var tabel = int.TryParse(tabelText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0;
+            if (ws.Staff.FirstOrDefault(e => e.Id == dto.Id) is not { } employee)
+            {
+                employee = engine.CreateEmployee(name, 0, null, note);
+                employee.Id = dto.Id;
+                employee.TabelNo = tabel;
+                employee.IsActive = dto.IsActive;
+                ws.AddEmployee(employee);
+                if (employee.IsActive)
+                    foreach (var period in ws.Periods.Where(p => !p.IsClosed))
+                        engine.AddLine(period, employee);
+                continue;
+            }
+            engine.RenameEmployee(employee, name);
+            if (employee.Note != note)
+            {
+                engine.Log("Employee", employee.Id, "Note", employee.Note, note);
+                employee.Note = note;
+            }
+            if (tabel > 0 && employee.TabelNo != tabel)
+            {
+                engine.Log("Employee", employee.Id, "TabelNo", employee.TabelNo.ToString(System.Globalization.CultureInfo.InvariantCulture), tabelText);
+                employee.TabelNo = tabel;
+            }
+            engine.SetEmployeeActive(employee, dto.IsActive);
+            if (dto.IsActive)
+                foreach (var period in ws.Periods.Where(p => !p.IsClosed && p.FindLine(employee.Id) is null))
+                    engine.AddLine(period, employee);
+        }
+        await ws.SaveAsync(engine, system, syncSnapshots: false);
     }
 
     /// <summary>`updatedSince` — shu vaqtdan (shu jumladan) keyin o'zgarganlar; berilmasa hammasi.</summary>
@@ -387,7 +445,7 @@ public static class Endpoints
 
     // ---------- Davomat ----------
 
-    private static async Task<long> NextSeqAsync(ServerDb db)
+    internal static async Task<long> NextSeqAsync(ServerDb db)
     {
         // batch ichida hali saqlanmagan hisoblagich ham hisobga olinadi
         var counter = db.Counters.Local.FirstOrDefault() ?? await db.Counters.FirstOrDefaultAsync();
