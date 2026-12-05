@@ -18,4 +18,10 @@
     <ProjectReference Include="..\..\src\Oylik.Data\Oylik.Data.csproj" />
     <ProjectReference Include="..\..\src\Oylik.Contracts\Oylik.Contracts.csproj" />
   </ItemGroup>
+  <!-- ArchitectureTests: faqat yig'ish tartibi uchun (assembly'lar metadata sifatida o'qiladi, havola qilinmaydi) -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Oylik.Desktop\Oylik.Desktop.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\src\Oylik.Agent\Oylik.Agent.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\src\Oylik.Server\Oylik.Server.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
 </Project>
