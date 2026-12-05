@@ -568,6 +568,10 @@ public static partial class Strings
     public static string AgentMenuStatus => L("Holat", "Состояние");
     public static string AgentMenuLogs => L("Loglarni ochish", "Открыть логи");
     public static string AgentMenuExit => L("Chiqish (agentni to'xtatish)", "Выход (остановить агент)");
+    // Bosqich 8 §4: xizmat + alohida tray
+    public static string AgentMenuExitTray => L("Trayni yopish (xizmat ishlayveradi)", "Закрыть значок (служба продолжит работу)");
+    public static string AgentServiceUnreachable => L("Xizmat javob bermayapti — «Oylik Agent» Windows xizmati to'xtagan bo'lishi mumkin.", "Служба не отвечает — возможно, служба Windows «Oylik Agent» остановлена.");
+    public static string AgentServiceMode => L("Xizmat rejimi", "Режим службы");
     public static string AgentStatusClose => L("Yopish", "Закрыть");
 
     // Bosqich 4 (reja #2): agent tray «Sozlamalar…» oynasi — faqat mavjud o'rnatmaga ulanish (JOIN) + terminal
@@ -645,21 +649,22 @@ public static partial class Strings
     public static string AgentTerminalEditTitle(string name) => F($"Tahrirlash: {name}", $"Изменение: {name}");
     public static string AgentTerminalNameLabel => L("Eshik nomi (masalan «Asosiy», «Garaj»; bo'sh — «Terminal N»)", "Имя двери (например «Главная», «Гараж»; пусто — «Terminal N»)");
     public static string AgentTerminalModeLabel => L("Rejim", "Режим");
-    public static string AgentTerminalModeName(Oylik.Data.Agent.TerminalMode mode) => mode switch
+    /// <summary>Rejim — agent.json kodi bo'yicha (button | auto | in | out); desktop agent turlarini bilmaydi (ArchitectureTests).</summary>
+    public static string AgentTerminalModeName(string modeCode) => modeCode switch
     {
-        Oylik.Data.Agent.TerminalMode.Button => L("Tugma bilan — xodim Kelish/Ketish tugmasini bosadi", "С кнопкой — сотрудник нажимает Приход/Уход"),
-        Oylik.Data.Agent.TerminalMode.Auto => L("Avtomatik — oxirgi holatiga qarab", "Автоматический — по последнему состоянию"),
-        Oylik.Data.Agent.TerminalMode.In => L("Faqat kirish", "Только вход"),
-        Oylik.Data.Agent.TerminalMode.Out => L("Faqat chiqish", "Только выход"),
-        _ => "",
+        "button" => L("Tugma bilan — xodim Kelish/Ketish tugmasini bosadi", "С кнопкой — сотрудник нажимает Приход/Уход"),
+        "auto" => L("Avtomatik — oxirgi holatiga qarab", "Автоматический — по последнему состоянию"),
+        "in" => L("Faqat kirish", "Только вход"),
+        "out" => L("Faqat chiqish", "Только выход"),
+        _ => modeCode,
     };
-    public static string AgentTerminalModeShort(Oylik.Data.Agent.TerminalMode mode) => mode switch
+    public static string AgentTerminalModeShort(string modeCode) => modeCode switch
     {
-        Oylik.Data.Agent.TerminalMode.Button => L("Tugma bilan", "С кнопкой"),
-        Oylik.Data.Agent.TerminalMode.Auto => L("Avtomatik", "Автоматический"),
-        Oylik.Data.Agent.TerminalMode.In => L("Faqat kirish", "Только вход"),
-        Oylik.Data.Agent.TerminalMode.Out => L("Faqat chiqish", "Только выход"),
-        _ => "",
+        "button" => L("Tugma bilan", "С кнопкой"),
+        "auto" => L("Avtomatik", "Автоматический"),
+        "in" => L("Faqat kirish", "Только вход"),
+        "out" => L("Faqat chiqish", "Только выход"),
+        _ => modeCode,
     };
     public static string AgentTerminalStateActive => L("faol", "активен");
     public static string AgentTerminalStateWaiting => L("kutilmoqda", "ожидает");

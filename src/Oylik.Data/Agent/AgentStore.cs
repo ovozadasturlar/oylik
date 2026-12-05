@@ -415,6 +415,21 @@ public sealed class AgentStore : IDisposable
         StateChanged?.Invoke();
     }
 
+    /// <summary>
+    /// Bosqich 8 §4: boshqa jarayon (tray — Sozlamalar oynasi) agent.db/agent.secrets ga yozgan bo'lishi mumkin — holat qatori bazadan
+    /// qayta o'qiladi (EF kuzatuvi ham yangilanadi), sirlar qayta yuklanadi. Xizmat har tick boshida chaqiradi. StateChanged yo'q.
+    /// </summary>
+    public async Task RefreshAsync(CancellationToken ct = default)
+    {
+        await RunAsync(async db =>
+        {
+            var row = await db.State.SingleAsync(ct);
+            await db.Entry(row).ReloadAsync(ct);
+            Volatile.Write(ref _state, Clone(row));
+        }, ct);
+        Secrets.Reload();
+    }
+
     /// <summary>Kursor/vaqt kabi ichki yangilanish — <see cref="StateChanged"/> chaqirilmaydi (sikl o'zi yozdi).</summary>
     public Task UpdateCursorAsync(Action<AgentState> change, CancellationToken ct = default) =>
         RunAsync(async db =>

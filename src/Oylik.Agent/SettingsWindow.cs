@@ -238,7 +238,7 @@ public sealed class SettingsWindow : Window
         _close.Content = Strings.AgentStatusClose;
         _terminalsEmpty.Text = Strings.AgentTerminalsEmpty;
         _terminalEnabled.Content = new TextBlock { Text = Strings.TerminalEnabledLabel, TextWrapping = TextWrapping.Wrap };
-        _terminalMode.ItemsSource = TerminalModes.All.Select(Strings.AgentTerminalModeName).ToList();
+        _terminalMode.ItemsSource = TerminalModes.All.Select(m => Strings.AgentTerminalModeName(TerminalModes.Code(m))).ToList();
         if (_terminalMode.SelectedIndex < 0)
             _terminalMode.SelectedIndex = 0;
 
@@ -386,7 +386,7 @@ public sealed class SettingsWindow : Window
         {
             var t = item.Config;
             var state = !t.Enabled ? Strings.AgentTerminalStateOff : t.Key == activeKey ? Strings.AgentTerminalStateActive : Strings.AgentTerminalStateWaiting;
-            var head = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Text = $"{t.Name} · {Strings.AgentTerminalModeShort(t.Mode)} · {state}" };
+            var head = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Text = $"{t.Name} · {Strings.AgentTerminalModeShort(TerminalModes.Code(t.Mode))} · {state}" };
             var detail = new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75,

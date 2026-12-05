@@ -45,24 +45,31 @@ public sealed class AgentWorker(AgentStore store, AgentStatusFeed feed) : Backgr
 public sealed class AgentStatusFeed
 {
     private AgentStatus _current = AgentStatus.Initial;
+    private bool _reachable = true;
 
     public AgentStatus Current => Volatile.Read(ref _current);
 
+    /// <summary>§4: tray alohida jarayonda — xizmat pipe'da javob beryaptimi (bitta jarayonda doim true).</summary>
+    public bool ServiceReachable => Volatile.Read(ref _reachable);
+
     public event Action<AgentStatus>? Changed;
 
-    /// <summary>Tray → worker: sozlama o'zgardi, darhol tick qil (<see cref="AgentBridge.Wake"/>).</summary>
+    /// <summary>Tray → worker: sozlama o'zgardi, darhol tick qil (<see cref="AgentBridge.Wake"/>; alohida jarayonda — pipe «wake»).</summary>
     public event Action? RefreshRequested;
 
-    public void Publish(AgentStatus status)
+    public void Publish(AgentStatus status) => Publish(status, reachable: true);
+
+    public void Publish(AgentStatus status, bool reachable)
     {
         Volatile.Write(ref _current, status);
+        Volatile.Write(ref _reachable, reachable);
         Changed?.Invoke(status);
     }
 
     public void RequestRefresh() => RefreshRequested?.Invoke();
 }
 
-/// <summary>Buyruq qatori: <c>--home &lt;papka&gt;</c>, <c>--no-tray</c>.</summary>
+/// <summary>Buyruq qatori: <c>--home &lt;papka&gt;</c>, <c>--no-tray</c>, <c>--service</c>, <c>--tray</c>, <c>--install-service</c>, <c>--uninstall-service</c>, <c>--snapshot</c>.</summary>
 public static class AgentArgs
 {
     public const string ServiceName = "OylikAgent";

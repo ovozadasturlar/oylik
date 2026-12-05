@@ -116,6 +116,18 @@ public sealed class AgentSecrets
         }
     }
 
+    /// <summary>Boshqa jarayon (tray) faylni yangilagan bo'lishi mumkin — keyingi o'qishda qaytadan yuklanadi (xizmat har tick'da).</summary>
+    public void Reload()
+    {
+        lock (_gate)
+        {
+            _loaded = false;
+            _serverApiKey = null;
+            _serverApiKeyUnreadable = false;
+            _terminals.Clear();
+        }
+    }
+
     private void EnsureLoaded()
     {
         if (_loaded)

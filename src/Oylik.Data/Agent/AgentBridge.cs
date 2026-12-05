@@ -278,6 +278,7 @@ public sealed class AgentBridge(
     {
         if (!_hooked)
             await InitializeAsync(ct);
+        await store.RefreshAsync(ct); // §4: tray (boshqa jarayon) agent.db/agent.secrets ga yozgan bo'lishi mumkin
         var s = store.State;
         var now = _clock.GetUtcNow();
         string? serverError = null;

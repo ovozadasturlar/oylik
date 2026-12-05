@@ -102,7 +102,7 @@ Natija logda: `Terminaldan xodim importi: yangi N, bor M, o'tkazildi K`.
 Desktop bilan bir kompyuterda bo'lsa ham bazalar alohida (`oylik.db` — desktop, `agent.db` — agent); agent sozlamasi faqat
 tray «Sozlamalar…» oynasida.
 
-Agent oddiy foydalanuvchi sessiyasida ishga tushsa, tray o'zi yoqiladi. Service sifatida ishga tushsa, tray ochilmaydi. `--no-tray` parametri tray'ni foydalanuvchi sessiyasida ham o'chiradi.
+Agent oddiy foydalanuvchi sessiyasida ishga tushsa, tray o'zi yoqiladi. Xizmat sifatida (`--service`) tray ochilmaydi — tray alohida jarayon (`--tray`). `--no-tray` parametri tray'ni foydalanuvchi sessiyasida ham o'chiradi.
 
 ## Yig'ish
 
@@ -114,8 +114,10 @@ Natija: bitta `Oylik.Agent.exe` (self-contained). Uni masalan `C:\Oylik\` ga qo'
 
 Parametrlar:
 
-- `--home <papka>` — baza papkasi. Berilmasa: `OYLIK_HOME`, bo'lmasa `%LOCALAPPDATA%\Oylik`.
-- `--no-tray` — foydalanuvchi sessiyasida ham tray ikonasisiz ishlaydi.
+- `--home <papka>` — agent papkasi (agent.json, agent.secrets, agent.db, logs). Berilmasa: `OYLIK_HOME`, bo'lmasa `%LOCALAPPDATA%\Oylik`.
+- `--no-tray` — foydalanuvchi sessiyasida ham tray ikonasisiz ishlaydi (faqat worker).
+- `--service` — Windows xizmati rejimi (UI yo'q, pipe serveri); `--tray` — faqat tray (holat xizmatdan); `--install-service` /
+  `--uninstall-service` — xizmatni o'rnatish/o'chirish (Admin). Argumentsiz: xizmat ishlayotgan bo'lsa faqat tray, aks holda worker + tray.
 - `--snapshot <papka>` — «Sozlamalar» oynasini 3 tilda (Server/Terminal varaqlari) PNG ga chizadi va chiqadi (UI tekshiruvi; `--home` scratch papka bilan).
 
 ## Sozlama fayli — `agent.json` (Bosqich 8, TZ 6.3)
@@ -205,42 +207,36 @@ Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, glob
   xatosi — keyingi oraliqda qayta. Yangi agentning birinchi yozuvida ham terminaldagi mavjud yuz ustiga serverdagisi
   yozilmaydi. Log: `Terminaldan serverga N yuz ko'chirildi`.
 
-## Muhim: qaysi Windows foydalanuvchisi
+## Windows foydalanuvchisi va papka
 
-Agent desktop ishlatadigan **o'sha Windows foydalanuvchisi** nomidan ishlashi kerak. Sabablari:
+Agentning hamma narsasi bitta papkada: `agent.json` (sozlama), `agent.secrets` (parollar/kalit, DPAPI **LocalMachine** — istalgan
+hisob, shu jumladan `LocalSystem` xizmati o'qiydi), `agent.db` (holat/kesh), `logs\`. Standart — o'rnatgan foydalanuvchining
+`%LOCALAPPDATA%\Oylik`; xizmat o'sha papkaga `--home` bilan ko'rsatiladi (`--install-service` buni o'zi qiladi). Eski v3 bazadagi
+CurrentUser kalit/parol birinchi ishga tushishda o'sha foydalanuvchi nomidan ko'chiriladi — shuning uchun **yangilashdan keyin
+birinchi marta agentni o'sha foydalanuvchi ishga tushirsin** (keyin xizmat LocalSystem'da ham ishlaydi).
 
-1. Baza (`agent.db`) shu foydalanuvchining `%LOCALAPPDATA%\Oylik` papkasida joylashgan.
-2. Terminal paroli va server kaliti bazada DPAPI (CurrentUser) bilan shifrlangan. Boshqa hisob, masalan `LocalSystem`, ularni ocha olmaydi. Bunday holda agent ishlaydi, lekin terminal va serverga ulanmaydi (tray «Sozlamalar»da aniq xabar).
+## A variant — Windows xizmati + tray (tavsiya: kompyuter yonishi bilan, kirishdan oldin ham) (Bosqich 8 §4)
 
-Service'ni `LocalSystem` nomidan o'rnatmang.
-
-## A variant — Windows service (kompyuter yonishi bilan, kirishdan oldin ham; tray ikonasi yo'q)
-
-PowerShell'ni **administrator** sifatida oching:
-
-```powershell
-$cred = Get-Credential "$env:COMPUTERNAME\$env:USERNAME"   # shu foydalanuvchi va uning Windows paroli
-New-Service -Name OylikAgent -DisplayName "Oylik Agent" `
-  -BinaryPathName '"C:\Oylik\Oylik.Agent.exe"' `
-  -StartupType Automatic -Credential $cred `
-  -Description "Oylik: yuz terminali davomati -> baza -> server"
-sc.exe failure OylikAgent reset= 86400 actions= restart/60000/restart/60000/restart/60000
-Start-Service OylikAgent
-```
-
-- Foydalanuvchining Windows paroli bo'lishi shart: parolsiz hisob service hisobi bo'la olmaydi. Parol yo'q bo'lsa, B variantdan foydalaning.
-- `OYLIK_HOME` kerak bo'lsa: `-BinaryPathName '"C:\Oylik\Oylik.Agent.exe" --home "D:\OylikData"'`.
-- «Log on as a service» huquqini `New-Service` odatda o'zi beradi. Bermasa: `secpol.msc` → Local Policies → User Rights Assignment.
-
-Holat va to'xtatish:
+PowerShell'ni **administrator** sifatida oching (agent o'rnatilgan foydalanuvchi nomidan — uning `%LOCALAPPDATA%\Oylik` papkasi ishlatiladi):
 
 ```powershell
-Get-Service OylikAgent
-Stop-Service OylikAgent
-sc.exe delete OylikAgent        # o'chirish
+& "C:\Oylik\Oylik.Agent.exe" --install-service            # yoki: --install-service --home "D:\OylikData"
 ```
 
-## B variant — Startup (foydalanuvchi kirganda; tray ikonasi bor — ko'rinuvchanlik uchun tavsiya)
+Nima bo'ladi: `OylikAgent` («Oylik Agent») xizmati yaratiladi — `Oylik.Agent.exe --service --home <papka>`, avtomatik start,
+`LocalSystem`, yiqilsa 5 s/30 s/60 s dan keyin qayta ishga tushadi; darhol start qilinadi. Xizmatda UI yo'q — holat logda va
+desktopda; **tray** uchun Startup'ga alohida yorliq: `Oylik.Agent.exe --tray` (argumentsiz eski yorliq ham ishlaydi — xizmat
+ishlayotganini ko'rib **o'zi faqat tray** bo'ladi, logda «Xizmat ishlayapti — bu jarayon faqat tray»).
+
+Tray ↔ xizmat: lokal named pipe (`Oylik.Agent.<xesh>`, faqat shu kompyuter — Administrators/SYSTEM/interaktiv foydalanuvchi):
+tray har 3 s holat suratini oladi, Sozlamalar saqlangach xizmatga «wake» yuboradi. Sozlamaning o'zi kanal orqali yurmaydi —
+tray `agent.json`/`agent.secrets`/`agent.db` ga yozadi, xizmat faylni kuzatadi va har tick holatni qayta o'qiydi. Xizmat javob
+bermasa tray birinchi qatorda «Xizmat javob bermayapti…» deydi; tray menyusidagi «Trayni yopish» xizmatni to'xtatmaydi.
+
+O'chirish: `Oylik.Agent.exe --uninstall-service` (Admin) — xizmat to'xtatilib o'chiriladi; fayllar qoladi.
+Qo'lda (sc bilan) o'rnatish ham mumkin — `binPath` da `--service --home "<papka>"` bo'lsin.
+
+## B variant — faqat Startup (xizmatsiz: foydalanuvchi kirganda worker + tray bitta jarayonda; eski usul)
 
 Administrator huquqi shart emas. Agent foydalanuvchi Windows'ga kirgandan keyin ishga tushadi. Oyna ochilmaydi, faqat tray'da ikona turadi.
 

@@ -2,19 +2,21 @@ using Avalonia;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
-using Microsoft.Extensions.Logging;
 using Oylik.Data;
 using Oylik.Data.Agent;
 using Serilog;
 
 namespace Oylik.Agent;
 
-// Oylik.Agent — fon jarayoni (Bosqich 5 zanjir): Server ↔ Agent ↔ Terminal. O'z bazasi <home>\agent.db; desktop bazasiga tegilmaydi.
-// Ishga tushirish: Oylik.Agent.exe [--home <papka>] [--no-tray] [--snapshot <papka>]   (papka berilmasa: OYLIK_HOME, bo'lmasa %LOCALAPPDATA%\Oylik)
-// --snapshot: Sozlamalar oynasini 3 tilda PNG ga chizadi va chiqadi (UI tekshiruvi; OYLIK_HOME/--home bilan ishlating).
-// Ikki rejim (docs/agent.md):
-//  - Windows service (session 0, UI yo'q) — headless, holat faqat logda va desktopdagi «fon xizmati orqali» yozuvida.
-//  - Startup / foydalanuvchi sessiyasi — xuddi shu worker + tizim tray ikonasi (Avalonia, asosiy oynasiz).
+// Oylik.Agent — fon jarayoni (Bosqich 5 zanjir): Server ↔ Agent ↔ Terminal. O'z bazasi <home>\agent.db, sozlama <home>\agent.json.
+// Ishga tushirish (docs/agent.md):
+//   Oylik.Agent.exe [--home <papka>]            — eskidek: worker + tray bitta jarayonda; xizmat ishlayotgan bo'lsa — faqat tray
+//   Oylik.Agent.exe --service [--home <papka>]  — Windows xizmati (login'siz), UI yo'q; tray bilan named pipe orqali
+//   Oylik.Agent.exe --tray [--home <papka>]     — faqat tray (Startup'ga), holat xizmatdan
+//   Oylik.Agent.exe --no-tray                   — faqat worker (konsol)
+//   Oylik.Agent.exe --install-service | --uninstall-service [--home <papka>]  — Admin
+//   Oylik.Agent.exe --snapshot <papka>          — Sozlamalar oynasini 3 tilda PNG ga chizadi va chiqadi (UI tekshiruvi)
+// Papka berilmasa: OYLIK_HOME, bo'lmasa %LOCALAPPDATA%\Oylik.
 internal static class Program
 {
     [STAThread]
@@ -30,29 +32,59 @@ internal static class Program
 
         try
         {
-            // Terminalni faqat bitta jarayon so'raydi: shu baza uchun agent allaqachon ishlayotgan bo'lsa — chiqamiz.
-            using var agentLock = AgentLock.TryAcquire(paths);
-            if (agentLock is null)
+            if (args.Contains("--install-service"))
+                return ServiceInstaller.Install(paths);
+            if (args.Contains("--uninstall-service"))
+                return ServiceInstaller.Uninstall();
+
+            var pipeName = AgentPipe.NameFor(paths);
+            var isWindowsService = WindowsServiceHelpers.IsWindowsService();
+            if (isWindowsService && !args.Contains("--service"))
+                args = [.. args, "--service"]; // sc.exe binPath'da bayroq tushib qolgan bo'lsa ham
+
+            // Snapshot — faqat UI (worker yo'q, lock yo'q).
+            if (AgentArgs.SnapshotOf(args) is not null)
             {
-                Log.Warning("Shu baza uchun boshqa agent ishlayapti ({Db}) — chiqildi", paths.Database);
+                using var snapshotStore = new AgentStore(paths, m => Log.Information("{Message}", m));
+                RunTray(new TrayApp(paths, snapshotStore, new AgentStatusFeed(), host: null, remote: false), args);
                 return 0;
             }
 
-            var tray = AgentArgs.WantsTray(args) && Environment.UserInteractive && !WindowsServiceHelpers.IsWindowsService();
-            Log.Information("Oylik.Agent ishga tushdi: {Db} ({Lock}), rejim: {Mode}", AgentStore.PathOf(paths), agentLock.Name, tray ? "tray" : "headless");
+            var pipeReachable = !args.Contains("--service") && !args.Contains("--tray") && new AgentPipeClient(pipeName).IsReachableAsync(TimeSpan.FromMilliseconds(700)).GetAwaiter().GetResult();
+            AgentLock? agentLock = null;
+            var wantsWorker = args.Contains("--service") || (!args.Contains("--tray") && !pipeReachable);
+            if (wantsWorker)
+                agentLock = AgentLock.TryAcquire(paths); // terminalni faqat bitta jarayon so'raydi
+            var mode = AgentLaunch.Decide(args, pipeReachable, workerLockFree: agentLock is not null || !wantsWorker);
+            using var _ = agentLock;
+
+            if (mode == LaunchMode.Service && agentLock is null)
+            {
+                Log.Warning("Shu baza uchun boshqa agent ishlayapti ({Db}) — xizmat chiqdi", paths.Database);
+                return 0;
+            }
+            if (mode == LaunchMode.TrayRemote && !args.Contains("--tray"))
+                Log.Information(pipeReachable ? "Xizmat ishlayapti — bu jarayon faqat tray" : "Shu baza uchun boshqa agent ishlayapti — bu jarayon faqat tray ({Db})", paths.Database);
+            Log.Information("Oylik.Agent ishga tushdi: {Db}, rejim: {Mode}, kanal: {Pipe}", AgentStore.PathOf(paths), mode, pipeName);
 
             var feed = new AgentStatusFeed();
-            using var store = new AgentStore(paths); // Bosqich 5: agentning o'z bazasi (agent.db) — worker va tray oynasi bitta nusxa
-            var builder = Host.CreateApplicationBuilder(args);
-            builder.Services.AddWindowsService(o => o.ServiceName = AgentArgs.ServiceName);
-            builder.Logging.ClearProviders();
-            builder.Logging.AddSerilog(Log.Logger);
-            builder.Services.AddSingleton(paths);
-            builder.Services.AddSingleton(feed);
-            builder.Services.AddSingleton(store);
-            builder.Services.AddHostedService<AgentWorker>();
-            using var host = builder.Build();
+            using var store = new AgentStore(paths, m => Log.Information("{Message}", m)); // worker va Sozlamalar oynasi bitta nusxa (tray-only: fayllar/baza orqali)
+            if (mode == LaunchMode.TrayRemote)
+            {
+                if (!Environment.UserInteractive)
+                {
+                    Log.Warning("Interaktiv sessiya yo'q — tray ochilmaydi, chiqildi");
+                    return 0;
+                }
+                using var remoteFeed = new AgentPipeFeed(pipeName, feed);
+                remoteFeed.Start();
+                RunTray(new TrayApp(paths, store, feed, host: null, remote: true), args);
+                Log.Information("Tray yopildi (xizmat ishlayveradi)");
+                return 0;
+            }
 
+            using var host = AgentHost.Build(paths, store, feed, args, windowsService: mode == LaunchMode.Service, mode.ToString());
+            var tray = mode == LaunchMode.Combined && Environment.UserInteractive && !isWindowsService;
             if (tray)
                 RunWithTray(host, paths, store, feed, args);
             else
@@ -78,10 +110,7 @@ internal static class Program
         host.Start();
         try
         {
-            AppBuilder.Configure(() => new TrayApp(paths, store, feed, host.Services.GetRequiredService<IHostApplicationLifetime>()))
-                .UsePlatformDetect()
-                .LogToTrace()
-                .StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
+            RunTray(new TrayApp(paths, store, feed, host.Services.GetRequiredService<IHostApplicationLifetime>(), remote: false), args);
         }
         catch (Exception ex)
         {
@@ -92,4 +121,10 @@ internal static class Program
         }
         host.StopAsync().GetAwaiter().GetResult();
     }
+
+    private static void RunTray(TrayApp app, string[] args) =>
+        AppBuilder.Configure(() => app)
+            .UsePlatformDetect()
+            .LogToTrace()
+            .StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
 }

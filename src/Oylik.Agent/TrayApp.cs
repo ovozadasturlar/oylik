@@ -20,9 +20,11 @@ namespace Oylik.Agent;
 /// <summary>
 /// Agentning tizim tray ikonasi (asosiy oynasiz Avalonia ilova). Faqat interaktiv sessiyada (Startup rejimi) ishga tushadi.
 /// Ikona rangi — holat (yashil/sariq/qizil/kulrang nuqta), tooltip — qisqa holat, o'ng tugma — menyu,
-/// bosilganda — kichik holat oynasi. Ma'lumot worker'dan <see cref="AgentStatusFeed"/> orqali keladi.
+/// bosilganda — kichik holat oynasi. Ma'lumot worker'dan <see cref="AgentStatusFeed"/> orqali keladi — bitta jarayonda to'g'ridan,
+/// §4 <paramref name="remote"/> rejimida xizmatdan pipe orqali (<see cref="AgentPipeFeed"/>); «Chiqish» u holda faqat trayni yopadi.
 /// </summary>
-public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed feed, IHostApplicationLifetime host) : Application
+/// <param name="host">Birlashgan rejimda host (to'xtasa tray yopiladi); tray-only/snapshot — null.</param>
+public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed feed, IHostApplicationLifetime? host, bool remote) : Application
 {
     /// <summary>Windows tray tooltip chegarasi (NOTIFYICONDATA.szTip = 128 belgi).</summary>
     private const int TooltipMax = 127;
@@ -47,7 +49,7 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
             _lifetime = lifetime;
             lifetime.Exit += (_, _) => _tray?.Dispose(); // ikona tray'da "arvoh" bo'lib qolmasin
             // Host o'zi to'xtasa (service stop / yiqilish) — tray ham yopiladi.
-            host.ApplicationStopping.Register(() => Dispatcher.UIThread.Post(() => lifetime.Shutdown()));
+            host?.ApplicationStopping.Register(() => Dispatcher.UIThread.Post(() => lifetime.Shutdown()));
             if (AgentArgs.SnapshotOf(lifetime.Args ?? []) is { } folder)
             {
                 _ = SnapshotAsync(folder); // UI'ni ko'rish: Sozlamalar oynasi 3 tilda PNG → chiqish
@@ -88,7 +90,7 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
     private void Update(AgentStatus status)
     {
         Strings.SetLanguage(UiLanguages.Parse(status.Language));
-        var lines = StatusLines(status);
+        var lines = StatusLines(status, remote && !feed.ServiceReachable);
         if (_tray is not null)
         {
             _tray.Icon = IconFor(status.Health);
@@ -102,15 +104,21 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
         _statusItem!.Header = Strings.AgentMenuStatus;
         _settingsItem!.Header = Strings.AgentMenuSettings;
         _logsItem!.Header = Strings.AgentMenuLogs;
-        _exitItem!.Header = Strings.AgentMenuExit;
-        _window?.Show(status);
+        _exitItem!.Header = remote ? Strings.AgentMenuExitTray : Strings.AgentMenuExit;
+        _window?.Show(status, remote && !feed.ServiceReachable);
     }
 
-    /// <summary>Qisqa holat: terminal, bugungi voqealar, server (hali tick bo'lmasa — «Ishga tushmoqda…»).</summary>
-    internal static IReadOnlyList<string> StatusLines(AgentStatus s) => s.UpdatedAt is null
-        ? [Strings.AgentStarting]
-        : [Strings.AgentTerminalLine(s), Strings.AgentEventsToday(s.TodayEvents),
-           s.ServerConfigured ? $"{Strings.AgentServerLine(s)} · {Strings.AgentRealtimeLine(s)}" : Strings.AgentServerLine(s)];
+    /// <summary>Qisqa holat: terminal, bugungi voqealar, server (hali tick bo'lmasa — «Ishga tushmoqda…»); xizmat javob bermasa — birinchi qator.</summary>
+    internal static IReadOnlyList<string> StatusLines(AgentStatus s, bool serviceUnreachable = false)
+    {
+        var lines = s.UpdatedAt is null
+            ? new List<string> { Strings.AgentStarting }
+            : [Strings.AgentTerminalLine(s), Strings.AgentEventsToday(s.TodayEvents),
+               s.ServerConfigured ? $"{Strings.AgentServerLine(s)} · {Strings.AgentRealtimeLine(s)}" : Strings.AgentServerLine(s)];
+        if (serviceUnreachable)
+            lines.Insert(0, Strings.AgentServiceUnreachable);
+        return lines;
+    }
 
     private void ShowStatus()
     {
@@ -121,7 +129,7 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
         }
         _window = new StatusWindow();
         _window.Closed += (_, _) => _window = null;
-        _window.Show(feed.Current);
+        _window.Show(feed.Current, remote && !feed.ServiceReachable);
         _window.Show();
         _window.Activate();
     }
@@ -254,14 +262,14 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
             Opened += (_, _) => PlaceNearTray(); // o'lcham ma'lum bo'lgach
         }
 
-        public void Show(AgentStatus status)
+        public void Show(AgentStatus status, bool serviceUnreachable = false)
         {
             _title.Text = Strings.AgentTrayTitle;
             _close.Content = Strings.AgentStatusClose;
             _lines.Children.Clear();
-            foreach (var line in StatusLines(status))
+            foreach (var line in StatusLines(status, serviceUnreachable))
                 _lines.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
-            foreach (var error in new[] { status.TerminalError, status.SyncError })
+            foreach (var error in new[] { status.TerminalError, status.SyncError, status.ConfigError })
                 if (error is { Length: > 0 })
                     _lines.Children.Add(new TextBlock
                     {
