@@ -19,7 +19,8 @@ public enum AttendanceType
 /// </summary>
 public sealed record RegisterInstallationRequest(string Name, string RegistrationKey, Guid? InstallationId = null);
 
-public sealed record RegisterInstallationResponse(Guid InstallationId, string ApiKey);
+/// <summary><paramref name="AdminPassword"/> — Bosqich 7: yangi o'rnatmada yaratilgan <c>admin</c> hisobining bir martalik paroli (faqat shu javobda; tiklashda null).</summary>
+public sealed record RegisterInstallationResponse(Guid InstallationId, string ApiKey, string? AdminPassword = null);
 
 /// <summary>POST /api/installations/{id}/pairing-codes → 6 xonali kod, 10 daqiqa.</summary>
 public sealed record PairingCodeResponse(string Code, DateTimeOffset ExpiresAt);
