@@ -556,6 +556,22 @@ public sealed class AgentSettingsModel(
         return new(AgentTerminalOutcome.Ok, info, Terminal: savedTerminal);
     }
 
+    /// <summary>§0.3: «Dastlabki import: N kun» alohida saqlash (ro'yxat oynasida maydon o'zgarganda). 0–90 dan tashqari — false.</summary>
+    public async Task<bool> SaveInitialLookBackDaysAsync(int days, CancellationToken ct = default)
+    {
+        if (days is < 0 or > AgentState.MaxInitialLookBackDays)
+            return false;
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        if (store.State.InitialLookBackDays != days)
+        {
+            await store.UpdateStateAsync(s => s.InitialLookBackDays = days, ct);
+            _log($"Dastlabki import: {days} kun");
+        }
+        Current = await SnapshotAsync(ct);
+        return true;
+    }
+
     /// <summary>Bosqich 8: terminalni ro'yxatdan o'chiradi — paroli (agent.secrets) va kursori ham; voqealar (outbox) qoladi.</summary>
     public async Task RemoveTerminalAsync(string key, CancellationToken ct = default)
     {

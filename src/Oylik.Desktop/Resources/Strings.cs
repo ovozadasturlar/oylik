@@ -629,6 +629,45 @@ public static partial class Strings
         "Agent birinchi ulanganda (yoki bazasi yo'qolganda) terminal tarixidan shuncha kun orqaga voqealar olinadi. 0 — eski voqealar olinmaydi, davomat faqat hozirdan boshlab yoziladi.",
         "При первом подключении агента (или потере его базы) события берутся из истории терминала за столько дней назад. 0 — старые события не берутся, посещаемость пишется только с этого момента.");
     public static string AgentInitialLookBackInvalid => L("Dastlabki import kunlari 0 dan 90 gacha bo'lsin.", "Дни первичного импорта — от 0 до 90.");
+    // Bosqich 8 §6: Terminallar ro'yxati (agent.json), rejimlar, sozlama fayli xatosi
+    public static string AgentTerminalsSection => L("Terminallar", "Терминалы");
+    public static string AgentTerminalsHint => L(
+        "Bir agentga bir nechta terminal qo'shiladi; har birining nomi (eshik), manzili, paroli va rejimi bo'ladi. Hozircha agent ro'yxatdagi birinchi yoqilgan terminal bilan ishlaydi, qolganlari «kutilmoqda».",
+        "К одному агенту добавляется несколько терминалов; у каждого — имя (дверь), адрес, пароль и режим. Пока агент работает с первым включённым терминалом в списке, остальные «ожидают».");
+    public static string AgentTerminalsEmpty => L("Hali terminal yo'q — manzil va parolni kiritib «Saqlash»ni bosing.", "Терминалов пока нет — введите адрес и пароль и нажмите «Сохранить».");
+    public static string AgentTerminalAdd => L("Qo'shish", "Добавить");
+    public static string AgentTerminalEdit => L("Tahrirlash", "Изменить");
+    public static string AgentTerminalDelete => L("O'chirish", "Удалить");
+    public static string AgentTerminalCancel => L("Bekor", "Отмена");
+    public static string AgentTerminalDeleteConfirm(string name) => F($"«{name}» terminali ro'yxatdan o'chirilsinmi? Paroli ham o'chadi; davomat voqealari serverda qoladi.", $"Удалить терминал «{name}» из списка? Пароль тоже удалится; события посещаемости останутся на сервере.");
+    public static string AgentTerminalRemoved => L("Terminal ro'yxatdan o'chirildi.", "Терминал удалён из списка.");
+    public static string AgentTerminalNewTitle => L("Yangi terminal", "Новый терминал");
+    public static string AgentTerminalEditTitle(string name) => F($"Tahrirlash: {name}", $"Изменение: {name}");
+    public static string AgentTerminalNameLabel => L("Eshik nomi (masalan «Asosiy», «Garaj»; bo'sh — «Terminal N»)", "Имя двери (например «Главная», «Гараж»; пусто — «Terminal N»)");
+    public static string AgentTerminalModeLabel => L("Rejim", "Режим");
+    public static string AgentTerminalModeName(Oylik.Data.Agent.TerminalMode mode) => mode switch
+    {
+        Oylik.Data.Agent.TerminalMode.Button => L("Tugma bilan — xodim Kelish/Ketish tugmasini bosadi", "С кнопкой — сотрудник нажимает Приход/Уход"),
+        Oylik.Data.Agent.TerminalMode.Auto => L("Avtomatik — oxirgi holatiga qarab", "Автоматический — по последнему состоянию"),
+        Oylik.Data.Agent.TerminalMode.In => L("Faqat kirish", "Только вход"),
+        Oylik.Data.Agent.TerminalMode.Out => L("Faqat chiqish", "Только выход"),
+        _ => "",
+    };
+    public static string AgentTerminalModeShort(Oylik.Data.Agent.TerminalMode mode) => mode switch
+    {
+        Oylik.Data.Agent.TerminalMode.Button => L("Tugma bilan", "С кнопкой"),
+        Oylik.Data.Agent.TerminalMode.Auto => L("Avtomatik", "Автоматический"),
+        Oylik.Data.Agent.TerminalMode.In => L("Faqat kirish", "Только вход"),
+        Oylik.Data.Agent.TerminalMode.Out => L("Faqat chiqish", "Только выход"),
+        _ => "",
+    };
+    public static string AgentTerminalStateActive => L("faol", "активен");
+    public static string AgentTerminalStateWaiting => L("kutilmoqda", "ожидает");
+    public static string AgentTerminalStateOff => L("o'chiq", "выключен");
+    public static string AgentTerminalNoPassword => L("parol kiritilmagan", "пароль не введён");
+    public static string AgentTerminalSerialUnknown => L("seriya birinchi ulanishda aniqlanadi", "серийный номер определится при первом подключении");
+    public static string AgentConfigFileHint(string path) => F($"Sozlamalar faylda: {path} — qo'lda tahrirlash mumkin, 1 soniyada qo'llanadi.", $"Настройки в файле: {path} — можно править вручную, применяется за 1 секунду.");
+    public static string AgentConfigError(string error) => F($"Sozlama fayli xato: {error} — oxirgi to'g'ri sozlama ko'rsatilmoqda.", $"Ошибка файла настроек: {error} — показана последняя верная настройка.");
 
     /// <summary>`Server: ulangan · lokal · oxirgi 10:41 · Qorovul-1 (10:40)`</summary>
     public static string ServerStatus(Oylik.Data.Sync.ServerRoute route, DateTimeOffset? lastSync, string? device, DateTimeOffset? deviceSeen)

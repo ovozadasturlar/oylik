@@ -112,4 +112,79 @@ public sealed class AgentSettingsWindowTests : IAsyncLifetime
             window.Close();
         }
     }
+
+    /// <summary>
+    /// Bosqich 8 §6: Terminallar varag'i — ro'yxat bo'sh bo'lsa muharrir ochiq; nom/manzil/parol/rejim kiritib «Saqlash» → agent.json
+    /// (seriya terminaldan), parol agent.secrets da, ro'yxatda qator «nom · rejim · faol», muharrir yopiladi, «Qo'shish» ko'rinadi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Terminal_added_in_the_editor_is_written_to_agent_json_and_listed()
+    {
+        var model = new AgentSettingsModel(_store, terminalClientFactory: (url, pass) => new Oylik.Data.Terminal.HikTerminalClient(url, "admin", pass, new HttpClient(new FakeTerminal())));
+        var window = new AgentSettingsWindow(_store, () => { }, AgentUiLanguage.UzLatn, model) { WorkingAreaOverride = new Rect(0, 0, 1366, 728) };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        await window.SettingsLoaded;
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            window.SelectTab(1);
+            Dispatcher.UIThread.RunJobs();
+            var boxes = window.GetVisualDescendants().OfType<TextBox>().ToList();
+            boxes.Single(b => b.Watermark == "Asosiy").Text = "Garaj";
+            boxes.Single(b => b.Watermark == "192.168.1.2").Text = "192.0.2.77";
+            boxes.Single(b => b.PasswordChar == '•').Text = "maxfiy";
+            window.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 2; // Faqat kirish
+            var save = window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, AgentStrings.TerminalSave));
+            save.IsEffectivelyVisible.Should().BeTrue("ro'yxat bo'sh — muharrir ochiq");
+            save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            for (var i = 0; i < 100 && _store.Config.Terminals.Count == 0; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(50);
+            }
+            Dispatcher.UIThread.RunJobs();
+
+            var t = _store.Config.Terminals.Should().ContainSingle().Subject;
+            t.Name.Should().Be("Garaj");
+            t.Url.Should().Be("http://192.0.2.77");
+            t.Mode.Should().Be(TerminalMode.In);
+            t.Serial.Should().Be(FakeTerminal.Serial, "yoqilgan terminal — seriya qurilmadan");
+            t.Enabled.Should().BeTrue();
+            _store.Secrets.GetTerminalPassword(FakeTerminal.Serial).Should().Be("maxfiy");
+            File.ReadAllText(_store.ConfigFile.Path).Should().Contain("\"mode\": \"in\"").And.Contain("<saqlangan>").And.NotContain("maxfiy");
+
+            var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(x => x.Text).ToList();
+            texts.Should().Contain(x => x != null && x.StartsWith("Garaj · ") && x.EndsWith(" · " + AgentStrings.AgentTerminalStateActive));
+            var buttons = window.GetVisualDescendants().OfType<Button>().ToList();
+            buttons.Single(b => Equals(b.Content, AgentStrings.AgentTerminalAdd)).IsEffectivelyVisible.Should().BeTrue("muharrir yopildi — «Qo'shish»");
+            buttons.Single(b => Equals(b.Content, AgentStrings.TerminalSave)).IsEffectivelyVisible.Should().BeFalse();
+            buttons.Should().Contain(b => Equals(b.Content, AgentStrings.AgentTerminalEdit)).And.Contain(b => Equals(b.Content, AgentStrings.AgentTerminalDelete));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>Soxta Hikvision: deviceInfo (seriya), attendanceMode GET/PUT, keyCfg — «Saqlash» uchun yetarli.</summary>
+    private sealed class FakeTerminal : HttpMessageHandler
+    {
+        public const string Serial = "WINDOWSERIAL1";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/ISAPI/System/deviceInfo", StringComparison.Ordinal))
+                return Task.FromResult(Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{Serial}</serialNumber><firmwareVersion>V1</firmwareVersion></DeviceInfo>", "application/xml"));
+            if (path.EndsWith("/ISAPI/AccessControl/Configuration/attendanceMode", StringComparison.Ordinal))
+                return Task.FromResult(Text(request.Method == HttpMethod.Get ? "{\"AttendanceMode\":{\"mode\":\"disable\"}}" : "{}", "application/json"));
+            if (path.Contains("/ISAPI/AccessControl/keyCfg/", StringComparison.Ordinal))
+                return Task.FromResult(Text("{}", "application/json"));
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { Content = new StringContent(path) });
+        }
+
+        private static HttpResponseMessage Text(string body, string type) =>
+            new(System.Net.HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, type) };
+    }
 }

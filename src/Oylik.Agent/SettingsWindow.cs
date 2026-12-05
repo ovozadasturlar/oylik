@@ -12,15 +12,15 @@ using Serilog;
 namespace Oylik.Agent;
 
 /// <summary>
-/// Bosqich 4 (reja #2): tray «Sozlamalar…» oynasi — desktop shart emas. Ikki bo'lim: Server (faqat mavjud o'rnatmaga
-/// ulanish — JOIN; yangi ro'yxatdan o'tish agentda yo'q) va Terminal (manzil, parol, ☑ o'qilsin, ☑ tasdiq → Tekshirish/Saqlash).
+/// Tray «Sozlamalar…» oynasi — desktop shart emas. Ikki varaq: Server (faqat mavjud o'rnatmaga ulanish — JOIN; manzillar) va
+/// Terminallar (Bosqich 8 §6: ro'yxat — nom, manzil, rejim, yoqiq, holat; Qo'shish / Tahrirlash / O'chirish, muharrirda Tekshirish /
+/// Saqlash; «Dastlabki import: N kun»). Hamma sozlama agent.json ga yoziladi (parollar — agent.secrets), fayl qo'lda tahrirlansa
+/// oyna qayta ochilganda yangisini ko'rsatadi; fayl xato bo'lsa yuqorida banner (qator + sabab).
 /// Mantiq — <see cref="AgentSettingsModel"/> (UI'siz, testlanadi); bu oyna faqat maydonlar va matnlar. Har saqlashdan keyin
-/// <paramref name="saved"/> chaqiriladi — worker darhol tick qiladi, agent yangi sozlama bilan ishlaydi.
-/// Bosqich 8 §0: Server varag'ida «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?» ogohlantirishi + «Davom et» (terminaldan
-/// import tasdig'i); Terminal varag'ida «Dastlabki import: N kun» (0–90, standart 30; 0 — faqat hozirdan).
-/// Ekran: oyna ish maydonidan (taskbar'siz, DPI hisobga olingan) baland bo'lmaydi — maydonlar scroll ichida, tugmalar
-/// (Ulanish / Manzillarni saqlash / Tekshirish / Saqlash / Yopish) va natija xabari pastdagi doimiy panelda; yuklangach ish
-/// maydoni markazida (1366×768 da ham «Ulanish» ko'rinadi — mijoz noutbuki).
+/// <paramref name="saved"/> chaqiriladi — worker darhol tick qiladi.
+/// §0: Server varag'ida «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?» ogohlantirishi + «Davom et».
+/// Ekran: oyna ish maydonidan (taskbar'siz, DPI hisobga olingan) baland bo'lmaydi — maydonlar scroll ichida, tugmalar va natija
+/// xabari pastdagi doimiy panelda; yuklangach ish maydoni markazida (1366×768 da ham «Ulanish» ko'rinadi).
 /// </summary>
 public sealed class SettingsWindow : Window
 {
@@ -30,6 +30,9 @@ public sealed class SettingsWindow : Window
     private readonly Action _saved;
     private readonly UiLanguage? _language;
     private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Umumiy: agent.json xatosi banneri va fayl yo'li
+    private readonly TextBlock _configError = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, IsVisible = false, Foreground = new SolidColorBrush(Color.FromRgb(0xC6, 0x28, 0x28)) };
 
     // Server
     private readonly TextBlock _serverState = new() { TextWrapping = TextWrapping.Wrap };
@@ -45,19 +48,30 @@ public sealed class SettingsWindow : Window
     private readonly TextBlock _emptyWarning = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, IsVisible = false };
     private readonly Button _continueImport = new() { IsVisible = false };
 
-    // Terminal
+    // Terminallar: ro'yxat + muharrir
+    private readonly StackPanel _terminalList = new() { Spacing = 6 };
+    private readonly TextBlock _terminalsEmpty = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.7, FontSize = 12 };
+    private readonly StackPanel _editor = new() { Spacing = 8, IsVisible = false };
+    private readonly TextBlock _editorTitle = new() { FontWeight = FontWeight.SemiBold };
+    private readonly TextBox _terminalName = new() { MaxLength = AgentConfig.MaxNameLength, Watermark = "Asosiy" };
     private readonly TextBox _terminalUrl = new() { Watermark = "192.168.1.2" };
     private readonly TextBox _terminalPassword = new() { PasswordChar = '•' };
-    private readonly CheckBox _terminalEnabled = new();
-    private readonly CheckBox _terminalConfirm = new();
-    /// <summary>§0.3: «Dastlabki import: N kun» (0–90).</summary>
+    private readonly ComboBox _terminalMode = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly CheckBox _terminalEnabled = new() { IsChecked = true };
+    /// <summary>Tahrirlanayotgan terminal kaliti; null — yangi.</summary>
+    private string? _editingKey;
+    private bool _editingHasPassword;
+    /// <summary>§0.3: «Dastlabki import: N kun» (0–90) — o'zgarganda darhol saqlanadi.</summary>
     private readonly NumericUpDown _lookBack = new()
     {
         Minimum = 0, Maximum = AgentState.MaxInitialLookBackDays, Increment = 1, FormatString = "0", ClipValueToMinMax = true,
         Value = AgentState.DefaultInitialLookBackDays, Width = 140, HorizontalAlignment = HorizontalAlignment.Left,
     };
+    private bool _applying;
+    private readonly Button _add = new();
     private readonly Button _test = new();
     private readonly Button _save = new();
+    private readonly Button _cancel = new();
     private readonly TextBlock _terminalMessage = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
 
     private readonly Button _close = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
@@ -77,13 +91,14 @@ public sealed class SettingsWindow : Window
     public Rect? WorkingAreaOverride { get; set; }
 
     /// <param name="language">Snapshot uchun: bazadagi til o'rniga shu til. null — bazadagi (desktop tanlagan) til.</param>
-    public SettingsWindow(AgentStore store, Action saved, UiLanguage? language = null)
+    /// <param name="model">Testlar uchun: soxta terminal bilan model; null — haqiqiy.</param>
+    public SettingsWindow(AgentStore store, Action saved, UiLanguage? language = null, AgentSettingsModel? model = null)
     {
         _saved = saved;
         _language = language;
-        _model = new AgentSettingsModel(store, log: m => Log.Information("{Message}", m));
+        _model = model ?? new AgentSettingsModel(store, log: m => Log.Information("{Message}", m));
         Title = Strings.AgentSettingsTitle;
-        Width = 520;
+        Width = 560;
         MinWidth = 420;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -92,9 +107,12 @@ public sealed class SettingsWindow : Window
 
         _join.Click += async (_, _) => await GuardAsync(JoinAsync);
         _saveUrls.Click += async (_, _) => await GuardAsync(SaveServerUrlsAsync);
+        _continueImport.Click += async (_, _) => await GuardAsync(ConfirmImportAsync);
+        _add.Click += (_, _) => OpenEditor(null);
         _test.Click += async (_, _) => await GuardAsync(TestTerminalAsync);
         _save.Click += async (_, _) => await GuardAsync(SaveTerminalAsync);
-        _continueImport.Click += async (_, _) => await GuardAsync(ConfirmImportAsync);
+        _cancel.Click += (_, _) => CloseEditor();
+        _lookBack.ValueChanged += async (_, _) => { if (!_applying) await GuardAsync(SaveLookBackAsync); };
         _close.Click += (_, _) => Close();
         Opened += async (_, _) => await GuardAsync(LoadAsync);
 
@@ -103,8 +121,10 @@ public sealed class SettingsWindow : Window
         _serverActions.Children.Add(_join);
         _serverActions.Children.Add(_saveUrls);
         _serverActions.Children.Add(_continueImport);
+        _terminalActions.Children.Add(_add);
         _terminalActions.Children.Add(_test);
         _terminalActions.Children.Add(_save);
+        _terminalActions.Children.Add(_cancel);
         var actions = new DockPanel();
         DockPanel.SetDock(_close, Dock.Right);
         actions.Children.Add(_close);
@@ -203,19 +223,37 @@ public sealed class SettingsWindow : Window
         return new TabItem { Header = tab, Content = panel, FontSize = 14 };
     }
 
-    /// <summary>Ikki bo'lim — ikki varaq (oyna ekranga sig'sin): «Server» va «Terminal»; pastda «Yopish».</summary>
+    /// <summary>Ikki varaq: «Server» va «Terminallar»; yuqorida agent.json xatosi banneri; pastda tugmalar paneli.</summary>
     private void BuildLayout()
     {
         _body.Children.Clear();
         _join.Content = Strings.JoinButton;
         _saveUrls.Content = Strings.SaveServerAddresses;
-        _test.Content = Strings.TerminalTest;
-        _save.Content = Strings.TerminalSave;
         _continueImport.Content = Strings.AgentContinueImport;
         _emptyWarning.Text = Strings.AgentNoEmployeesWarning;
+        _add.Content = Strings.AgentTerminalAdd;
+        _test.Content = Strings.TerminalTest;
+        _save.Content = Strings.TerminalSave;
+        _cancel.Content = Strings.AgentTerminalCancel;
         _close.Content = Strings.AgentStatusClose;
+        _terminalsEmpty.Text = Strings.AgentTerminalsEmpty;
         _terminalEnabled.Content = new TextBlock { Text = Strings.TerminalEnabledLabel, TextWrapping = TextWrapping.Wrap };
-        _terminalConfirm.Content = new TextBlock { Text = Strings.TerminalRequireConfirmLabel, TextWrapping = TextWrapping.Wrap };
+        _terminalMode.ItemsSource = TerminalModes.All.Select(Strings.AgentTerminalModeName).ToList();
+        if (_terminalMode.SelectedIndex < 0)
+            _terminalMode.SelectedIndex = 0;
+
+        _editor.Children.Clear();
+        foreach (var c in new Control[]
+                 {
+                     _editorTitle,
+                     Field(Strings.AgentTerminalNameLabel, _terminalName),
+                     Field(Strings.TerminalUrlLabel, _terminalUrl),
+                     Field(Strings.TerminalPasswordLabel, _terminalPassword),
+                     Hint(Strings.AgentTerminalPasswordKept),
+                     Field(Strings.AgentTerminalModeLabel, _terminalMode),
+                     _terminalEnabled,
+                 })
+            _editor.Children.Add(c);
 
         var tabs = new TabControl();
         tabs.Items.Add(Section(Strings.AgentTabServer, Strings.AgentSettingsServerSection,
@@ -228,20 +266,20 @@ public sealed class SettingsWindow : Window
             Field(Strings.JoinCodeLabel, _code),
             Hint(Strings.AgentJoinCodeHint),
             Hint(Strings.AgentServerUrlsHint)));
-        tabs.Items.Add(Section(Strings.AgentTabTerminal, Strings.TerminalSection,
-            Hint(Strings.AgentSettingsTerminalHint),
-            Field(Strings.TerminalUrlLabel, _terminalUrl),
-            Field(Strings.TerminalPasswordLabel, _terminalPassword),
-            Hint(Strings.AgentTerminalPasswordKept),
-            _terminalEnabled,
-            _terminalConfirm,
+        tabs.Items.Add(Section(Strings.AgentTabTerminal, Strings.AgentTerminalsSection,
+            Hint(Strings.AgentTerminalsHint),
+            _terminalList,
+            _terminalsEmpty,
+            _editor,
             Field(Strings.AgentInitialLookBackLabel, _lookBack),
-            Hint(Strings.AgentInitialLookBackHint)));
+            Hint(Strings.AgentInitialLookBackHint),
+            Hint(Strings.AgentConfigFileHint(_model.Store.ConfigFile.Path))));
         // Server ulangan bo'lsa odatda terminal sozlanadi — o'sha varaq ochiq.
         tabs.SelectedIndex = _model.Current is { ServerConfigured: true, ApiKeyUnreadable: false } ? 1 : 0;
         tabs.SelectionChanged += (_, _) => ShowActionsFor(tabs.SelectedIndex);
         ShowActionsFor(tabs.SelectedIndex);
 
+        _body.Children.Add(_configError);
         _body.Children.Add(tabs);
         _footer.IsVisible = true;
     }
@@ -253,14 +291,47 @@ public sealed class SettingsWindow : Window
         _terminalActions.IsVisible = _terminalMessage.IsVisible = tab == 1;
     }
 
+    /// <summary>Terminal varag'i tugmalari: ro'yxat rejimida «Qo'shish», muharrirda «Tekshirish / Saqlash / Bekor».</summary>
+    private void ShowTerminalButtons()
+    {
+        var editing = _editor.IsVisible;
+        _add.IsVisible = !editing;
+        _test.IsVisible = _save.IsVisible = editing;
+        _cancel.IsVisible = editing && (_terminalList.Children.Count > 0 || _editingKey is not null);
+    }
+
     /// <summary>Baza o'qilib maydonlar to'ldirildi (yoki xato chiqdi) — snapshot shuni kutadi.</summary>
     public Task SettingsLoaded => _loaded.Task;
 
-    /// <summary>Snapshot uchun: 0 — Server, 1 — Terminal varag'i.</summary>
+    /// <summary>Snapshot/test uchun: 0 — Server, 1 — Terminallar varag'i.</summary>
     public void SelectTab(int index)
     {
         if (_body.Children.OfType<TabControl>().FirstOrDefault() is { } tabs)
             tabs.SelectedIndex = index;
+    }
+
+    /// <summary>Test uchun: muharrirni ochish (null — yangi terminal).</summary>
+    public void OpenEditor(string? key)
+    {
+        var item = key is null ? null : _model.Current?.TerminalList.FirstOrDefault(t => t.Config.Key == key);
+        _editingKey = item?.Config.Key;
+        _editingHasPassword = item?.HasPassword ?? false;
+        _editorTitle.Text = item is null ? Strings.AgentTerminalNewTitle : Strings.AgentTerminalEditTitle(item.Config.Name);
+        _terminalName.Text = item?.Config.Name ?? "";
+        _terminalUrl.Text = item?.Config.Url ?? "";
+        _terminalPassword.Text = _editingHasPassword ? PasswordPlaceholder : "";
+        _terminalMode.SelectedIndex = TerminalModes.All.ToList().IndexOf(item?.Config.Mode ?? TerminalMode.Button);
+        _terminalEnabled.IsChecked = item?.Config.Enabled ?? true;
+        _editor.IsVisible = true;
+        _terminalMessage.Text = "";
+        ShowTerminalButtons();
+    }
+
+    private void CloseEditor()
+    {
+        _editingKey = null;
+        _editor.IsVisible = false;
+        ShowTerminalButtons();
     }
 
     private async Task LoadAsync()
@@ -281,25 +352,90 @@ public sealed class SettingsWindow : Window
         }
     }
 
-    /// <summary>Bazadagi holatni maydonlarga (parol ko'rsatilmaydi — faqat «bor» belgisi).</summary>
+    /// <summary>Holatni maydonlarga (parol ko'rsatilmaydi — faqat «bor» belgisi); terminallar ro'yxati qayta chiziladi.</summary>
     private void Apply(AgentSettingsSnapshot s)
     {
-        _localUrl.Text = s.LocalServerUrl ?? "";
-        _globalUrl.Text = s.GlobalServerUrl ?? "";
-        _serverState.Text = s.ApiKeyUnreadable ? Strings.AgentApiKeyUnreadable
-            : s.ServerConfigured ? Strings.AgentServerJoined(s.InstallationId.ToString())
-            : Strings.AgentServerNotJoined;
-        _saveUrls.IsEnabled = s.ServerConfigured; // hali JOIN qilinmagan — avval ulanish
-        _emptyWarning.IsVisible = _continueImport.IsVisible = s.NeedsImportConfirmation;
-        _terminalUrl.Text = s.TerminalUrl ?? "";
-        _terminalPassword.Text = s.TerminalHasPassword ? PasswordPlaceholder : "";
-        _terminalEnabled.IsChecked = s.TerminalEnabled;
-        _terminalConfirm.IsChecked = s.TerminalRequireConfirm;
-        _lookBack.Value = s.InitialLookBackDays;
+        _applying = true;
+        try
+        {
+            _configError.Text = s.ConfigError is { } err ? Strings.AgentConfigError(err) : "";
+            _configError.IsVisible = s.ConfigError is not null;
+            _localUrl.Text = s.LocalServerUrl ?? "";
+            _globalUrl.Text = s.GlobalServerUrl ?? "";
+            _serverState.Text = s.ApiKeyUnreadable ? Strings.AgentApiKeyUnreadable
+                : s.ServerConfigured ? Strings.AgentServerJoined(s.InstallationId.ToString())
+                : Strings.AgentServerNotJoined;
+            _saveUrls.IsEnabled = s.ServerConfigured; // hali JOIN qilinmagan — avval ulanish
+            _emptyWarning.IsVisible = _continueImport.IsVisible = s.NeedsImportConfirmation;
+            _lookBack.Value = s.InitialLookBackDays;
+            RenderTerminals(s);
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    /// <summary>Ro'yxat: har qatorda nom · rejim · holat (faol / kutilmoqda / o'chiq), manzil · seriya, Tahrirlash / O'chirish.</summary>
+    private void RenderTerminals(AgentSettingsSnapshot s)
+    {
+        _terminalList.Children.Clear();
+        var items = s.TerminalList;
+        var activeKey = items.FirstOrDefault(t => t.Config.Enabled)?.Config.Key;
+        foreach (var item in items)
+        {
+            var t = item.Config;
+            var state = !t.Enabled ? Strings.AgentTerminalStateOff : t.Key == activeKey ? Strings.AgentTerminalStateActive : Strings.AgentTerminalStateWaiting;
+            var head = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Text = $"{t.Name} · {Strings.AgentTerminalModeShort(t.Mode)} · {state}" };
+            var detail = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75,
+                Text = string.Join(" · ", new[] { t.Url, t.Serial.Length > 0 ? t.Serial : Strings.AgentTerminalSerialUnknown, item.HasPassword ? null : Strings.AgentTerminalNoPassword }.Where(x => x is not null)),
+            };
+            var edit = new Button { Content = Strings.AgentTerminalEdit, FontSize = 12, Tag = t.Key };
+            var delete = new Button { Content = Strings.AgentTerminalDelete, FontSize = 12, Tag = t.Key };
+            edit.Click += (_, _) => OpenEditor(t.Key);
+            delete.Click += async (_, _) => await GuardAsync(() => DeleteTerminalAsync(t));
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top, Children = { edit, delete } };
+            DockPanel.SetDock(buttons, Dock.Right);
+            _terminalList.Children.Add(new Border
+            {
+                Padding = new Thickness(10, 8),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(64, 128, 128, 128)),
+                Child = new DockPanel { Children = { buttons, new StackPanel { Spacing = 2, Children = { head, detail } } } },
+            });
+        }
+        _terminalsEmpty.IsVisible = items.Count == 0;
+        if (items.Count == 0 && !_editor.IsVisible)
+            OpenEditor(null); // birinchi terminal — muharrir darhol ochiq («Saqlash» ko'rinadi)
+        else if (_editingKey is not null && items.All(t => t.Config.Key != _editingKey))
+            CloseEditor(); // tahrirlanayotgan terminal faylda o'chirilgan
+        ShowTerminalButtons();
+    }
+
+    /// <summary>Parol maydoni o'zgarmagan (yulduzchalar) yoki bo'sh — null: model saqlanganini ishlatadi.</summary>
+    private string? EnteredPassword()
+    {
+        var text = _terminalPassword.Text ?? "";
+        return text.Length == 0 || text == PasswordPlaceholder ? null : text;
     }
 
     /// <summary>§0.3: maydon qiymati (bo'sh — standart 30).</summary>
     private int EnteredLookBackDays() => (int)Math.Round((double)(_lookBack.Value ?? AgentState.DefaultInitialLookBackDays));
+
+    private TerminalConfig Draft()
+    {
+        var existing = _editingKey is null ? null : _model.Current?.TerminalList.FirstOrDefault(t => t.Config.Key == _editingKey)?.Config;
+        return (existing ?? new TerminalConfig()) with
+        {
+            Name = _terminalName.Text?.Trim() ?? "",
+            Url = _terminalUrl.Text?.Trim() ?? "",
+            Mode = TerminalModes.All[Math.Max(0, _terminalMode.SelectedIndex)],
+            Enabled = _terminalEnabled.IsChecked == true,
+        };
+    }
 
     /// <summary>§0.2: «Davom et» — xodimsiz o'rnatmada ham terminaldan import boshlansin.</summary>
     private async Task ConfirmImportAsync()
@@ -319,13 +455,6 @@ public sealed class SettingsWindow : Window
         }
     }
 
-    /// <summary>Parol maydoni o'zgarmagan (yulduzchalar) yoki bo'sh — null: model bazadagisini ishlatadi.</summary>
-    private string? EnteredPassword()
-    {
-        var text = _terminalPassword.Text ?? "";
-        return text.Length == 0 || text == PasswordPlaceholder ? null : text;
-    }
-
     private async Task JoinAsync()
     {
         _serverMessage.Text = Strings.AgentJoining;
@@ -333,7 +462,7 @@ public sealed class SettingsWindow : Window
         try
         {
             var r = await _model.JoinAsync(_localUrl.Text, _globalUrl.Text, _mainId.Text, _code.Text);
-            if (r.Outcome == AgentJoinOutcome.DifferentServer && await ConfirmSwitchAsync())
+            if (r.Outcome == AgentJoinOutcome.DifferentServer && await ConfirmAsync(Strings.AgentSwitchServerConfirm))
                 r = await _model.JoinAsync(_localUrl.Text, _globalUrl.Text, _mainId.Text, _code.Text, switchConfirmed: true);
             _serverMessage.Text = r.Outcome switch
             {
@@ -376,7 +505,7 @@ public sealed class SettingsWindow : Window
             var r = await _model.SaveServerUrlsAsync(_localUrl.Text, _globalUrl.Text);
             if (r.Outcome == AgentUrlsOutcome.DifferentServer)
             {
-                if (!await ConfirmSwitchAsync())
+                if (!await ConfirmAsync(Strings.AgentSwitchServerConfirm))
                 {
                     _serverMessage.Text = Strings.AgentServerUrlsSavedNot;
                     return;
@@ -414,10 +543,8 @@ public sealed class SettingsWindow : Window
 
     private static string FoundSuffix(string? foundLocalUrl) => foundLocalUrl is null ? "" : " " + Strings.AgentLocalUrlFound(foundLocalUrl);
 
-    /// <summary>
-    /// 6.1: «Shu serverga o'tilsinmi? Ulanish kaliti bekor bo'ladi…» — STANDART tugma «Yo'q» (Enter/Esc = rad etish).
-    /// </summary>
-    private async Task<bool> ConfirmSwitchAsync()
+    /// <summary>Tasdiq oynasi — STANDART tugma «Yo'q» (Enter/Esc = rad etish): server almashishi, terminalni o'chirish.</summary>
+    private async Task<bool> ConfirmAsync(string text)
     {
         var yes = new Button { Content = Strings.Yes, MinWidth = 90 };
         var no = new Button { Content = Strings.No, MinWidth = 90, IsDefault = true, IsCancel = true };
@@ -437,7 +564,7 @@ public sealed class SettingsWindow : Window
                     Spacing = 14,
                     Children =
                     {
-                        new TextBlock { Text = Strings.AgentSwitchServerConfirm, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
                         new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } },
                     },
                 },
@@ -464,17 +591,18 @@ public sealed class SettingsWindow : Window
         }
     }
 
+    /// <summary>Muharrirdagi terminal → agent.json (yangi yoki tahrir); parol → agent.secrets.</summary>
     private async Task SaveTerminalAsync()
     {
         _terminalMessage.Text = Strings.AgentTerminalBusy;
         SetBusy(true);
         try
         {
-            var r = await _model.SaveTerminalAsync(_terminalUrl.Text, EnteredPassword(),
-                _terminalEnabled.IsChecked == true, _terminalConfirm.IsChecked == true, initialLookBackDays: EnteredLookBackDays());
+            var r = await _model.SaveTerminalAsync(Draft(), EnteredPassword(), replaceKey: _editingKey, initialLookBackDays: EnteredLookBackDays());
             _terminalMessage.Text = TerminalText(r, ok: $"{Strings.TerminalSaved} {Strings.AgentSettingsSaved}");
             if (r.Ok)
             {
+                CloseEditor();
                 if (_model.Current is { } s)
                     Apply(s);
                 _saved();
@@ -486,12 +614,45 @@ public sealed class SettingsWindow : Window
         }
     }
 
+    private async Task DeleteTerminalAsync(TerminalConfig t)
+    {
+        if (!await ConfirmAsync(Strings.AgentTerminalDeleteConfirm(t.Name)))
+            return;
+        SetBusy(true);
+        try
+        {
+            await _model.RemoveTerminalAsync(t.Key);
+            if (_editingKey == t.Key)
+                CloseEditor();
+            _terminalMessage.Text = Strings.AgentTerminalRemoved;
+            if (_model.Current is { } s)
+                Apply(s);
+            _saved();
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>§0.3: maydon o'zgardi — darhol saqlanadi (terminal saqlashini kutmaydi).</summary>
+    private async Task SaveLookBackAsync()
+    {
+        if (!await _model.SaveInitialLookBackDaysAsync(EnteredLookBackDays()))
+        {
+            _terminalMessage.Text = Strings.AgentInitialLookBackInvalid;
+            return;
+        }
+        _saved();
+    }
+
     private static string TerminalText(AgentTerminalResult r, string ok) => r.Outcome switch
     {
         AgentTerminalOutcome.Ok => ok,
         AgentTerminalOutcome.UrlRequired => Strings.TerminalUrlRequired,
         AgentTerminalOutcome.PasswordRequired => Strings.TerminalPasswordRequired,
         AgentTerminalOutcome.LookBackInvalid => Strings.AgentInitialLookBackInvalid,
+        AgentTerminalOutcome.ConfigInvalid => Strings.AgentConfigError(r.Error ?? ""),
         _ => r.Error ?? "",
     };
 
@@ -500,8 +661,9 @@ public sealed class SettingsWindow : Window
         _join.IsEnabled = !busy;
         _saveUrls.IsEnabled = !busy && _model.Current is { ServerConfigured: true };
         _continueImport.IsEnabled = !busy;
-        _test.IsEnabled = !busy;
-        _save.IsEnabled = !busy;
+        _add.IsEnabled = _test.IsEnabled = _save.IsEnabled = _cancel.IsEnabled = !busy;
+        foreach (var b in _terminalList.Children.OfType<Border>().Select(x => x.Child).OfType<DockPanel>().SelectMany(d => d.Children.OfType<StackPanel>()).SelectMany(p => p.Children.OfType<Button>()))
+            b.IsEnabled = !busy;
     }
 
     /// <summary>UI hodisasidagi kutilmagan xato oynani/agentni yiqitmasin — logga va xabar qatoriga.</summary>
