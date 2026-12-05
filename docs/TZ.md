@@ -11,9 +11,13 @@ Loyiha nomi: **Oylik** (taklif, o'zgartirish mumkin)
 
 **Kim ishlatadi.**
 - Buxgalter / rahbar — desktop: oylik, xodimlar, davomat, sozlamalar.
-- Qorovul — Android: faqat Keldi/Ketdi. Telefonda va serverda **hech qanday pul ma'lumoti yo'q**.
+- Qorovul — Android: faqat Keldi/Ketdi. Telefonda **hech qanday pul ma'lumoti yo'q**.
+- **Bosqich 7 (qaror 2026-12-05):** hamma ma'lumot (pul ham, davomat ham) **faqat serverda** (PostgreSQL). Desktop — yupqa
+  klient: baza ham, kesh ham yo'q, faqat serverdan oladi va serverga yozadi; bir hisob (rol) bilan istalgan kompyuterda bir xil
+  ko'rinadi. Tafsilot: `docs/reja-server-markaz.md`.
 
-**Hajm.** 60–150 xodim, bitta korxona. Server bir nechta o'rnatmaga (korxonaga) xizmat qila oladigan qilib yoziladi.
+**Hajm.** 60–150 xodim, bitta korxona, bir nechta kompyuter (desktop) va bir nechta Face ID terminal. Server bir nechta
+o'rnatmaga (korxonaga) xizmat qila oladigan qilib yoziladi.
 
 **Hozircha chegaradan tashqarida.** Soliq/hisobotlar, bank, biometrika, filiallar, ish haqining davomatdan avtomatik hisoblanishi (Kun qo'lda kiritiladi).
 
@@ -37,11 +41,11 @@ Loyiha nomi: **Oylik** (taklif, o'zgartirish mumkin)
 |---|---|
 | Platforma | .NET 10 (LTS), C# 14, `Nullable` yoqiq, file-scoped namespace |
 | Desktop | Avalonia UI 11.x, CommunityToolkit.Mvvm, Avalonia.Controls.DataGrid, tema: Semi.Avalonia |
-| Ma'lumotlar | EF Core 10 + SQLite, migratsiyalar, WAL rejimi |
+| Ma'lumotlar | Bosqich 7 gacha: desktopda EF Core 10 + SQLite (WAL). **Bosqich 7 dan:** desktopda baza yo'q; hamma ma'lumot serverdagi PostgreSQL (EF Core 10 + Npgsql, migratsiyalar) |
 | Excel | ClosedXML |
 | PDF / chop etish | QuestPDF (Community) — 3-bosqich |
 | Log | Serilog → fayl, 14 kun |
-| Server | ASP.NET Core 10 minimal API, EF Core + SQLite (PostgreSQL'ga o'tishga tayyor), Docker |
+| Server | ASP.NET Core 10 minimal API + SignalR, EF Core + PostgreSQL, Docker; Bosqich 7 dan — yagona ma'lumot manbai, hisob qoidalari (Core) serverda |
 | Android | .NET MAUI 10 (faqat Android, minSdk 26), sqlite-net-pcl, CommunityToolkit.Mvvm, ZXing.Net.Maui (faqat bog'lash QR'i uchun) |
 | Test | xUnit + FluentAssertions; Avalonia.Headless (ixtiyoriy) |
 
@@ -53,6 +57,7 @@ Oylik.sln
 ├─ src/Oylik.Contracts     Server ↔ Desktop ↔ Mobile DTO'lari        (2-bosqich)
 ├─ src/Oylik.Server        minimal API                                (2-bosqich)
 ├─ src/Oylik.Mobile        MAUI Android                               (2-bosqich)
+├─ src/Oylik.Agent         terminal ko'prigi (Windows xizmati + tray) (5-bosqich, 8-bosqichda ko'p terminal)
 ├─ tests/Oylik.Core.Tests  qoidalar testlari
 └─ docs/                   shu TZ, sintetik namuna Excel `sample.xlsx` (import testi uchun)
 ```
@@ -228,8 +233,10 @@ Har xodimda **hisob usuli** (`PayMode`): `Daily` — kunbay (4.1, Kun qo'lda; ho
 ### 5.1 Umumiy
 
 - Windows 10/11 x64; self-contained single-file publish; o'rnatuvchisiz ishlaydi.
-- Baza: `%LOCALAPPDATA%\Oylik\oylik.db`; loglar `%LOCALAPPDATA%\Oylik\logs\`.
-- **Backup:** har kuni birinchi ishga tushganda va har oy yopishdan oldin → `%LOCALAPPDATA%\Oylik\backups\oylik-YYYYMMDD-HHmm.db`, oxirgi 90 ta saqlanadi. Sozlamada qo'shimcha papka (masalan Google Drive) berilsa o'sha yerga ham nusxa.
+- Bosqich 7 gacha: baza `%LOCALAPPDATA%\Oylik\oylik.db`. **Bosqich 7 dan:** lokal baza va kesh YO'Q — `%LOCALAPPDATA%\Oylik\`
+  da faqat server manzillari + o'rnatma kaliti (shifrlangan), UI afzalliklari (til, tema, oyna) va loglar. Kirish — server hisobi
+  (login + parol/PIN, rol serverda). Server yo'q — aniq «Server yo'q» ekrani, o'zi qayta ulanadi, kiritilayotgan forma xotirada.
+- **Backup:** Bosqich 7 gacha — har kuni birinchi ishga tushganda va har oy yopishdan oldin → `%LOCALAPPDATA%\Oylik\backups\oylik-YYYYMMDD-HHmm.db`, oxirgi 90 ta; qo'shimcha papka. **Bosqich 7 dan:** faqat serverda (`pg_dump` konteyneri + offsite, `docs/server-postgres.md`); desktopda backup yo'q.
 - **Saqlash tugmasi yo'q** — har katak tasdiqlanganda (Enter / Tab / fokus ketganda) darhol DB'ga yoziladi; status qatorida `Saqlandi 10:42:13`.
 - Bitta oyna, chapda navigatsiya: **Oylik · Xodimlar · Davomat (2-bosqich) · Oylar · Sozlamalar**.
 - Minimal oyna 1100×700; shrift Segoe UI; raqamlar o'ngga tekis.
@@ -283,6 +290,8 @@ Nofaol qilish — tarixdan o'chirmaydi. O'chirish (✕ yoki Delete, tasdiq bilan
 
 ### 5.6 Sozlamalar
 
+**Bosqich 7 dan:** hamma sozlama serverda (o'rnatma bo'yicha) — har desktopda bir xil; **Hisoblar** (Admin): login, rol, parol/PIN, faol, sessiyalarni bekor qilish. Ko'rinish (til, mavzu) — lokal afzallik.
+
 Korxona nomi · DaysInMonth (30) va HoursPerDay (8) — o'zgartirish mumkin, ogohlantirish bilan · Qisqa kiritish · Backup papkasi · Ko'rinish: mavzu (Yorug'/Qorong'i/Tizim) va til (lotin/kirill/rus) — darhol, qayta ishga tushirmasdan · **Tarmoqlar** (3.9) · **(2-bosqich)** Server: **Lokal manzil** (Wi-Fi/LAN) va **Global manzil** (domen) — kamida bittasi (6.1), **Kompyuter ID** (`InstallationId`), [Serverga ulash], ro'yxatdan o'tish kaliti, **Mavjud o'rnatma ID (tiklash)** (6.2); Telefon bog'lash: [QR ko'rsatish] (10 daqiqalik kod); bog'langan qurilmalar ro'yxati.
 
 ### 5.7 Excel'dan import
@@ -331,7 +340,10 @@ Tilda: interfeys tili (lotin/kirill/rus). Oylik ekranida qator menyusi (o'ng tug
 
 ## 6. Server (Oylik.Server) — 2-bosqich
 
-**Vazifa:** telefon(lar) va desktop orasida voqealar va xodimlar ro'yxatini tashish. Pul ma'lumoti saqlamaydi.
+**Vazifa (2-bosqich):** telefon(lar) va desktop orasida voqealar va xodimlar ro'yxatini tashish. **Bosqich 7 dan (qaror 2026-12-05):**
+server — **yagona ma'lumot manbai**: oylar, qatorlar, avanslar, jadvallar, siyosat, tarmoqlar, hisoblar/rollar, audit, xodimlar,
+davomat, qurilmalar, yuzlar, terminallar; hisob qoidalari (4-bo'lim, Oylik.Core) serverda bajariladi; desktop API klienti
+(`docs/reja-server-markaz.md`). Telefon pul endpointlariga kirolmaydi.
 
 **Joylashtirish — bitta kod, uch rejim (ochiq qaror):**
 - **VPS + Docker (tavsiya):** HTTPS Caddy yoki Cloudflare orqali.
@@ -382,6 +394,22 @@ Manbalar: **server** — xodimlar, davomat voqealari, yuz rasmlari (`EmployeeFac
 - **Agent bazasi yo'qolgan / yangi agent:** JOIN (Agent) → terminalga birinchi ulanishda avval terminal foydalanuvchilari import qilinadi (serverda yo'q tabel → faol xodim), keyin oxirgi 30 kun (`InitialLookBack`) voqealari olinadi; voqea Id deterministik — serverda borlari Duplicate bo'lib yetkazilgan sanaladi, faqat bo'shliq to'ladi. Server yo'q bo'lsa dastlabki import keyinga qoladi (kursor 0).
 - **Yuzlar:** terminalda bor, serverda yo'q xodim yuzi agent orqali serverga ko'chiriladi (`DownloadFaceAsync` → PUT face, Agent); agent serverdagi mavjud yuz ustiga yozmaydi (desktop yozadi). Tiklashda terminaldagi yuz ustiga serverdagi eski yuz qayta yozilmaydi.
 - **Server bazasi yo'qolgan (yangi server / yangi `ServerId`):** desktopda hamma narsa bor. Boshqa serverga o'tish tasdiqlanib ro'yxatdan o'tilganda (`SwitchServer` yoki `ServerId` boshqa server bilan yangi ro'yxat) desktop BARCHA xodimlarni (`SyncHash` tozalanadi) va BARCHA lokal voqealarni (`PendingPush`, `ServerSeq = null`, 500 talab) qayta yuboradi; voqea Id o'zgarmaydi; telefon/terminal qurilma belgisi yangi serverda yo'qoladi (qo'lda kiritilgan sifatida ko'rinadi). O'sha serverga qayta kalit (tiklash, `ServerId` o'sha) — faqat pull, qayta yuborish yo'q. Yuzlar: terminaldagilar agent orqali serverga qaytadi. Server bazasi `oylik-pgdata` volume — zaxiralash alohida (docs/server-postgres.md).
+
+### 6.3 Ko'p terminal, rejimlar, agent xizmati (8-bosqich)
+
+Bitta agent — istalgancha terminal; terminal kaliti **seriya**, nomi **eshik nomi** (≤40, takrorlanmas, standart «Terminal N»).
+**Sozlama to'liq agentda** — `agent.json` (odam/AI tahrirlaydi; sirlar DPAPI'da alohida; validatsiya, xato bo'lsa oxirgi to'g'ri
+sozlama; o'zgarish qayta ishga tushirmasdan qo'llanadi); server nusxasi (`Terminals`, yozuvchi faqat agent) desktop ko'rsatishi
+va tiklash uchun. Desktop terminalni boshqarmaydi — faqat o'qiydi (eshik nomi, holat) va xodim rasmini yuklaydi.
+Har terminalda rejim: **Tugma bilan** (Kelish/Ketish tugmasi), **Avtomatik** (xodimning oxirgi holatiga qarab — barcha manbalar),
+**Faqat kirish**, **Faqat chiqish**. Agent xom tanishni (`terminalSerial, serialNo, occurredAt, tabel, buttonStatus`) serverga
+yuboradi, Keldi/Ketdi qarorini **server** rejimga qarab chiqaradi; idempotentlik `(InstallationId, TerminalSerial, SerialNo,
+OccurredAt)`; A4/A10 o'zgarmaydi (ketma-ket ikki Keldi — birinchisi ochiq, «Tasdiqlash kerak»; 2 daqiqa takror manbalar
+orasida ham). Terminal sbros (SerialNo qaytadan) — epoch; soat farqi > 2 daqiqa — tuzatish/ogohlantirish; bir terminal — bir
+agent (egalik). Yuz bir marta olinadi, server orqali hamma terminalga yoziladi. Agent — Windows xizmati (login'siz) + alohida
+tray UI; doim yoqiq, terminal tarmog'ini ko'radigan qurilmada. Tafsilot: `docs/reja-agent-kopterminal.md`.
+
+---
 
 ## 7. Android ilova (Oylik.Mobile) — 2-bosqich
 
@@ -474,6 +502,31 @@ Qamrov: 3.7–3.8, 4.2, 6, 7, 8.
 
 Admin parol (oy yopish/qayta ochish) · Velopack avto-yangilanish · APK ichidan yangilash · ikki telefon · Google Drive'ga backup · telefonda jadval bo'yicha holat (kechikmoqda/kelmadi).
 
+### 7-bosqich — Server-markaziy ma'lumot, desktop yupqa klient (qaror 2026-12-05, B yo'li)
+
+Qamrov: §1, §2, §5.1, §5.6, §6 (yangilangan); `docs/reja-server-markaz.md` (B0–B4, 7–9 hafta).
+
+- [ ] Desktopda `oylik.db` va kesh yo'q; `%LOCALAPPDATA%\Oylik` da faqat manzil/kalit, UI afzalliklari, log.
+- [ ] Ikki desktopda bir xil oy/katak 2 s ichida bir xil; bitta hisob bilan ikkala kompyuterda bir xil ko'rinadi.
+- [ ] Bir katakni ikki kompyuter yozsa — ikkinchisiga to'qnashuv xabari (jim «oxirgisi qoladi» yo'q); audit kim/qayerdan/nima.
+- [ ] Yopiq oy serverda qulf; R8 qarz zanjiri serverda; R1–R11, A1–A12, H1–H14 testlari serverda yashil (Core o'zgarmaydi).
+- [ ] Server o'chiq — «Server yo'q» ekrani, forma yo'qolmaydi, o'zi qayta ulanadi.
+- [ ] Eski klient (protokol mos emas) rad etiladi; ikkinchi o'rnatma tasodifan yaratilmaydi.
+- [ ] Telefon tokeni pul endpointlariga kirolmaydi (test).
+- [ ] Mavjud desktop bazasi `import-legacy` bilan ko'chadi: jadval bo'yicha qator sonlari va oy bo'yicha Jami/Avans/Qoldiq eski bilan bir xil; mashq nusxada.
+- [ ] Uchdan-uchgacha mijoz topologiyasi testi (ikki desktop, agent, soxta terminallar, telefon) va eski versiyadan o'tish testi.
+
+### 8-bosqich — Ko'p terminal, rejimlar, agent xizmati
+
+Qamrov: §6.3; `docs/reja-agent-kopterminal.md`.
+
+- [ ] §0 mustahkamlash: qayta ulanishda kesh tozalanadi (kursor saqlanadi); 0 xodimli o'rnatmaga ogohlantirish; «Dastlabki import: N kun».
+- [ ] Bitta agentda 2+ terminal; har biri eshik nomi bilan; rejim 4 tadan; desktopda ro'yxat/holat/soat farqi.
+- [ ] Faqat kirish terminalida tanish → Keldi, Faqat chiqishda → Ketdi; Avtomatik — telefon/qo'lda voqeani ham hisobga oladi; 2 daqiqa takror terminallar orasida ham.
+- [ ] Terminal sbros (SerialNo qaytadan) — yangi davomat yo'qolmaydi; terminal almashsa nom va voqealar qoladi.
+- [ ] Yuz bir marta olinadi → hamma terminalga; yangi terminal hamma xodim/yuzni o'zi oladi; nofaol xodim hammasidan olinadi.
+- [ ] Agent Windows xizmati sifatida login'siz ko'tariladi; tray UI alohida; arxitektura testi (desktop agent/terminalni bilmaydi) yashil.
+
 ---
 
 ## 10. Claude Code uchun ish tartibi
@@ -484,6 +537,7 @@ Admin parol (oy yopish/qayta ochish) · Velopack avto-yangilanish · APK ichidan
 4. **Desktop:** Oylik ekrani (5.2) → Avanslar (5.3) → Xodimlar (5.4) → Oylar (5.5) → Import/Eksport (5.7–5.8) → Sozlamalar/Audit.
 5. Har qadamda `dotnet build` va `dotnet test` yashil; UI matnlari `Strings.cs`da.
 6. **2-bosqich:** Contracts → Server (+ Dockerfile) → Desktop sinxronizatsiya → Mobile.
+7. **7–8-bosqich:** TZ/Contracts (`oy`) → Server jadvallar/qoidalar/hisoblar (`oy-exe`) → Desktop API klient (`oy-exe`) ∥ Agent xizmat/ko'p terminal (`oy-agent`) → mashq + uchdan-uchgacha test → o'tkazish. Yo'riqnomada 0-qadam: o'rnatishdan oldin mijoz serverining haqiqiy holati (o'rnatmalar, xodim/voqea soni) o'lchanadi.
 
 `CLAUDE.md` ga: *"Avval `docs/TZ.md` ni o'qi. Qoidalar (4-bo'lim) o'zgartirilmaydi — savol bo'lsa so'ra."*
 
@@ -493,6 +547,8 @@ Admin parol (oy yopish/qayta ochish) · Velopack avto-yangilanish · APK ichidan
 
 | Savol | Variantlar | Default |
 |---|---|---|
-| Server joylashuvi | VPS + Docker / Ofis PC + Cloudflare Tunnel / faqat LAN | VPS + Docker |
+| Server joylashuvi | VPS + Docker / Ofis PC + Cloudflare Tunnel / faqat LAN | Ofis PC + Docker + Cloudflare Tunnel (mijozda shunday); 7-bosqichdan server doim yoqiq bo'lishi shart |
+| Ma'lumot joyi (7-bosqich) | A: desktop bazasi serverdagi PG'da (to'g'ridan) / B: to'liq API yupqa klient | **B** (qaror 2026-12-05); A faqat oraliq |
+| Yuz olish terminali (8-bosqich) | har safar tanlash / belgilangan terminal | ochiq |
 | Tema | Semi.Avalonia / Fluent | Semi.Avalonia |
 | Interfeys tili | lotin / kirill / rus | lotin (uchala til 2.1-bosqichda qo'shildi) |

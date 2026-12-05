@@ -24,39 +24,44 @@ Bosqich 7 (`reja-server-markaz.md`) bilan birga: **qaror serverda**, agent — y
 
 Testlar: soxta server ikki o'rnatma bilan — qayta ulanish kesh/kursor; 0 xodim → import to'xtaydi; `N=0` → kursor, voqea yo'q.
 
-## 1. Model (Bosqich 7 bilan)
+## 1. Model (Bosqich 7 bilan) — sozlama AGENTDA, server nusxasi faqat ko'rsatish/tiklash uchun
 
-**Serverda** (`Terminals`, o'rnatma bo'yicha): `Serial` (kalit — IP almashadi), `Name` («Kirish-chap»), `Mode`, `Enabled`,
-`OwnerAgentId` (bir terminalni ikki agent so'ramasin — ikkinchisiga «band» xatosi), `Model`, `Firmware`, `LastIp`,
-`LastSeenAt`, `LastError`, `UsersCount`, `FacesCount`, `ClockDriftSec`. Ro'yxatni **agent UI ham, desktop Sozlamalar ham**
-tahrirlaydi (server API orqali) — ikkalasi bir xil ko'radi.
+Foydalanuvchi qarori (2026-12-05, `oylik` orqali, oldingi «nomni desktopda tahrirlash» o'rniga): terminal sozlamasi
+(nom/eshik, manzil, rejim, yoqiq/o'chiq) **to'liq agentda** — agent belgilaydi va o'zgartiradi. Desktop terminalni
+boshqarmaydi; faqat o'qiydi va xodim rasmini yuklaydi.
 
-**Rejimlar (`Mode`):**
-| # | Nomi (UI) | Qaror |
-|---|---|---|
-| 1 | **Tugma bilan** (standart) | terminal ekranida Kelish/Ketish tugmasi; tur — xodim bosgan tugma (`checkIn`/`checkOut`) |
-| 2 | **Avtomatik** | so'ramaydi; tur — xodimning **oxirgi holatiga** qarab (barcha manbalar: boshqa terminal, telefon, qo'lda) |
-| 3 | **Faqat kirish** | har tanish = Keldi; terminal ekranida tugma yo'q |
-| 4 | **Faqat chiqish** | har tanish = Ketdi; tugma yo'q |
+**Sozlama fayli — `%LOCALAPPDATA%\Oylik\agent.json`** (yoki `OYLIK_HOME\agent.json`): odam ham, sun'iy intellekt ham tahrirlay
+oladigan yagona manba — terminallar ro'yxati (`serial`, `name`, `url`, `mode`, `enabled`) va server manzillari (lokal/global).
+Agent UI ham shu faylga yozadi. `agent.db` faqat **holat va kesh**: kursorlar (`LastSerialNo`, `Epoch`), outbox, xodim keshi,
+yozish belgilari, oxirgi holat.
+- (a) **Sirlar faylda ochiq turmaydi:** terminal parollari va server kaliti DPAPI bilan alohida (`agent.secrets`). Faylga ochiq
+  parol yozilsa — agent o'qib shifrlaydi va fayldan o'chiradi (`"password": "<saqlangan>"`).
+- (b) **Validatsiya:** sxema (JSON Schema `docs/agent.schema.json`), takror seriya/nom, nom ≤ 40, rejim 4 tadan biri, URL
+  http/https. Xato bo'lsa agent **oxirgi to'g'ri sozlama** bilan ishlashda davom etadi; log va tray'da aniq xabar
+  («agent.json 12-qator: rejim noma'lum "kirish"»).
+- (c) **Qayta ishga tushirmasdan qo'llanadi** — `FileSystemWatcher` (+ 1 s debounce, atomar yozish: tmp → rename).
 
-**Agentda lokal** (`agent.db`, DPAPI): terminal parollari (seriya bo'yicha), har terminal kursori (`LastSerialNo`, `Epoch`),
-server kaliti, so'nggi holat. Xodim keshi faqat tabel→Id xaritasi (serverdan), yozish belgilari har terminal uchun.
+**Serverda nusxa (`Terminals`, o'rnatma bo'yicha, yozuvchi — FAQAT agent):** `Serial` (kalit — IP almashadi), `Name`, `Mode`,
+`Enabled`, `OwnerAgentId`, `Model`, `Firmware`, `LastIp`, `LastSeenAt`, `LastError`, `UsersCount`, `FacesCount`, `ClockDriftSec`.
+Vazifasi: desktop ko'rsatishi («Ali 08:12 — Garaj eshigidan kirdi»; «Garaj eshigi: 10:00 dan javob bermayapti») va agent
+almashsa / `agent.db` yo'qolsa tiklash (yangi agent serverdagi ro'yxatni `agent.json` ga taklif qiladi — parollar qaytadan).
+Server va desktop bu ma'lumotni **yozmaydi**. Agent har holat hisobotida to'liq ro'yxatni yuboradi (`TerminalStatusDto.Terminals[]`,
+DeviceId/seriyani agent o'zi beradi — server formulani bilmaydi).
 
-Mavjud bitta terminal → ro'yxatda birinchi qator, rejim = hozirgi sozlama (RequireConfirm → «Tugma bilan», aks holda
-«Avtomatik»). Chegara 10 terminal; hammasi agent turgan qurilma ko'radigan tarmoqda.
+**Rejimlar (`mode`):**
+| # | Fayl qiymati | Nomi (UI) | Qaror |
+|---|---|---|---|
+| 1 | `button` | **Tugma bilan** (standart) | terminal ekranida Kelish/Ketish tugmasi; tur — xodim bosgan tugma (`checkIn`/`checkOut`) |
+| 2 | `auto` | **Avtomatik** | so'ramaydi; tur — xodimning **oxirgi holatiga** qarab (barcha manbalar: boshqa terminal, telefon, qo'lda) |
+| 3 | `in` | **Faqat kirish** | har tanish = Keldi; terminal ekranida tugma yo'q |
+| 4 | `out` | **Faqat chiqish** | har tanish = Ketdi; tugma yo'q |
 
-**Terminal nomi (foydalanuvchi so'rovi, 2026-12-05, `oylik` orqali):** terminal o'rnatilgan eshik nomi bilan ataladi
-(«Asosiy», «Garaj», «Orqa eshik», «Eshik 1») — model/seriyani («DS-K1T343MX · DLK0049…») foydalanuvchi eslab qololmaydi.
-- Nom **serverda**, terminal kaliti — **seriya** (IP ham, agent ham emas): agent almashsa nom qoladi, terminal sbros bo'lsa ham.
-  `Terminals.Name` — yagona joy (`Devices.Name` bilan ikki joyda turmaydi: terminal `Devices` qatori nomini `Terminals.Name`
-  dan oladi).
-- Qoidalar: ≤ 40 belgi, o'rnatma ichida takrorlanmaydi, bo'sh bo'lsa standart «Terminal 1», «Terminal 2» (qo'shilish tartibi);
-  avtomatik nomlash qo'lda berilgan nomni **ustidan yozmaydi** (test bilan qotiriladi).
-- Endpoint: `PUT /api/terminals/{serial}` `{name, mode, enabled}` — faqat Desktop (Admin); o'zgarganda `Nudge(Devices)`.
-  Bosqich 8 gacha oraliq variant kerak bo'lsa: `PUT /api/devices/{id}/name` (mavjud `Devices.Name` ustida).
-- Agent nomni bilishi shart emas. Agent holat xabarida (`TerminalStatusDto`) **DeviceId va seriyani o'zi yuboradi** — server
-  `hik-terminal:{serial}` formulasini bilmaydi (hozir `TerminalDevices.cs` takrorlaydi; olib tashlanadi). Terminal turi
-  almashsa faqat agent almashadi.
+Rejimni agent belgilaydi (faylda), Keldi/Ketdi **qarori serverda** — server agent yuborgan rejimni ishlatadi (zid emas).
+
+**Terminal nomi:** eshik nomi («Asosiy», «Garaj», «Orqa eshik», «Eshik 1») — foydalanuvchi model/seriyani eslab qololmaydi.
+≤ 40 belgi, agent ichida takrorlanmas, bo'sh bo'lsa «Terminal 1», «Terminal 2». Terminal `Devices` qatorining nomi serverda
+`Terminals.Name` dan olinadi (ikki joyda turmaydi). Mavjud bitta terminal sozlamasi (agent.db) → birinchi ishga tushishda
+`agent.json` ga ko'chiriladi (rejim: RequireConfirm → `button`, aks holda `auto`). Chegara 10 terminal.
 
 ## 2. Oqim: xom tanish → server qarori (TZ 4.2 qoidalari o'zgarmaydi)
 
@@ -80,11 +85,14 @@ Mavjud bitta terminal → ro'yxatda birinchi qator, rejim = hozirgi sozlama (Req
 
 ## 3. Xodimlar va yuzlar — har terminalga, server orqali
 
-- Yuz **bir marta** olinadi (istalgan terminalda yoki rasm), serverda saqlanadi, agent **barcha** yoqilgan terminallarga yozadi;
-  nofaol xodim hammasidan olinadi; yangi terminal qo'shilsa — unga avtomatik to'liq yozish (buyruqsiz), holatda progress.
-- Buyruqlar `TerminalCommands` + `TerminalSerial?` (null = hamma / standart): `CaptureFace(employeeId, terminalSerial)` — desktop
-  tanlaydi (1 ta bo'lsa so'ralmaydi; «standart yuz olish terminali» sozlamasi — ochiq savol), `UploadFace`, `DeleteUser`,
-  `PushAll`, `WipeUsers` — hamma/tanlangan; natija har terminal bo'yicha.
+- Yuz **bir marta** olinadi (agent UI orqali istalgan terminalda, yoki desktopdan rasm), serverda saqlanadi, agent **barcha**
+  yoqilgan terminallarga yozadi; nofaol xodim hammasidan olinadi; yangi terminal qo'shilsa — unga avtomatik to'liq yozish
+  (buyruqsiz), holatda progress.
+- **Terminalni boshqarish faqat agentda** (tray UI): `CaptureFace(employee, terminal)` — yuzni terminal kamerasida olish,
+  `SetMode` (rejim faylda), `WipeUsers`, `PushAll` — agent UI tugmalari. Desktopdan `TerminalCommands` orqali qoladigan
+  yagona buyruq — **`UploadFace(employeeId, jpeg)`**: desktop rasmni serverga qo'yadi, agent hamma terminalga tarqatadi.
+  Eski `CaptureFace/SetMode/WipeUsers/PushAll` buyruqlari desktopdan olib tashlanadi (o'tish davrida server ularni «agentda
+  bajariladi» xatosi bilan qaytaradi).
 
 ## 4. Agent: Windows xizmati + tray UI (vs g)
 
@@ -96,22 +104,23 @@ Mavjud bitta terminal → ro'yxatda birinchi qator, rejim = hozirgi sozlama (Req
   qurilmada (shu mijozda: simli izolyatsiya tufayli Wi-Fi tomondagi doimiy kompyuter yoki router sozlamasi).
 - Holat: har terminal onlayn/oflayn (N daqiqa javob yo'q → belgi), soat farqi, xodim/yuz soni — desktop Face ID panelida va trayda.
 
-## 5. Desktop (`oy-exe`)
+## 5. Desktop (`oy-exe`) — faqat o'qiydi
 
-- Terminal kartasi: **katta harfda nom**, ostida kulrang «model · seriya · IP». «Nomini o'zgartirish» (rejim bilan bir ekranda).
-  Davomat ekrani, kun tafsiloti, hisobotlar/vedomost — voqea manbasi shu nom bilan («Garaj · 08:02»). Nom berilmagan —
+- Sozlamalar → Face ID terminallar: **ro'yxat faqat ko'rish** — katta harfda nom, ostida kulrang «model · seriya · IP»,
+  rejim, holat («Ulangan», «10:00 dan javob bermayapti»), xodim/yuz soni, soat farqi. Tahrir tugmalari yo'q; izoh: «Terminal
+  sozlamalari agentda (agent.json)».
+- Xodim → «Yuz qo'shish» → faqat «Rasm yuklash» (server → agent → hamma terminal). «Terminalda olish» — agent UI'da.
+- Davomat ekrani, kun tafsiloti, hisobotlar/vedomost — voqea manbasi eshik nomi bilan («Garaj · 08:12»). Nom berilmagan —
   «Terminal 1», «Terminal 2».
-- Sozlamalar → Face ID terminallar: ro'yxat (nom · rejim · model · holat · xodim/yuz · soat farqi), qo'shish/tahrirlash
-  (nom, rejim, yoqiq — parol faqat agentda), «Xodimlarni terminallarga yozish» (har terminal bo'yicha natija).
-- Xodim → «Yuz qo'shish» → «Terminalda olish»: terminal tanlash (>1 bo'lsa); «Rasm yuklash» — hammasiga.
-- Davomat kun tafsilotida manba: terminal nomi («Kirish-chap · DS-K1T343MX · SN»).
 
 ## 6. Agent UI (`oy-agent`) — zamonaviy, a–g dan keyin
 
-- Tray → «Sozlamalar…»: Server (ulanish/holat), Terminallar ro'yxati (Qo'shish / Tahrirlash / O'chirish; qator: Nom, Manzil
-  (yoki seriya bo'yicha topilgan), Parol, Rejim combobox (4 ta), Yoqiq, «Tekshirish», holat), Jurnal (oxirgi hodisalar).
-  6.1 seriya bo'yicha qidiruv — topilganlar ro'yxati, tanlab qo'shish. Dizayn: Avalonia (desktop bilan bir xil uslub,
-  Strings.cs) — hozirgi WinForms-uslub oynasi o'rniga.
+- Tray → «Sozlamalar…»: Server (manzillar, ulanish/holat), **Terminallar** (ro'yxat: Nom, Manzil yoki seriya bo'yicha
+  topilgan, Parol, Rejim combobox (4 ta), Yoqiq, «Tekshirish», holat; Qo'shish / Tahrirlash / O'chirish — hammasi
+  `agent.json` ga yoziladi, parol — DPAPI), **Terminal amallari** (Yuz olish: xodim + terminal; Xodimlarni qayta yozish;
+  Tozalash — Admin tasdig'i), Jurnal (oxirgi hodisalar, fayl xatolari). 6.1 seriya bo'yicha qidiruv — topilganlar ro'yxati,
+  tanlab qo'shish. Dizayn: Avalonia (desktop bilan bir xil uslub) — hozirgi oynaning o'rniga.
+- `agent.json` ni tashqaridan tahrirlash (odam/AI) — UI 1 s ichida yangilanadi; xato faylda — oynada qizil banner (qator + sabab).
 
 ## 6a. Arxitektura mustahkamlash (manba darajasida, `oylik` tekshiruvi)
 
