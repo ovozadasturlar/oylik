@@ -11,7 +11,9 @@ Sikl (har 10 s; server turtkisi — SignalR — kelganda darhol):
   (ID = tabel raqami, ism; nofaol — bloklanadi, yuzi qoladi). Faqat o'zgargan xodim qayta yoziladi.
 - **Davomat** terminal → agent → server: yuz voqealari o'qiladi, Keldi/Ketdi **agentda** hal qilinadi (qo'lda rejimda xodim
   tanlagan tugma; avto rejimda almashinuv: 1-tanish Keldi, keyingisi Ketdi; 2 daqiqa ichidagi takror tanish — o'tkaziladi),
-  voqea Id deterministik (`hik:{seriya}:{SerialNo}` — server takrorni rad etadi), outbox → `POST /api/attendance/events`.
+  voqea Id deterministik (`hik-event:{DeviceId(seriya)}:{SerialNo}`, DeviceId = `hik-terminal:{seriya}` — server takrorni rad
+  etadi; eski desktop importi (16.11) bilan bir xil — eski agentdan o'tishda tiklash importi takrorlamaydi), outbox →
+  `POST /api/attendance/events`.
   Server yo'q bo'lsa voqealar agent.db da turadi, server qaytganda ketadi.
 - **Buyruqlar** desktop → server → agent (`GET /api/terminal/commands?pending=true`, turtki yoki har 5 s): yuz olish
   (terminal kamerasi → JPEG serverga va terminalga), rasm yuklash, xodimni o'chirish, hammasini qayta yozish (serverdagi

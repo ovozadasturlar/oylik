@@ -17,8 +17,12 @@ public static class AgentAttendance
     /// <summary>A10 bilan bir xil (2 daqiqa).</summary>
     public static readonly TimeSpan SamePresenceWindow = Api.DuplicateTapWindow;
 
-    /// <summary>Voqea Id: <c>hik:{terminal seriya}:{voqea SerialNo}</c> (MD5 → GUID, PayrollService bilan bir usul).</summary>
-    public static Guid EventId(string terminalSerial, long serialNo) => DeterministicGuid($"hik:{terminalSerial}:{serialNo}");
+    /// <summary>
+    /// Voqea Id: <c>hik-event:{DeviceId(seriya)}:{voqea SerialNo}</c> (MD5 → GUID) — eski desktop importi
+    /// (PayrollService.Terminal, 16.11 build) bilan BIR XIL: eski agentdan o'tishda 30 kunlik tiklash importi o'sha voqealarni
+    /// takrorlamaydi (server takrorni faqat Id bo'yicha rad etadi). Regression: <c>AgentBridgeTests</c>.
+    /// </summary>
+    public static Guid EventId(string terminalSerial, long serialNo) => DeterministicGuid($"hik-event:{DeviceId(terminalSerial)}:{serialNo}");
 
     /// <summary>Terminal qurilma Id (desktop bilan bir xil: <c>hik-terminal:{seriya}</c>) — voqea DeviceId.</summary>
     public static Guid DeviceId(string terminalSerial) => DeterministicGuid($"hik-terminal:{terminalSerial}");

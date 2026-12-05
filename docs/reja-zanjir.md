@@ -75,7 +75,9 @@ takror serverda rad etiladi; buyruqlar idempotent (`PushAll` qayta bajarilsa zar
 
 1. **Keldi/Ketdi almashinuvi** (1-tanish Kelish, keyingisi Ketish; `requireConfirm=false`) — **agent** hal qiladi
    (terminal yonida, oflaynda ham to'g'ri); xodim bo'yicha kun holati `agent.db`da. Voqea `Id` =
-   `DeterministicGuid("hik:{serial}:{serialNo}")`, server takrorni rad etadi. Events DTO o'zgarmaydi; desktop
+   `DeterministicGuid("hik-event:{DeviceId(serial)}:{serialNo}")` (DeviceId = `hik-terminal:{serial}`; eski desktop importi
+   (16.11) bilan bir xil — eski agentdan o'tishda tiklash importi takrorlamaydi), server takrorni rad etadi. Events DTO
+   o'zgarmaydi; desktop
    tuzatishlari avvalgidek server orqali (`VoidEvent`).
 2. **`agent.db`** — `src/Oylik.Data/Agent` ichida (Avalonia'siz, Core testlarida sinaladi): kichik EF/SQLite,
    `EnsureCreated` + `SchemaVersion` (kesh — yo'qolsa serverdan tiklanadi): sozlamalar (kalit-qiymat, sirlar DPAPI),

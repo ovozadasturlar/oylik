@@ -175,6 +175,24 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         AgentAttendance.EventId("S1", 10).Should().Be(AgentAttendance.EventId("S1", 10)).And.NotBe(AgentAttendance.EventId("S2", 10));
     }
 
+    /// <summary>
+    /// Voqea Id ESKI desktop importi (16.11 build, PayrollService.Terminal.cs: <c>hik-event:{deviceId}:{SerialNo}</c>,
+    /// deviceId = <c>hik-terminal:{seriya}</c>) bilan bir xil bo'lishi SHART — aks holda eski agentdan o'tishda 30 kunlik tiklash
+    /// importi o'sha voqealarni takrorlaydi (server takrorni faqat Id bo'yicha rad etadi). Eski formula shu yerda alohida
+    /// yozilgan + qo'lda hisoblangan Guid: formula o'zgarsa test tushadi.
+    /// </summary>
+    [Fact]
+    public void EventId_matches_legacy_desktop_import_formula()
+    {
+        static Guid LegacyGuid(string key) => new(System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes(key)));
+        var legacyDeviceId = LegacyGuid("hik-terminal:DS-DEMO-0001");
+        var legacyEventId = LegacyGuid($"hik-event:{legacyDeviceId}:7");
+
+        AgentAttendance.DeviceId("DS-DEMO-0001").Should().Be(legacyDeviceId).And.Be(Guid.Parse("fa1fc738-4840-91d9-71a2-4d0dc13c7b3d"));
+        AgentAttendance.EventId("DS-DEMO-0001", 7).Should().Be(legacyEventId).And.Be(Guid.Parse("18645e4c-8441-9801-7e76-3f802d210f51"));
+        AgentAttendance.EventId("DS-DEMO-0001", 8).Should().NotBe(legacyEventId);
+    }
+
     [Fact]
     public void Decide_keeps_employees_independent_skips_cursor_and_unknown_and_restarts_after_clock_jump()
     {
