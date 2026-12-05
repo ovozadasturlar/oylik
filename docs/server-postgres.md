@@ -154,6 +154,38 @@ Testlar:
 ```powershell
 docker run -d --rm --name oylik-pg-test -p 127.0.0.1:55433:5432 -e POSTGRES_USER=oylik_test -e POSTGRES_PASSWORD=<vaqtinchalik> postgres:latest
 $env:OYLIK_TEST_PG = "Host=127.0.0.1;Port=55433;Database=postgres;Username=oylik_test;Password=<vaqtinchalik>"
-dotnet test tests/Oylik.Server.Tests --filter FullyQualifiedName~PostgresTests
+dotnet test tests/Oylik.Server.Tests --filter FullyQualifiedName~Postgres   # PostgresTests + PostgresMigrationTests
 docker stop oylik-pg-test   # --rm: konteyner va anonim volume o'chadi
 ```
+
+## 6. Migratsiya `EventsOccurredAtTimestamptz` (2026-12): `Events.OccurredAt` matn → `timestamptz`
+
+Avval `Events.OccurredAt` matn edi (`DateTimeOffset.ToString("O")`, ikki format: `…+00:00` va `…+05:00`) — bazada matn
+bo'yicha saralash/filtr vaqt bo'yicha emas. Endi ustun `timestamptz` (UTC), asl offset — yangi `OccurredOffsetMinutes`
+(smallint) ustunida; API (DTO) avvalgidek offset bilan qaytaradi. `ReceivedAt`, `VoidedAt` (va boshqa vaqtlar) avvaldan
+`bigint` UTC ticks — o'zgarmaydi. Desktop/agent/telefon ISO 8601 yuborishda davom etadi.
+
+Server konteyneri yangilanganda migratsiya o'zi qo'llanadi (`MigrateAsync`). Qo'lda tekshirish yoki qo'llash kerak bo'lsa
+(avval `pg_dump`!), migratsiya bilan bir xil SQL:
+
+```sql
+BEGIN;
+ALTER TABLE "Events" ADD "OccurredOffsetMinutes" smallint NOT NULL DEFAULT 0;
+UPDATE "Events" SET "OccurredOffsetMinutes" =
+    (CASE WHEN substring("OccurredAt" from '([+-])\d{2}:\d{2}$') = '-' THEN -1 ELSE 1 END)
+    * (COALESCE(substring("OccurredAt" from '[+-](\d{2}):\d{2}$')::int, 0) * 60
+       + COALESCE(substring("OccurredAt" from '[+-]\d{2}:(\d{2})$')::int, 0));
+ALTER TABLE "Events" ALTER COLUMN "OccurredAt" TYPE timestamp with time zone USING "OccurredAt"::timestamptz;
+-- (EF orqali qo'llanganda __EFMigrationsHistory ga qator ham yoziladi; qo'lda qo'llansa — o'sha qatorni ham qo'shing)
+COMMIT;
+```
+
+Tekshirish (qator soni o'zgarmaydi, vaqt bo'yicha saralanadi):
+
+```sql
+SELECT count(*) FROM "Events";
+SELECT "Seq", "OccurredAt", "OccurredOffsetMinutes" FROM "Events" ORDER BY "OccurredAt" LIMIT 20;
+```
+
+Sinov: `PostgresMigrationTests` — 16.11 dumpi tuzilmasida (Initial) ikki formatdagi eski qatorlar → oxirgi migratsiya:
+qatorlar saqlanadi, offset qaytadi, saralash haqiqiy vaqt bo'yicha, orqaga (`Down`) — avvalgi matn.

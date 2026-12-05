@@ -78,10 +78,12 @@ namespace Oylik.Server.Migrations
                     b.Property<bool>("IsVoided")
                         .HasColumnType("boolean");
 
-                    b.Property<string>("OccurredAt")
-                        .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)");
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("OccurredAt");
+
+                    b.Property<short>("OccurredOffsetMinutes")
+                        .HasColumnType("smallint");
 
                     b.Property<long>("ReceivedAt")
                         .HasColumnType("bigint");

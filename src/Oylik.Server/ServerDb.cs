@@ -105,8 +105,25 @@ public sealed class AttendanceEvent
     public Guid EmployeeId { get; set; }
     public AttendanceType Type { get; set; }
 
-    /// <summary>Telefon vaqti, offset bilan saqlanadi (ISO 8601 matn).</summary>
-    public DateTimeOffset OccurredAt { get; set; }
+    /// <summary>
+    /// Voqea vaqti (telefon/terminal/desktop), offset bilan — DTO'da shunday qaytadi. Bazada ikki ustun:
+    /// <see cref="OccurredAtUtc"/> (PostgreSQL <c>timestamptz</c>, UTC — saralash/filtr to'g'ri) va <see cref="OccurredOffsetMinutes"/>.
+    /// </summary>
+    public DateTimeOffset OccurredAt
+    {
+        get => OccurredAtUtc.ToOffset(TimeSpan.FromMinutes(OccurredOffsetMinutes));
+        set
+        {
+            OccurredAtUtc = value.ToUniversalTime();
+            OccurredOffsetMinutes = (short)value.Offset.TotalMinutes;
+        }
+    }
+
+    /// <summary>Ustun <c>"OccurredAt"</c>: PostgreSQL'da <c>timestamptz</c> (UTC). 2026-12 gacha matn edi (ikki format).</summary>
+    public DateTimeOffset OccurredAtUtc { get; set; }
+
+    /// <summary>Asl offset, daqiqa (+05:00 → 300) — <see cref="OccurredAt"/> ni aynan qaytarish uchun.</summary>
+    public short OccurredOffsetMinutes { get; set; }
     public Guid? DeviceId { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }
     public bool IsVoided { get; set; }
@@ -207,7 +224,7 @@ public sealed class ServerDb(DbContextOptions<ServerDb> options) : DbContext(opt
 
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
     {
-        // Solishtiriladigan vaqtlar UTC ticks; OccurredAt alohida — offset saqlanishi kerak.
+        // Solishtiriladigan vaqtlar UTC ticks; Events.OccurredAt alohida — PostgreSQL'da timestamptz + offset ustuni.
         builder.Properties<DateTimeOffset>().HaveConversion<UtcTicksConverter>();
         builder.Properties<DateTimeOffset?>().HaveConversion<UtcTicksConverter>();
     }
@@ -273,10 +290,12 @@ public sealed class ServerDb(DbContextOptions<ServerDb> options) : DbContext(opt
             e.HasIndex(x => x.Seq).IsUnique();
             e.HasIndex(x => new { x.InstallationId, x.Seq });
             e.Property(x => x.Type).HasConversion<string>().HasMaxLength(8);
-            e.Property(x => x.OccurredAt).HasConversion(
-                v => v.ToString("O"),
-                v => DateTimeOffset.Parse(v, System.Globalization.CultureInfo.InvariantCulture))
-                .HasMaxLength(40);
+            // OccurredAt = OccurredAtUtc + OccurredOffsetMinutes. PostgreSQL: haqiqiy timestamptz (konvensiyadagi UTC ticks emas);
+            // SQLite (testlar): UTC ticks — saralash ham to'g'ri.
+            e.Ignore(x => x.OccurredAt);
+            var occurred = e.Property(x => x.OccurredAtUtc).HasColumnName("OccurredAt");
+            if (Database.IsNpgsql())
+                occurred.HasConversion((ValueConverter?)null).HasColumnType("timestamp with time zone");
             e.Property(x => x.VoidReason).HasMaxLength(200);
         });
 
