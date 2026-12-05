@@ -87,15 +87,15 @@ public sealed class AuthV2Tests : IDisposable
     public async Task Login_failures_look_the_same_and_need_a_desktop_key()
     {
         var (_, _, apiKey, password) = await _server.RegisterV2Async();
-        await ProblemAsync(await LoginRawAsync(apiKey, "admin", "noto'g'ri"), HttpStatusCode.Unauthorized, ProblemCodes.NoPermission);
-        await ProblemAsync(await LoginRawAsync(apiKey, "yo'q", password), HttpStatusCode.Unauthorized, ProblemCodes.NoPermission);
+        await ProblemAsync(await LoginRawAsync(apiKey, "admin", "noto'g'ri"), HttpStatusCode.Unauthorized, ProblemCodes.InvalidCredentials);
+        await ProblemAsync(await LoginRawAsync(apiKey, "yo'q", password), HttpStatusCode.Unauthorized, ProblemCodes.InvalidCredentials);
         await ProblemAsync(await LoginRawAsync("boshqa-kalit", "admin", password), HttpStatusCode.Unauthorized, ProblemCodes.SessionExpired);
         var noKey = await _server.CreateClient().PostAsJsonAsync(ApiV2.Routes.Login, new LoginRequest("admin", password), Api.Json);
         await ProblemAsync(noKey, HttpStatusCode.Unauthorized, ProblemCodes.SessionExpired);
 
         // Boshqa o'rnatma kaliti bilan — u o'rnatmada bunday hisob yo'q (paroli boshqa)
         var (_, _, otherKey, _) = await _server.RegisterV2Async("Boshqa");
-        await ProblemAsync(await LoginRawAsync(otherKey, "admin", password), HttpStatusCode.Unauthorized, ProblemCodes.NoPermission);
+        await ProblemAsync(await LoginRawAsync(otherKey, "admin", password), HttpStatusCode.Unauthorized, ProblemCodes.InvalidCredentials);
     }
 
     [Fact]
@@ -156,11 +156,60 @@ public sealed class AuthV2Tests : IDisposable
 
         // O'z parolini — joriy parol bilan
         await ProblemAsync(await client.PostAsJsonAsync(ApiV2.Routes.UserPassword(user.Id), new SetPasswordRequest("yangi-parol", "xato"), Api.Json),
-            HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+            HttpStatusCode.Forbidden, ProblemCodes.InvalidCredentials);
         (await client.PostAsJsonAsync(ApiV2.Routes.UserPassword(user.Id), new SetPasswordRequest("yangi-parol", "parol-123"), Api.Json))
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await client.PostAsJsonAsync(ApiV2.Routes.Logout, new { }, Api.Json)).StatusCode.Should().Be(HttpStatusCode.NoContent, "joriy sessiya qoladi");
         (await LoginRawAsync(apiKey, "sardor", "yangi-parol")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Bootstrap_creates_or_resets_admin_with_registration_key()
+    {
+        var (_, id, apiKey, password) = await _server.RegisterV2Async();
+        var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        var anonymous = _server.CreateClient();
+
+        await ProblemAsync(await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest("xato", id), Api.Json),
+            HttpStatusCode.Forbidden, ProblemCodes.InvalidCredentials);
+        await ProblemAsync(await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, Guid.NewGuid()), Api.Json),
+            HttpStatusCode.NotFound, ProblemCodes.NotFound);
+
+        // Bor admin: o'chirilgan + boshqa rolga tushirilgan bo'lsa ham — yangi parol, faol Admin, eski sessiyalar yopiladi
+        var second = await CreateUserAsync(admin, "nodir", UserRole.Admin);
+        var me = (await UsersAsync(admin)).Single(u => u.Login == "admin");
+        (await admin.PatchAsJsonAsync(ApiV2.Routes.User(me.Id), new UpdateUserRequest(Role: UserRole.Rahbar, RowVersion: me.RowVersion), Api.Json))
+            .EnsureSuccessStatusCode();
+        var (oldSession, _) = await _server.LoginV2Async(apiKey, "admin", password);
+
+        var reset = await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, id), Api.Json);
+        reset.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = (await reset.Content.ReadFromJsonAsync<BootstrapAdminResponse>(Api.Json))!;
+        body.Should().Match<BootstrapAdminResponse>(b => b.Login == "admin" && !b.Created && b.Password != password && b.Password.Length == 12);
+        await ProblemAsync(await oldSession.PostAsJsonAsync(ApiV2.Routes.Logout, new { }, Api.Json), HttpStatusCode.Unauthorized, ProblemCodes.SessionExpired);
+        await ProblemAsync(await LoginRawAsync(apiKey, "admin", password), HttpStatusCode.Unauthorized, ProblemCodes.InvalidCredentials);
+        var (fresh, login) = await _server.LoginV2Async(apiKey, "admin", body.Password);
+        login.User.Role.Should().Be(UserRole.Admin);
+        (await UsersAsync(fresh)).Should().HaveCount(2);
+
+        // Admin yo'q (B1 dan oldingi o'rnatma) — yaratiladi
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+            db.Users.RemoveRange(db.Users.Where(u => u.InstallationId == id && u.Id != second.Id));
+            await db.SaveChangesAsync();
+        }
+        var create = (await (await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, id), Api.Json))
+            .Content.ReadFromJsonAsync<BootstrapAdminResponse>(Api.Json))!;
+        create.Created.Should().BeTrue();
+        (await _server.LoginV2Async(apiKey, "admin", create.Password)).Login.User.Role.Should().Be(UserRole.Admin);
+
+        using (var scope = _server.Services.CreateScope())
+        {
+            var audit = await scope.ServiceProvider.GetRequiredService<ServerDb>().AuditLog
+                .Where(a => a.InstallationId == id && a.Comment != null && a.Comment.StartsWith("bootstrap")).OrderBy(a => a.Id).ToListAsync();
+            audit.Select(a => a.Field).Should().Equal("Password", "Created");
+        }
     }
 
     [Fact]
@@ -251,7 +300,7 @@ public sealed class AuthV2Tests : IDisposable
         (await admin2.PatchAsJsonAsync(ApiV2.Routes.User(sardor.Id), new UpdateUserRequest(IsActive: false, RowVersion: current.RowVersion), Api.Json))
             .StatusCode.Should().Be(HttpStatusCode.OK);
         await ProblemAsync(await s4.PostAsJsonAsync(ApiV2.Routes.Logout, new { }, Api.Json), HttpStatusCode.Unauthorized, ProblemCodes.SessionExpired);
-        await ProblemAsync(await LoginRawAsync(apiKey, "sardor", "parol-123"), HttpStatusCode.Unauthorized, ProblemCodes.NoPermission);
+        await ProblemAsync(await LoginRawAsync(apiKey, "sardor", "parol-123"), HttpStatusCode.Unauthorized, ProblemCodes.InvalidCredentials);
     }
 }
 

@@ -41,17 +41,20 @@ public static class InstallationSeed
         });
 
         var password = PasswordHasher.NewPassword();
-        db.Users.Add(new UserAccount
-        {
-            Id = Guid.NewGuid(),
-            InstallationId = installationId,
-            Login = AdminLogin,
-            LoginKey = AdminLogin,
-            Name = "Administrator",
-            Role = UserRole.Admin,
-            PasswordHash = PasswordHasher.Hash(password),
-            CreatedAt = now,
-        });
+        db.Users.Add(NewAdmin(installationId, password, now));
         return password;
     }
+
+    /// <summary><c>admin</c> hisobi (Admin roli) berilgan parol bilan.</summary>
+    public static UserAccount NewAdmin(Guid installationId, string password, DateTimeOffset now) => new()
+    {
+        Id = Guid.NewGuid(),
+        InstallationId = installationId,
+        Login = AdminLogin,
+        LoginKey = AdminLogin,
+        Name = "Administrator",
+        Role = UserRole.Admin,
+        PasswordHash = PasswordHasher.Hash(password),
+        CreatedAt = now,
+    };
 }

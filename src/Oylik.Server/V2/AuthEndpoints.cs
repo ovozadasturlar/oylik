@@ -15,6 +15,7 @@ public static class AuthEndpoints
     {
         app.MapPost(ApiV2.Routes.Login, Login).RequireRateLimiting(LoginRateLimitPolicy);
         app.MapPost(ApiV2.Routes.Logout, Logout).RequireUser();
+        app.MapPost(ApiV2.Routes.AdminBootstrap, BootstrapAdmin).RequireRateLimiting(LoginRateLimitPolicy);
 
         app.MapGet(ApiV2.Routes.Users, ListUsers).RequireUser(UserRole.Admin);
         app.MapPost(ApiV2.Routes.Users, CreateUser).RequireUser(UserRole.Admin);
@@ -84,7 +85,54 @@ public static class AuthEndpoints
         return Results.Ok(new LoginResponse(token, session.ExpiresAt, ToDto(db, user)));
 
         static IResult Invalid() =>
-            V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.NoPermission, "Login yoki parol noto'g'ri.");
+            V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.InvalidCredentials, "Login yoki parol noto'g'ri.");
+    }
+
+    /// <summary>
+    /// Ro'yxatdan o'tish kaliti + o'rnatma → <c>admin</c> hisobi: yo'q bo'lsa yaratiladi; bor bo'lsa yangi parol, faol Admin
+    /// qilinadi va barcha sessiyalari yopiladi. Kalitsiz/sessiyasiz (B1 dan oldingi o'rnatmalar yoki parol unutilganda).
+    /// </summary>
+    private static async Task<IResult> BootstrapAdmin(BootstrapAdminRequest req, HttpContext http, ServerDb db, TimeProvider clock,
+        Microsoft.Extensions.Options.IOptions<ServerOptions> options, SyncNotifier sync, ILoggerFactory logs)
+    {
+        var expected = options.Value.RegistrationKey;
+        if (string.IsNullOrEmpty(expected) || !Secrets.FixedTimeEquals(req.RegistrationKey ?? "", expected))
+            return V2Results.Problem(StatusCodes.Status403Forbidden, ProblemCodes.InvalidCredentials, "Ro'yxatdan o'tish kaliti noto'g'ri.");
+        if (!await db.Installations.AnyAsync(i => i.Id == req.InstallationId))
+            return V2Results.NotFound("O'rnatma topilmadi.");
+
+        var now = clock.GetUtcNow();
+        var password = PasswordHasher.NewPassword();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.InstallationId == req.InstallationId && u.LoginKey == InstallationSeed.AdminLogin);
+        var created = user is null;
+        if (user is null)
+        {
+            user = InstallationSeed.NewAdmin(req.InstallationId, password, now);
+            db.Users.Add(user);
+        }
+        else
+        {
+            user.PasswordHash = PasswordHasher.Hash(password);
+            user.PasswordChangedAt = now;
+            user.Role = UserRole.Admin;
+            user.IsActive = true;
+            await RevokeSessionsAsync(db, req.InstallationId, user.Id, now, except: null);
+        }
+        db.AuditLog.Add(new AuditRecord
+        {
+            InstallationId = req.InstallationId,
+            At = now,
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+            Entity = "User",
+            EntityId = user.Id,
+            Field = created ? "Created" : "Password",
+            NewValue = created ? $"{user.Login} ({user.Role})" : null,
+            Comment = "bootstrap (ro'yxat kaliti)",
+        });
+        await db.SaveChangesAsync();
+        logs.CreateLogger("Oylik.Auth").LogWarning("Admin bootstrap: o'rnatma {InstallationId}, {Action}", req.InstallationId, created ? "yaratildi" : "parol tiklandi");
+        sync.Nudge(req.InstallationId, SyncTopic.Users);
+        return Results.Ok(new BootstrapAdminResponse(user.Login, password, created));
     }
 
     private static readonly string Dummy = PasswordHasher.Hash(Guid.NewGuid().ToString());
@@ -203,7 +251,7 @@ public static class AuthEndpoints
         if (user is null)
             return V2Results.NotFound();
         if (self && caller.Role != UserRole.Admin && !PasswordHasher.Verify(req.CurrentPassword, user.PasswordHash))
-            return V2Results.Problem(StatusCodes.Status403Forbidden, ProblemCodes.NoPermission, "Joriy parol noto'g'ri.");
+            return V2Results.Problem(StatusCodes.Status403Forbidden, ProblemCodes.InvalidCredentials, "Joriy parol noto'g'ri.");
         if (!ValidPassword(req.NewPassword))
             return V2Results.Validation($"Parol kamida {ApiV2.MinPasswordLength} belgi.");
 
