@@ -72,6 +72,8 @@ public static class ApiV2
 
         // Boshqaruv
         public const string ImportLegacy = Prefix + "/admin/import-legacy";
+        /// <summary>POST (kalitsiz, ro'yxatdan o'tish kaliti bilan): mavjud o'rnatmada admin hisobi yo'q bo'lsa yaratadi, bo'lsa parolini tiklaydi.</summary>
+        public const string AdminBootstrap = Prefix + "/admin/bootstrap";
         public const string AdminSummary = Prefix + "/admin/summary";
     }
 }
@@ -91,6 +93,8 @@ public static class ProblemCodes
     public const string LineNotEmpty = "LINE_NOT_EMPTY";
     public const string TerminalOwned = "TERMINAL_OWNED";
     public const string InstallationNotEmpty = "INSTALLATION_NOT_EMPTY";
+    /// <summary>401: login yoki parol noto'g'ri (ikkalasi bir xil javob).</summary>
+    public const string InvalidCredentials = "INVALID_CREDENTIALS";
 }
 
 /// <summary>Xato tanasi (RFC 7807 + <c>code</c>). <paramref name="Current"/> — 409 ROW_CONFLICT da joriy yozuv (JSON).</summary>

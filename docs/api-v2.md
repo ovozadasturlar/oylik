@@ -14,7 +14,7 @@ Bu hujjat `src/Oylik.Contracts` uchun manba; DTO o'zgarishi faqat `oy` orqali. T
 - Har o'zgaruvchan yozuvda `rowVersion` (string). `PATCH/PUT` eski `rowVersion` bilan → `409 ROW_CONFLICT` + joriy yozuv.
 - Xatolar — ProblemDetails: `{status, title, code, detail?, current?}`. Kodlar: `NO_PERMISSION`, `PERIOD_CLOSED`,
   `PERIOD_OPEN_EXISTS`, `ROW_CONFLICT`, `VALIDATION`, `NOT_FOUND`, `PROTOCOL_MISMATCH`, `SESSION_EXPIRED`,
-  `EMPLOYEE_HAS_HISTORY`, `LINE_NOT_EMPTY`, `TERMINAL_OWNED`.
+  `EMPLOYEE_HAS_HISTORY`, `LINE_NOT_EMPTY`, `TERMINAL_OWNED`, `INSTALLATION_NOT_EMPTY`, `INVALID_CREDENTIALS` (401 login).
 - Realtime: SignalR `/hub/sync` (mavjud), yangi mavzular: `Payroll(periodId)`, `Employees`, `Events`, `Schedules`,
   `Settings`, `Users`, `Terminals`, `Audit`. Har yozuvdan keyin server `Nudge`, klient faqat kerakli sahifani qayta so'raydi.
 - Sahifalash faqat katta ro'yxatlarda (`audit`, `events`): `?after=<cursor>&limit=500`.
@@ -93,6 +93,7 @@ Telefon (v1, o'zgarmaydi): `POST /api/devices/pair`, `GET /api/employees`, `POST
 |---|---|---|---|
 | POST | `/api/v2/admin/import-legacy` (JSON: `Oylik.exe --export-legacy <oylik.db>` chiqishi) → `{tables:{name, rows}, sums:[{period, total, advance, remainder}]}` | Admin + ro'yxat kaliti, bo'sh o'rnatma | bir martalik ko'chirish; Id'lar saqlanadi |
 | GET | `/api/v2/admin/summary` | Admin | o'rnatma holati: xodim/voqea/oy soni, oxirgi zaxira, agent/terminal holati, sxema versiyasi |
+| POST | `/api/v2/admin/bootstrap` `{registrationKey, installationId}` → `{login, password, created}` | kalitsiz, ro'yxat kaliti | B1 dan oldingi o'rnatmada admin yaratish / admin parolini tiklash (sessiyalar yopiladi, audit) |
 
 ## 8. Desktopda qoladigan narsalar
 

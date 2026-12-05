@@ -31,3 +31,11 @@ public sealed record AdminSummaryDto(
     DateTimeOffset? LastBackupAt,
     string SchemaVersion,
     int Protocol);
+
+/// <summary>
+/// POST /api/v2/admin/bootstrap — B1 dan oldingi o'rnatmalar (admin hisobi yo'q) yoki admin paroli unutilganda: ro'yxatdan o'tish
+/// kaliti (server <c>.env</c>) + o'rnatma Id → <c>admin</c> hisobi yaratiladi yoki paroli tiklanadi (barcha sessiyalari yopiladi). Audit.
+/// </summary>
+public sealed record BootstrapAdminRequest(string RegistrationKey, Guid InstallationId);
+
+public sealed record BootstrapAdminResponse(string Login, string Password, bool Created);
