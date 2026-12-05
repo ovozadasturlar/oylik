@@ -9,6 +9,9 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
 {
     public const string Serial = "AGENTSERIAL01";
 
+    /// <summary>Shu terminalning seriya raqami (bir nechta terminal — har xil).</summary>
+    public string SerialNo { get; init; } = Serial;
+
     public bool Online { get; set; } = true;
     public int Requests { get; private set; }
     public string? AttendanceMode { get; private set; }
@@ -26,7 +29,7 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
         var isMultipart = request.Content?.Headers.ContentType?.MediaType == "multipart/form-data";
         var body = request.Content is null || isMultipart ? "" : await request.Content.ReadAsStringAsync(ct);
         if (path.EndsWith("/ISAPI/System/deviceInfo", StringComparison.Ordinal))
-            return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{Serial}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
+            return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{SerialNo}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
         if (path.EndsWith("/ISAPI/AccessControl/AcsEvent", StringComparison.Ordinal))
         {
             var list = Events.Select(e => new { serialNo = e.Serial, employeeNoString = e.EmployeeNo, name = "X", time = e.Time.ToString("yyyy-MM-ddTHH:mm:sszzz") }).ToList();
