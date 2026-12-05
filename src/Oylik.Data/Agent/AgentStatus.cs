@@ -45,12 +45,18 @@ public sealed record AgentStatus
     /// <summary>Bosqich 4: SignalR real-time kanal holati (Off — o'chiq yoki server sozlanmagan).</summary>
     public Oylik.Data.Sync.RealtimeState Realtime { get; init; }
 
+    /// <summary>Bosqich 8: ro'yxatda yoqilgan, lekin hali ishlatilmayotgan terminallar («kutilmoqda» — ko'p terminal oqimi Contracts'dan keyin).</summary>
+    public int WaitingTerminals { get; init; }
+
+    /// <summary>Bosqich 8: agent.json xatosi («agent.json 12-qator: …») — oxirgi to'g'ri sozlama bilan ishlanmoqda; null — fayl to'g'ri.</summary>
+    public string? ConfigError { get; init; }
+
     /// <summary>Holat yangilangan vaqt (null — hali tick bo'lmagan).</summary>
     public DateTimeOffset? UpdatedAt { get; init; }
 
     public AgentHealth Health =>
         UpdatedAt is null ? AgentHealth.Starting
         : TerminalEnabled && !TerminalConnected ? AgentHealth.Error
-        : !TerminalEnabled || SyncError is not null ? AgentHealth.Warning
+        : !TerminalEnabled || SyncError is not null || ConfigError is not null ? AgentHealth.Warning
         : AgentHealth.Ok;
 }

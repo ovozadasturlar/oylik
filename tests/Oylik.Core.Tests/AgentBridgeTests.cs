@@ -31,14 +31,13 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         Directory.CreateDirectory(_root);
         _store = new AgentStore(Path.Combine(_root, "agent.db"));
         await _store.OpenAsync();
+        // Bosqich 8: sozlama agent.json (server manzili, terminal — seriya hali bilinmaydi) + agent.secrets (kalit, parol); holat agent.db da.
+        _store.Secrets.SetServerApiKey("agent-key");
+        _store.Secrets.SetTerminalPassword(TerminalConfig.KeyOf("", TerminalUrl), "pass");
+        await _store.SaveConfigAsync(c => c.WithServer(null, "http://server.test").WithTerminal(new TerminalConfig { Url = TerminalUrl, Mode = TerminalMode.Auto }));
         await _store.UpdateStateAsync(s =>
         {
-            s.ServerUrl = "http://server.test";
-            s.ApiKey = SecretProtector.Protect("agent-key");
             s.InstallationId = Guid.NewGuid();
-            s.TerminalUrl = TerminalUrl;
-            s.TerminalPassword = SecretProtector.Protect("pass");
-            s.TerminalEnabled = true;
             s.RealtimeEnabled = false; // testda hub yo'q
         });
         _server.Employees.Add(new EmployeeDto(Olim, "Олим ака", null, true, _clock.Now.AddDays(-1), null, "1"));
@@ -63,6 +62,9 @@ public sealed class AgentBridgeTests : IAsyncLifetime
 
     private DateTimeOffset At(int hour, int minute = 0) => new(2026, 10, 9, hour, minute, 0, TimeSpan.FromHours(5));
 
+    /// <summary>Faol terminal kursori — seriya bo'yicha (birinchi ulanishda manzil kalitidan seriyaga ko'chadi).</summary>
+    private Task<long> Cursor() => _store.GetCursorAsync(FakeTerminal.Serial);
+
     // ---------- Xodimlar: server → terminal ----------
 
     [Fact]
@@ -80,7 +82,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _terminal.Faces["1"].Should().Equal(jpeg, "yangi terminalga birinchi yozuvda serverdagi yuz ham ketadi");
         _terminal.Faces.Should().NotContainKey("2", "nofaol xodimga yuz yuklanmaydi");
         _store.State.EmployeesSyncedAt.Should().Be(_clock.Now.AddDays(-1).ToUniversalTime());
-        _store.State.TerminalSerial.Should().Be(FakeTerminal.Serial);
+        _store.Config.Terminals.Single().Serial.Should().Be(FakeTerminal.Serial, "seriya aniqlanib agent.json ga yozildi");
+        _store.Secrets.GetTerminalPassword(FakeTerminal.Serial).Should().Be("pass", "parol manzil kalitidan seriya kalitiga ko'chdi");
 
         _clock.Now += TimeSpan.FromSeconds(10);
         tick = await bridge.TickAsync();
@@ -118,7 +121,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         var tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(3);
         tick.EventsSent.Should().Be(3);
-        _store.State.TerminalLastSerial.Should().Be(5, "kursor noma'lum tabel voqeasidan ham o'tadi");
+        (await Cursor()).Should().Be(5, "kursor noma'lum tabel voqeasidan ham o'tadi");
 
         var sent = _server.Events.OrderBy(e => e.OccurredAt).ToList();
         sent.Select(e => (e.EmployeeId, e.Type)).Should().Equal(
@@ -255,7 +258,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _terminal.Users.Should().NotContainKey("2");
         _server.Results[mode.Id].Error.Should().BeNull();
         _terminal.AttendanceMode.Should().Be("manual");
-        _store.State.TerminalRequireConfirm.Should().BeTrue();
+        _store.Config.ActiveTerminal!.Mode.Should().Be(TerminalMode.Button, "rejim agent.json ga yozildi");
         tick.StatusReported.Should().BeTrue("rejim o'zgardi — holat darhol");
         _server.Statuses[^1].RequireConfirm.Should().BeTrue();
         _server.Results[unknown.Id].Error.Should().Contain("keshida yo'q");
@@ -407,7 +410,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsSent.Should().Be(5);
         _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(AgentState.DefaultInitialLookBackDays));
         _store.State.InitialLookBackDays.Should().Be(30, "standart");
-        _store.State.TerminalLastSerial.Should().Be(5);
+        (await Cursor()).Should().Be(5);
         log.Should().Contain("Terminaldan dastlabki import: 5 voqea (30 kun)");
         var nodir = _server.Employees.Single(e => e.TabelNo == "7").Id;
         _server.Events.Select(e => (e.EmployeeId, e.Type)).Should().Equal(
@@ -439,7 +442,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.TerminalConnected.Should().BeTrue();
         tick.EventsAdded.Should().Be(0, "server yo'q — xodim importi o'tmagan, tarix keyinga");
         _terminal.EventQueriesFrom.Should().BeEmpty();
-        _store.State.TerminalLastSerial.Should().Be(0);
+        (await Cursor()).Should().Be(0);
         log.Should().ContainSingle(l => l.Contains("dastlabki import keyinga"));
         _clock.Now += TimeSpan.FromSeconds(10);
         await bridge.TickAsync();
@@ -452,7 +455,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsSent.Should().Be(2, "serverdagi Duplicate ham yetkazilgan deb belgilanadi");
         (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty();
         _server.Events.Should().HaveCount(2, "takror yozilmadi");
-        _store.State.TerminalLastSerial.Should().Be(2);
+        (await Cursor()).Should().Be(2);
         log.Should().Contain("Terminaldan dastlabki import: 2 voqea (30 kun)");
 
         // Terminalda voqea yo'q holatda ham dastlabki import bir marta: kursor 0 qolsa ham keyingi poll oddiy oynada.
@@ -495,7 +498,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.Import!.Added.Should().Be(1, "xodim importi avvalgidek");
         tick.EventsAdded.Should().Be(0, "N=0 — tarix olinmaydi");
         tick.EventsSent.Should().Be(0);
-        _store.State.TerminalLastSerial.Should().Be(3, "kursor terminalning joriy oxirgi SerialNo'siga qo'yildi");
+        (await Cursor()).Should().Be(3, "kursor terminalning joriy oxirgi SerialNo'siga qo'yildi");
         _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - bridge.Options.EventsLookBack, "oddiy oyna — 30 kun so'ralmaydi");
         log.Should().Contain("Dastlabki import o'tkazib yuborildi: kursor 3");
         log.Should().NotContain(l => l.StartsWith("Terminaldan dastlabki import:"));
@@ -508,7 +511,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsAdded.Should().Be(1);
         tick.EventsSent.Should().Be(1);
         _server.Events.Should().ContainSingle().Which.OccurredAt.Should().Be(At(17, 30));
-        _store.State.TerminalLastSerial.Should().Be(4);
+        (await Cursor()).Should().Be(4);
     }
 
     // ---------- Bosqich 8 §0.2: xodimsiz o'rnatma — import «Davom et» gacha kutadi ----------
@@ -531,7 +534,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.Import.Should().BeNull("terminaldan xodim importi kutadi");
         tick.FacesImported.Should().Be(0);
         tick.EventsAdded.Should().Be(0, "voqealar ham kutadi — aks holda noma'lum tabel deb kursor bilan yo'qolardi");
-        _store.State.TerminalLastSerial.Should().Be(0);
+        (await Cursor()).Should().Be(0);
         _terminal.EventQueriesFrom.Should().BeEmpty();
         _server.Employees.Should().BeEmpty("begona o'rnatmaga xodim yaratilmadi");
         log.Should().ContainSingle(l => l.StartsWith("Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?"));
@@ -552,7 +555,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.FacesImported.Should().Be(1);
         tick.EventsAdded.Should().Be(1);
         tick.EventsSent.Should().Be(1);
-        _store.State.TerminalLastSerial.Should().Be(1);
+        (await Cursor()).Should().Be(1);
         _server.Employees.Should().ContainSingle().Which.TabelNo.Should().Be("7");
         log.Should().Contain("Terminaldan dastlabki import: 1 voqea (30 kun)");
     }
@@ -638,67 +641,105 @@ public sealed class AgentBridgeTests : IAsyncLifetime
     // ---------- agent.db ----------
 
     [Fact]
-    public async Task Store_persists_settings_with_protected_secrets_and_survives_reopen()
+    public async Task Store_persists_state_config_and_secrets_and_survives_reopen()
     {
-        await _store.UpdateStateAsync(s => s.TerminalLastSerial = 42);
+        await _store.SetCursorAsync(FakeTerminal.Serial, 42);
         _store.Dispose();
         SqliteConnection.ClearAllPools();
 
         using var again = new AgentStore(Path.Combine(_root, "agent.db"));
         await again.OpenAsync();
-        again.State.TerminalLastSerial.Should().Be(42);
-        again.State.ServerUrl.Should().Be("http://server.test");
+        (await again.GetCursorAsync(FakeTerminal.Serial)).Should().Be(42);
+        again.Config.Server.GlobalUrl.Should().Be("http://server.test", "agent.json");
+        again.Config.Terminals.Single().Url.Should().Be(TerminalUrl);
+        again.Secrets.ServerApiKey.Should().Be("agent-key", "agent.secrets");
         if (OperatingSystem.IsWindows())
-            again.State.ApiKey.Should().StartWith("dpapi:");
-        SecretProtector.Unprotect(again.State.ApiKey).Should().Be("agent-key");
+            File.ReadAllText(again.Secrets.Path).Should().Contain("dpapi-m:").And.NotContain("agent-key");
+        File.ReadAllText(again.ConfigFile.Path).Should().NotContain("pass\"", "parol agent.json da turmaydi");
         again.State.SchemaVersion.Should().Be(AgentState.CurrentSchemaVersion);
+        again.ServerConfigured.Should().BeTrue();
         _store = again; // DisposeAsync uchun
     }
 
+    /// <summary>
+    /// Bosqich 8 §1: v3 agent.db (sozlama State ustunlarida: manzillar, kalit, bitta terminal, kursor) agent.json yo'q holda ochilsa —
+    /// sozlama agent.json + agent.secrets ga ko'chadi (rejim: RequireConfirm → button; nom «Terminal 1»), kursor TerminalCursors ga seriya
+    /// bo'yicha, eski ustunlar tozalanadi (endi o'qilmaydi), kesh qoladi. v1/v2 ustun/jadval qo'shilishi ham shu yo'lda.
+    /// </summary>
     [Fact]
-    public async Task Old_agent_db_without_server_id_column_is_upgraded_in_place()
+    public async Task Legacy_v3_agent_db_settings_migrate_to_agent_json_and_secrets()
     {
-        await _store.UpsertEmployeesAsync(_server.Employees);
-        await _store.UpdateStateAsync(s =>
+        var dir = Path.Combine(_root, "legacy");
+        var path = Path.Combine(dir, "agent.db");
+        var log = new List<string>();
+        using (var legacy = new AgentStore(path, log.Add))
         {
-            s.TerminalLastSerial = 42;
-            s.ServerId = Guid.NewGuid();
-        });
-        _store.Dispose();
+            await legacy.OpenAsync();
+            await legacy.UpsertEmployeesAsync(_server.Employees);
+            await legacy.UpdateStateAsync(s =>
+            {
+                s.ServerUrl = "http://server.test";
+                s.LocalServerUrl = "http://192.0.2.1:5000";
+                s.ApiKey = SecretProtector.Protect("agent-key");
+                s.TerminalUrl = TerminalUrl;
+                s.TerminalPassword = SecretProtector.Protect("pass");
+                s.TerminalEnabled = true;
+                s.TerminalRequireConfirm = true;
+                s.TerminalSerial = FakeTerminal.Serial;
+                s.TerminalLastSerial = 42;
+                s.ServerId = Guid.NewGuid();
+            });
+        }
         SqliteConnection.ClearAllPools();
-        var path = Path.Combine(_root, "agent.db");
+        File.Delete(Path.Combine(dir, AgentConfigFile.FileName));
+        File.Delete(Path.Combine(dir, AgentSecrets.FileName));
         await using (var raw = new SqliteConnection($"Data Source={path}"))
         {
             await raw.OpenAsync();
             await using var cmd = raw.CreateCommand();
-            cmd.CommandText = "ALTER TABLE State DROP COLUMN ServerId; UPDATE State SET SchemaVersion = 1;";
+            cmd.CommandText = "DROP TABLE TerminalCursors; ALTER TABLE Events DROP COLUMN TerminalSerial; ALTER TABLE State DROP COLUMN ServerId; UPDATE State SET SchemaVersion = 1;";
             await cmd.ExecuteNonQueryAsync();
         }
         SqliteConnection.ClearAllPools();
+        log.Clear();
 
-        using var again = new AgentStore(path);
+        using var again = new AgentStore(path, log.Add);
         await again.OpenAsync();
         again.State.SchemaVersion.Should().Be(AgentState.CurrentSchemaVersion);
         again.State.ServerId.Should().BeNull("eski bazada ustun yo'q edi — ALTER TABLE bilan qo'shildi");
-        again.State.TerminalLastSerial.Should().Be(42, "kesh va kursorlar tozalanmadi");
-        SecretProtector.Unprotect(again.State.ApiKey).Should().Be("agent-key");
-        (await again.GetEmployeesAsync()).Should().HaveCount(2);
+        again.Config.Server.Should().Be(new ServerConfig("http://192.0.2.1:5000", "http://server.test"));
+        again.Config.Terminals.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new TerminalConfig { Serial = FakeTerminal.Serial, Name = "Terminal 1", Url = TerminalUrl, Mode = TerminalMode.Button, Enabled = true });
+        again.Secrets.ServerApiKey.Should().Be("agent-key");
+        again.Secrets.GetTerminalPassword(FakeTerminal.Serial).Should().Be("pass");
+        again.ServerConfigured.Should().BeTrue();
+        (await again.GetCursorAsync(FakeTerminal.Serial)).Should().Be(42, "kursor seriya bo'yicha TerminalCursors ga");
+        (await again.GetEmployeesAsync()).Should().HaveCount(2, "kesh saqlandi");
+        again.State.ApiKey.Should().BeNull("eski ustunlar tozalandi — endi o'qilmaydi");
+        again.State.TerminalPassword.Should().BeNull();
+        again.State.TerminalUrl.Should().BeNull();
+        again.State.TerminalLastSerial.Should().Be(0);
+        var json = File.ReadAllText(Path.Combine(dir, AgentConfigFile.FileName));
+        json.Should().Contain("\"mode\": \"button\"").And.Contain("\"password\": \"<saqlangan>\"").And.NotContain("\"pass\"");
+        File.Exists(Path.Combine(dir, AgentConfigFile.SchemaFileName)).Should().BeTrue("sxema fayli yoniga yoziladi");
+        log.Should().ContainSingle(l => l.Contains("ko'chirildi") && l.Contains("1 terminal"));
 
-        var id = Guid.NewGuid();
-        await again.UpdateStateAsync(s => s.ServerId = id);
+        // Qayta ochish — ko'chirish takrorlanmaydi, hammasi joyida.
         again.Dispose();
         SqliteConnection.ClearAllPools();
-        using var third = new AgentStore(path);
+        log.Clear();
+        using var third = new AgentStore(path, log.Add);
         await third.OpenAsync();
-        third.State.ServerId.Should().Be(id);
-        _store = third; // DisposeAsync uchun
+        third.Config.Terminals.Should().ContainSingle();
+        (await third.GetCursorAsync(FakeTerminal.Serial)).Should().Be(42);
+        log.Should().NotContain(l => l.Contains("ko'chirildi"));
     }
 
     [Fact]
-    public async Task Agent_db_v2_is_upgraded_to_v3_keeping_cache_and_cursor()
+    public async Task Agent_db_v2_is_upgraded_in_place_keeping_cache_and_cursor()
     {
         await _store.UpsertEmployeesAsync(_server.Employees);
-        await _store.UpdateStateAsync(s => s.TerminalLastSerial = 42);
+        await _store.SetCursorAsync(FakeTerminal.Serial, 42);
         _store.Dispose();
         SqliteConnection.ClearAllPools();
         var path = Path.Combine(_root, "agent.db");
@@ -713,12 +754,12 @@ public sealed class AgentBridgeTests : IAsyncLifetime
 
         using var again = new AgentStore(path);
         await again.OpenAsync();
-        again.State.SchemaVersion.Should().Be(3);
+        again.State.SchemaVersion.Should().Be(AgentState.CurrentSchemaVersion);
         again.State.InitialLookBackDays.Should().Be(30, "yangi ustun standart qiymat bilan");
         again.State.ImportConfirmed.Should().BeFalse();
-        again.State.TerminalLastSerial.Should().Be(42, "kursor saqlandi");
+        (await again.GetCursorAsync(FakeTerminal.Serial)).Should().Be(42, "kursor saqlandi");
         (await again.GetEmployeesAsync()).Should().HaveCount(2, "kesh saqlandi");
-        SecretProtector.Unprotect(again.State.ApiKey).Should().Be("agent-key");
+        again.Secrets.ServerApiKey.Should().Be("agent-key");
 
         await again.UpdateStateAsync(s => { s.InitialLookBackDays = 0; s.ImportConfirmed = true; });
         again.Dispose();

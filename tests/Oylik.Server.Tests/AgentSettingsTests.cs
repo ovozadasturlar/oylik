@@ -71,8 +71,8 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         (await model.JoinAsync(null, "http://127.0.0.1:9", "bu-id-emas", "123456")).Outcome.Should().Be(AgentJoinOutcome.InstallationIdInvalid);
         (await model.JoinAsync(null, "http://127.0.0.1:9", Guid.Empty.ToString(), "123456")).Outcome.Should().Be(AgentJoinOutcome.InstallationIdInvalid);
         (await model.JoinAsync(null, "http://127.0.0.1:9", Guid.NewGuid().ToString(), "  ")).Outcome.Should().Be(AgentJoinOutcome.CodeRequired);
-        _store.State.ApiKey.Should().BeNull("hech narsa saqlanmadi");
-        _store.State.ServerUrl.Should().BeNull();
+        _store.Secrets.ServerApiKey.Should().BeNull("hech narsa saqlanmadi");
+        _store.Config.Server.GlobalUrl.Should().BeNull();
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         s.InstallationId.Should().Be(installationId);
         s.GlobalServerUrl.Should().Be(url.TrimEnd('/'));
         if (OperatingSystem.IsWindows())
-            _store.State.ApiKey.Should().StartWith("dpapi:");
+            File.ReadAllText(_store.Secrets.Path).Should().Contain("dpapi-m:", "agent.secrets — DPAPI LocalMachine");
         (await model.JoinAsync(null, url, installationId.ToString(), code)).Outcome.Should().Be(AgentJoinOutcome.CodeUsed);
 
         // Terminal sozlandi → agent sikli: xodimlar serverdan → terminalga; holat serverga (AgentId qaytadi).
@@ -140,21 +140,21 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         await model.LoadAsync();
         // Hali JOIN qilinmagan — manzil saqlanmaydi (oynada tugma o'chiq, model ham rad etadi).
         (await model.SaveServerUrlsAsync(null, "http://127.0.0.1:9")).Outcome.Should().Be(AgentUrlsOutcome.NotJoined);
-        _store.State.ServerUrl.Should().BeNull();
+        _store.Config.Server.GlobalUrl.Should().BeNull();
 
         var (main, installationId) = await _server.RegisterAsync();
         await TestServer.PutEmployeesAsync(main, TestServer.Employee("Олим ака") with { TabelNo = "1" });
         var url = _http.BaseAddress!.ToString().TrimEnd('/');
         var code = await JoinCodeAsync(main, installationId);
         (await model.JoinAsync(null, url, installationId.ToString(), code)).Ok.Should().BeTrue();
-        var key = _store.State.ApiKey;
+        var key = _store.Secrets.ServerApiKey;
         var saved = 0;
         model.Saved += () => saved++;
 
         (await model.SaveServerUrlsAsync("", "  ")).Outcome.Should().Be(AgentUrlsOutcome.UrlRequired);
         (await model.SaveServerUrlsAsync("bu manzil emas", null)).Outcome.Should().Be(AgentUrlsOutcome.UrlInvalid);
         saved.Should().Be(0);
-        _store.State.ServerUrl.Should().Be(url);
+        _store.Config.Server.GlobalUrl.Should().Be(url);
 
         // Manzil bo'yicha yo'naltirish: «dead» — javob bermaydi; qolgan hamma manzil — o'sha test server (so'rovlar sanaladi).
         var counting = new CountingHandler(_server.Server.CreateHandler());
@@ -170,7 +170,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         r.Outcome.Should().Be(AgentUrlsOutcome.Unreachable);
         r.Error.Should().NotBeNullOrEmpty();
         saved.Should().Be(0);
-        _store.State.ServerUrl.Should().Be(url);
+        _store.Config.Server.GlobalUrl.Should().Be(url);
 
         // Yangi manzil (lokal) mavjud kalit bilan javob beradi → faqat manzillar yangilanadi; kalit/ID/kursor o'sha.
         var synced = _store.State.EmployeesSyncedAt;
@@ -179,9 +179,9 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         saved.Should().Be(1);
         counting.Requests.Should().BeGreaterThan(0, "yangi manzil kalit bilan tekshirildi");
         log.Should().Contain(l => l.Contains("manzillari yangilandi"));
-        _store.State.LocalServerUrl.Should().Be("http://192.0.2.5:5000");
-        _store.State.ServerUrl.Should().Be("https://oylik.example.uz");
-        _store.State.ApiKey.Should().Be(key, "kalit o'zgarmaydi");
+        _store.Config.Server.LocalUrl.Should().Be("http://192.0.2.5:5000");
+        _store.Config.Server.GlobalUrl.Should().Be("https://oylik.example.uz");
+        _store.Secrets.ServerApiKey.Should().Be(key, "kalit o'zgarmaydi");
         _store.State.InstallationId.Should().Be(installationId);
         _store.State.EmployeesSyncedAt.Should().Be(synced);
         routed.Current!.LocalServerUrl.Should().Be("http://192.0.2.5:5000");
@@ -236,19 +236,19 @@ public sealed class AgentSettingsTests : IAsyncLifetime
             tick.EventsSent.Should().Be(1);
         }
         (await _store.GetEmployeesAsync()).Should().ContainSingle().Which.WrittenSignature.Should().NotBeNull("A xodimi keshda, terminalga yozilgan");
-        _store.State.TerminalLastSerial.Should().Be(7);
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(7);
         (await model.LoadAsync()).NeedsImportConfirmation.Should().BeFalse("A da xodim bor");
         // Outbox'da hali jo'natilmagan voqea (server oflayn paytida yozilgan deylik) — A xodimi Id'si bilan.
         var olimId = (await _store.GetEmployeesAsync()).Single().Id;
         var unsent = new AgentEvent { Id = Guid.NewGuid(), EmployeeId = olimId, TabelNo = 1, Type = AttendanceType.Out, OccurredAt = _server.Clock.GetUtcNow(), TerminalSerialNo = 8, CreatedAt = _server.Clock.GetUtcNow() };
-        await _store.AddEventsAsync([unsent], 8);
+        await _store.AddEventsAsync([unsent], FakeHikTerminal.Serial, 8);
         (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle();
 
         // O'sha o'rnatmaga qayta ulanish (yangi kod) — kesh, outbox va kursor tegilmaydi.
         (await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA))).Ok.Should().BeTrue();
         (await _store.GetEmployeesAsync()).Should().ContainSingle();
         (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle("jo'natilmagan voqea qoladi — o'sha o'rnatma");
-        _store.State.TerminalLastSerial.Should().Be(8);
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(8);
         log.Should().NotContain(l => l.Contains("keshi tozalandi"));
 
         // Boshqa o'rnatma (B, xodimsiz) — kesh tozalanadi, kursor qoladi.
@@ -257,7 +257,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         (await _store.GetEmployeesAsync()).Should().BeEmpty("A xodimlari B da «takroriy tabel» bo'lmasin");
         (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty("A xodim Id'li voqea B serveriga ketmaydi (400 → outbox tiqilib qolardi)");
         (await _store.CountEventsSinceAsync(DateTimeOffset.MinValue)).Should().Be(1, "jo'natilgan voqea (almashinuv tarixi) qoladi");
-        _store.State.TerminalLastSerial.Should().Be(8, "eski voqealar qayta import qilinmaydi");
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(8, "eski voqealar qayta import qilinmaydi");
         _store.State.ImportConfirmed.Should().BeFalse();
         log.Should().ContainSingle(l => l.Contains("keshi tozalandi") && l.Contains("1 jo'natilmagan voqea tashlandi"));
 
@@ -314,10 +314,11 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         now.TerminalHasPassword.Should().BeTrue();
         now.TerminalEnabled.Should().BeTrue();
         now.TerminalRequireConfirm.Should().BeTrue();
-        _store.State.TerminalPassword.Should().NotBe("pass", "shifrlangan");
-        SecretProtector.Unprotect(_store.State.TerminalPassword).Should().Be("pass");
-        _store.State.TerminalSerial.Should().Be(FakeHikTerminal.Serial);
-        _store.State.TerminalLastSerial.Should().Be(0, "kursorga tegilmaydi — tarixni agent sikli import qiladi (tiklash)");
+        _store.Secrets.GetTerminalPassword(FakeHikTerminal.Serial).Should().Be("pass", "parol agent.secrets da, kalit — seriya");
+        File.ReadAllText(_store.ConfigFile.Path).Should().NotContain("\"pass\"", "agent.json da parol turmaydi");
+        _store.Config.Terminals.Single().Serial.Should().Be(FakeHikTerminal.Serial);
+        _store.Config.Terminals.Single().Mode.Should().Be(TerminalMode.Button, "tasdiq → button");
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(0, "kursorga tegilmaydi — tarixni agent sikli import qiladi (tiklash)");
 
         // Parol bo'sh (o'zgarmadi) — saqlangani qoladi; terminal o'chiq — terminalga murojaat yo'q.
         var before = _terminal.Requests;
@@ -335,7 +336,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         var tick = await bridge.TickAsync();
         tick.TerminalConnected.Should().BeTrue();
         tick.EventsAdded.Should().Be(0, "server ulanmagan — dastlabki import (tarix) keyinga qoldiriladi");
-        _store.State.TerminalLastSerial.Should().Be(0);
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(0);
     }
 
     /// <summary>So'rovlarni sanaydi va qaysi hostga ketganini eslab qoladi — manzil almashuvi tekshiruvi uchun.</summary>

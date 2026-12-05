@@ -45,7 +45,7 @@ public enum AgentUrlsOutcome
     Saved,
     /// <summary>Hali ulanmagan (kalit yo'q) — avval JOIN.</summary>
     NotJoined,
-    /// <summary>Kalit bor, lekin shu Windows hisobi ocha olmaydi — qaytadan JOIN.</summary>
+    /// <summary>Kalit bor, lekin shu kompyuterda ocha olmaydi — qaytadan JOIN.</summary>
     KeyUnreadable,
     UrlRequired,
     UrlInvalid,
@@ -66,7 +66,7 @@ public sealed record AgentUrlsResult(AgentUrlsOutcome Outcome, string? Error = n
     public bool Ok => Outcome == AgentUrlsOutcome.Saved;
 }
 
-/// <summary>Agent «Sozlamalar → Terminal» (tekshirish/saqlash) natijasi.</summary>
+/// <summary>Agent «Sozlamalar → Terminal» (tekshirish/saqlash/o'chirish) natijasi.</summary>
 public enum AgentTerminalOutcome
 {
     Ok,
@@ -76,18 +76,27 @@ public enum AgentTerminalOutcome
     Failed,
     /// <summary>«Dastlabki import: N kun» 0–<see cref="AgentState.MaxInitialLookBackDays"/> oralig'ida emas.</summary>
     LookBackInvalid,
+    /// <summary>Bosqich 8: agent.json qoidasi buzildi (takror nom/seriya/manzil, nom uzun, 10 tadan ko'p) — <see cref="AgentTerminalResult.Error"/> da sabab.</summary>
+    ConfigInvalid,
 }
 
-public sealed record AgentTerminalResult(AgentTerminalOutcome Outcome, TerminalInfo? Info = null, string? Error = null)
+/// <param name="Terminal">Saqlangan (normallangan, seriyasi bilan) terminal sozlamasi.</param>
+public sealed record AgentTerminalResult(AgentTerminalOutcome Outcome, TerminalInfo? Info = null, string? Error = null, TerminalConfig? Terminal = null)
 {
     public bool Ok => Outcome == AgentTerminalOutcome.Ok;
 }
 
-/// <summary>Sozlamalar oynasi uchun agent.db dagi joriy holat (sir yo'q: parol/kalit faqat «bor/yo'q»).</summary>
-/// <param name="ApiKeyUnreadable">Kalit bor, lekin shu foydalanuvchi hisobi ocha olmaydi (boshqa hisob shifrlagan).</param>
-/// <param name="InitialLookBackDays">Bosqich 8 §0.3: «Dastlabki import: N kun» (0 — faqat hozirdan).</param>
+/// <summary>Bosqich 8: ro'yxatdagi terminal — sozlama + paroli bormi (sirlar ko'rsatilmaydi).</summary>
+public sealed record AgentTerminalItem(TerminalConfig Config, bool HasPassword);
+
+/// <summary>Sozlamalar oynasi uchun joriy holat (sir yo'q: parol/kalit faqat «bor/yo'q»). Manzillar/terminallar — agent.json.</summary>
+/// <param name="ApiKeyUnreadable">Kalit bor, lekin shu kompyuterda ochib bo'lmadi (agent.secrets boshqa kompyuterdan).</param>
+/// <param name="TerminalUrl">Birinchi terminal (ro'yxat bo'sh — null) — eski bitta-terminal oynasi uchun; ro'yxat — <see cref="Terminals"/>.</param>
+/// <param name="InitialLookBackDays">§0.3: «Dastlabki import: N kun» (0 — faqat hozirdan).</param>
 /// <param name="EmployeesSynced">Serverdan xodimlar kamida bir marta muvaffaqiyatli tortilgan (LastSyncAt bor).</param>
-/// <param name="ImportConfirmed">Bosqich 8 §0.2: 0 xodimli o'rnatmada terminal importi «Davom et» bilan tasdiqlangan.</param>
+/// <param name="ImportConfirmed">§0.2: 0 xodimli o'rnatmada terminal importi «Davom et» bilan tasdiqlangan.</param>
+/// <param name="Terminals">Bosqich 8: agent.json dagi terminallar (tartibda).</param>
+/// <param name="ConfigError">Bosqich 8: agent.json xatosi (bitta qator) — oxirgi to'g'ri sozlama ko'rsatilmoqda; null — to'g'ri.</param>
 public sealed record AgentSettingsSnapshot(
     string? LocalServerUrl,
     string? GlobalServerUrl,
@@ -103,20 +112,24 @@ public sealed record AgentSettingsSnapshot(
     Guid? ServerId = null,
     int InitialLookBackDays = AgentState.DefaultInitialLookBackDays,
     bool EmployeesSynced = false,
-    bool ImportConfirmed = false)
+    bool ImportConfirmed = false,
+    IReadOnlyList<AgentTerminalItem>? Terminals = null,
+    string? ConfigError = null)
 {
     /// <summary>
-    /// Bosqich 8 §0.2: ulangan, serverdan xodimlar tortilgan va 0 ta — «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?»;
+    /// §0.2: ulangan, serverdan xodimlar tortilgan va 0 ta — «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?»;
     /// terminaldan import «Davom et» (<see cref="AgentSettingsModel.ConfirmImportAsync"/>) bosilguncha kutadi.
     /// </summary>
     public bool NeedsImportConfirmation => ServerConfigured && !ApiKeyUnreadable && EmployeesSynced && Employees == 0 && !ImportConfirmed;
+
+    public IReadOnlyList<AgentTerminalItem> TerminalList => Terminals ?? [];
 }
 
 /// <summary>
-/// Bosqich 5 (reja #2 → zanjir): agentning o'z sozlamalari — desktop shart emas, baza <see cref="AgentStore"/> (agent.db).
-/// UI'siz mantiq (tray oynasi shuni chaqiradi, testlar ham). Server bo'limida faqat «mavjud o'rnatmaga ulanish» (JOIN,
-/// <see cref="Contracts.ClientKind.Agent"/>) — yangi ro'yxatdan o'tish agentda yo'q. Saqlangach <see cref="AgentStore.StateChanged"/>
-/// orqali agent sikli darhol yangi sozlama bilan ishlaydi.
+/// Bosqich 5 (reja #2 → zanjir): agentning o'z sozlamalari — desktop shart emas. Bosqich 8: sozlama agent.json/agent.secrets da
+/// (<see cref="AgentStore.Config"/>, <see cref="AgentStore.Secrets"/>), holat agent.db da. UI'siz mantiq (tray oynasi shuni chaqiradi,
+/// testlar ham). Server bo'limida faqat «mavjud o'rnatmaga ulanish» (JOIN, <see cref="Contracts.ClientKind.Agent"/>) — yangi
+/// ro'yxatdan o'tish agentda yo'q. Saqlangach <see cref="AgentStore.StateChanged"/> orqali agent sikli darhol yangi sozlama bilan ishlaydi.
 /// </summary>
 /// <param name="serverHttp">Testlar uchun: manzil → HttpClient (TestServer); null — oddiy tarmoq.</param>
 /// <param name="terminalClientFactory">Testlar uchun: (url, parol) → terminal mijozi; null — haqiqiy ISAPI.</param>
@@ -153,25 +166,29 @@ public sealed class AgentSettingsModel(
     private async Task<AgentSettingsSnapshot> SnapshotAsync(CancellationToken ct)
     {
         var s = store.State;
-        var hasKey = s.ApiKey is { Length: > 0 };
+        var config = store.Config;
         var employees = await store.RunAsync(db => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync(db.Employees, ct), ct);
+        var first = config.Terminals.FirstOrDefault();
         return new AgentSettingsSnapshot(
-            s.LocalServerUrl, s.ServerUrl, s.InstallationId ?? Guid.Empty,
-            ServerConfigured: s.ServerConfigured,
-            ApiKeyUnreadable: hasKey && SecretProtector.Unprotect(s.ApiKey) is null,
-            s.TerminalUrl,
-            TerminalHasPassword: SecretProtector.Unprotect(s.TerminalPassword) is { Length: > 0 },
-            s.TerminalEnabled, s.TerminalRequireConfirm,
+            config.Server.LocalUrl, config.Server.GlobalUrl, s.InstallationId ?? Guid.Empty,
+            ServerConfigured: store.ServerConfigured,
+            ApiKeyUnreadable: store.Secrets.ServerApiKeyUnreadable,
+            first?.Url,
+            TerminalHasPassword: first is not null && store.Secrets.HasTerminalPassword(first.Key),
+            TerminalEnabled: first?.Enabled ?? false,
+            TerminalRequireConfirm: first?.RequireConfirm ?? false,
             employees,
             s.Language,
             s.ServerId,
             s.InitialLookBackDays,
             EmployeesSynced: s.LastSyncAt is not null,
-            ImportConfirmed: s.ImportConfirmed);
+            ImportConfirmed: s.ImportConfirmed,
+            Terminals: config.Terminals.Select(t => new AgentTerminalItem(t, store.Secrets.HasTerminalPassword(t.Key))).ToList(),
+            ConfigError: store.ConfigError);
     }
 
     /// <summary>
-    /// Bosqich 8 §0.2: foydalanuvchi «Davom et» bosdi — 0 xodimli o'rnatmada ham terminaldan xodim/voqea importi boshlansin
+    /// §0.2: foydalanuvchi «Davom et» bosdi — 0 xodimli o'rnatmada ham terminaldan xodim/voqea importi boshlansin
     /// (agent.db da bayroq; boshqa o'rnatmaga ulanishda qaytadan so'raladi). Sikl <see cref="AgentStore.StateChanged"/> bilan uyg'onadi.
     /// </summary>
     public async Task ConfirmImportAsync(CancellationToken ct = default)
@@ -231,7 +248,7 @@ public sealed class AgentSettingsModel(
 
     /// <summary>
     /// Faqat global yozilganda: lokal serverni LAN'dan ID bo'yicha qidiradi (force — Sozlamalardagi tekshiruv). Topilsa
-    /// <c>http://ip:port</c> qaytadi va saqlanadi; topilmasa null (faqat domen qoladi). Qidiruv bo'lmasa (null) yoki ID yo'q — null.
+    /// <c>http://ip:port</c> qaytadi va agent.json ga yoziladi; topilmasa null (faqat domen qoladi). Qidiruv bo'lmasa (null) yoki ID yo'q — null.
     /// </summary>
     private async Task<string?> DiscoverLocalAsync(Guid? serverId, int? lanPort, CancellationToken ct)
     {
@@ -243,7 +260,7 @@ public sealed class AgentSettingsModel(
             if (found is null)
                 return null;
             found = ServerClient.NormalizeUrl(found);
-            await store.UpdateStateAsync(s => s.LocalServerUrl = found, ct);
+            await store.SaveConfigAsync(c => c.WithServer(found, c.Server.GlobalUrl), ct);
             _log($"Server lokal manzili topildi: {found}");
             return found;
         }
@@ -256,24 +273,21 @@ public sealed class AgentSettingsModel(
 
     /// <summary>
     /// 6.1: tasdiqlangan o'tish — yangi server ID eslab qolinadi, ulanish kaliti bekor (holat «Ulanmagan», hub to'xtaydi), manzillar
-    /// yoziladi; Kompyuter ID qoladi. Qaytadan ulanish (JOIN) kerak.
+    /// agent.json ga yoziladi; Kompyuter ID qoladi. Qaytadan ulanish (JOIN) kerak.
     /// </summary>
     public async Task SwitchServerAsync(Guid? newServerId, string? localUrl, string? globalUrl, CancellationToken ct = default)
     {
         var (local, global, urls) = CleanUrls(localUrl, globalUrl);
         if (!store.IsOpen)
             await store.OpenAsync(ct);
+        store.Secrets.SetServerApiKey(null);
+        if (urls == UrlCheck.Ok)
+            await store.SaveConfigAsync(c => c.WithServer(local, global), ct);
         await store.UpdateStateAsync(s =>
         {
             s.ServerId = newServerId;
-            s.ApiKey = null;
             s.AgentId = null;
             s.EmployeesSyncedAt = null;
-            if (urls == UrlCheck.Ok)
-            {
-                s.LocalServerUrl = local;
-                s.ServerUrl = global;
-            }
         }, ct);
         Current = await SnapshotAsync(ct);
         _log($"Boshqa serverga o'tildi ({newServerId?.ToString() ?? "ID yo'q"}) — ulanish kaliti bekor, qaytadan ulanish kerak");
@@ -284,8 +298,8 @@ public sealed class AgentSettingsModel(
 
     /// <summary>
     /// Asosiy kompyuterdagi o'rnatmaga Agent kaliti bilan ulanadi: server manzil(lar)i, asosiy Kompyuter ID va 6 xonali kod →
-    /// o'z API kaliti (shifrlab saqlanadi). Xodimlar pull kursori boshidan. Xatolar natijada (otilmaydi).
-    /// Bosqich 8 §0.1: BOSHQA Kompyuter ID ga ulansa — xodim keshi va terminal yozuv/yuz belgilari tozalanadi (eski o'rnatma
+    /// o'z API kaliti (agent.secrets), manzillar agent.json ga. Xodimlar pull kursori boshidan. Xatolar natijada (otilmaydi).
+    /// §0.1: BOSHQA Kompyuter ID ga ulansa — xodim keshi va terminal yozuv/yuz belgilari tozalanadi (eski o'rnatma
     /// xodimlari «takroriy tabel» bo'lmasin) va outbox'dagi jo'natilmagan voqealar (eski xodim Id'lari) tashlanadi, import tasdig'i
     /// qaytadan; terminal kursori SAQLANADI (eski voqealar qayta import qilinmaydi). O'sha Kompyuter ID ga qayta ulanish — hech narsa
     /// tozalanmaydi.
@@ -324,20 +338,18 @@ public sealed class AgentSettingsModel(
                     return new(AgentJoinOutcome.ServerIdMissing);
             }
             var res = await HttpAgentServer.JoinAsAgentAsync(local, global, mainId, joinCode, name, _clock, serverHttp, ct, knownServerId: identity.ServerId);
-            var protectedKey = SecretProtector.Protect(res.ApiKey);
             var otherInstallation = store.State.InstallationId is { } previous && previous != res.InstallationId;
             if (otherInstallation)
             {
-                // Avval kesh (StateChanged'dan oldin — sikl uyg'onganda kesh allaqachon toza); kursor TerminalLastSerial tegilmaydi.
+                // Avval kesh (StateChanged'dan oldin — sikl uyg'onganda kesh allaqachon toza); terminal kursorlari tegilmaydi.
                 var removed = await store.ClearEmployeesAsync(ct);
                 var discarded = await store.DiscardUnsentEventsAsync(ct); // eski xodim Id'li voqealar yangi serverga ketmasin (400 → outbox tiqilib qolardi)
                 _log($"Boshqa o'rnatmaga ulanish: xodim keshi tozalandi ({removed} xodim, yozuv/yuz belgilari bilan), {discarded} jo'natilmagan voqea tashlandi; terminal kursori saqlandi");
             }
+            store.Secrets.SetServerApiKey(res.ApiKey);
+            await store.SaveConfigAsync(c => c.WithServer(local, global), ct);
             await store.UpdateStateAsync(s =>
             {
-                s.LocalServerUrl = local;
-                s.ServerUrl = global;
-                s.ApiKey = protectedKey;
                 s.InstallationId = res.InstallationId;
                 s.TabelBase = res.TabelBase;
                 s.ServerId = identity.ServerId; // birinchi muvaffaqiyatli ulanishda eslab qolinadi (yoki tasdiqlangan yangi)
@@ -379,8 +391,8 @@ public sealed class AgentSettingsModel(
 
     /// <summary>
     /// Server manzil(lar)ini JOIN'siz to'g'rilaydi — server o'sha, kalit o'sha, faqat IP/domen o'zgardi (desktopdagi «Manzillarni
-    /// saqlash» kabi). 6.1: ikkala manzil anonim health bilan tekshiriladi — o'sha server (ID mos) bo'lsa faqat manzillar yoziladi;
-    /// kalit, Kompyuter ID, kursorlar o'zgarmaydi; birinchi marta ID eslab qolinadi; faqat global yozilsa lokal LAN'dan qidiriladi.
+    /// saqlash» kabi). 6.1: ikkala manzil anonim health bilan tekshiriladi — o'sha server (ID mos) bo'lsa faqat manzillar agent.json ga
+    /// yoziladi; kalit, Kompyuter ID, kursorlar o'zgarmaydi; birinchi marta ID eslab qolinadi; faqat global yozilsa lokal LAN'dan qidiriladi.
     /// Boshqa server → <see cref="AgentUrlsOutcome.DifferentServer"/> (tasdiq → <see cref="SwitchServerAsync"/>). Sikl
     /// <see cref="AgentStore.StateChanged"/> orqali uyg'onib ulanishni (va hubni) yangi manzil bilan qayta quradi.
     /// Ulanmagan bo'lsa — <see cref="AgentUrlsOutcome.NotJoined"/> (avval JOIN).
@@ -394,11 +406,10 @@ public sealed class AgentSettingsModel(
             return new(AgentUrlsOutcome.UrlInvalid);
         if (!store.IsOpen)
             await store.OpenAsync(ct);
-        var s = store.State;
-        if (!s.ServerConfigured)
-            return new(AgentUrlsOutcome.NotJoined);
-        if (SecretProtector.Unprotect(s.ApiKey) is null)
+        if (store.Secrets.ServerApiKeyUnreadable)
             return new(AgentUrlsOutcome.KeyUnreadable);
+        if (!store.ServerConfigured)
+            return new(AgentUrlsOutcome.NotJoined);
         // Manzil o'sha serverga tegishli ekanini tekshiramiz (ID) — xato manzil agentni oflayn qilib qo'ymasin, kalit begona serverga ketmasin.
         var identity = await ProbeIdentityAsync(local, global, switchConfirmed: false, ct);
         switch (identity.Check)
@@ -413,16 +424,14 @@ public sealed class AgentSettingsModel(
             case IdentityCheck.ServerIdMissing:
                 return new(AgentUrlsOutcome.ServerIdMissing);
         }
-        if (local != s.LocalServerUrl || global != s.ServerUrl || (s.ServerId is null && identity.ServerId is not null))
+        var current = store.Config.Server;
+        if (local != current.LocalUrl || global != current.GlobalUrl)
         {
-            await store.UpdateStateAsync(st =>
-            {
-                st.LocalServerUrl = local;
-                st.ServerUrl = global;
-                st.ServerId ??= identity.ServerId; // birinchi muvaffaqiyatli ulanishda eslab qolinadi
-            }, ct);
+            await store.SaveConfigAsync(c => c.WithServer(local, global), ct);
             _log("Server manzillari yangilandi (kalit o'sha)");
         }
+        if (store.State.ServerId is null && identity.ServerId is not null)
+            await store.UpdateStateAsync(st => st.ServerId ??= identity.ServerId, ct); // birinchi muvaffaqiyatli ulanishda eslab qolinadi
         var found = local is null ? await DiscoverLocalAsync(identity.ServerId, identity.LanPort, ct) : null;
         Current = await SnapshotAsync(ct);
         Saved?.Invoke();
@@ -444,12 +453,12 @@ public sealed class AgentSettingsModel(
         return (local is null ? null : ServerClient.NormalizeUrl(local), global is null ? null : ServerClient.NormalizeUrl(global), UrlCheck.Ok);
     }
 
-    // ---------- Terminal ----------
+    // ---------- Terminallar (agent.json ro'yxati; parol — agent.secrets) ----------
 
-    /// <summary>Manzil va parolni tekshiradi (deviceInfo). <paramref name="password"/> bo'sh — bazadagi saqlangan parol.</summary>
+    /// <summary>Manzil va parolni tekshiradi (deviceInfo). <paramref name="password"/> bo'sh — shu manzildagi terminalning saqlangan paroli.</summary>
     public async Task<AgentTerminalResult> TestTerminalAsync(string? url, string? password, CancellationToken ct = default)
     {
-        var p = await PrepareTerminalAsync(url, password, ct);
+        var p = await PrepareTerminalAsync(url, password, existingKey: null, ct);
         if (p.Outcome != AgentTerminalOutcome.Ok)
             return new(p.Outcome);
         try
@@ -464,64 +473,122 @@ public sealed class AgentSettingsModel(
     }
 
     /// <summary>
-    /// Terminal sozlamasini saqlaydi (parol shifrlangan). Yoqilganda: rejim (Kelish/Ketish tugmalari) o'rnatiladi, seriya
-    /// eslab qolinadi. Kursorga tegilmaydi — 0 bo'lsa agent sikli birinchi pollda terminal tarixini import qiladi
-    /// (<see cref="AgentState.InitialLookBackDays"/> kun; tiklash).
+    /// Eski bitta-terminal oynasi: ro'yxatdagi BIRINCHI terminalni yangilaydi (yo'q bo'lsa «Terminal 1» qo'shadi); rejim —
+    /// tasdiq bilan → <see cref="TerminalMode.Button"/>, aks holda <see cref="TerminalMode.Auto"/>. Tafsilot — <see cref="SaveTerminalAsync(TerminalConfig, string?, string?, int?, CancellationToken)"/>.
     /// </summary>
-    /// <param name="initialLookBackDays">Bosqich 8 §0.3: «Dastlabki import: N kun» (0–90; 0 — faqat hozirdan); null — o'zgarmaydi.</param>
-    public async Task<AgentTerminalResult> SaveTerminalAsync(string? url, string? password, bool enabled, bool requireConfirm, CancellationToken ct = default,
+    /// <param name="initialLookBackDays">§0.3: «Dastlabki import: N kun» (0–90; 0 — faqat hozirdan); null — o'zgarmaydi.</param>
+    public Task<AgentTerminalResult> SaveTerminalAsync(string? url, string? password, bool enabled, bool requireConfirm, CancellationToken ct = default,
         int? initialLookBackDays = null)
+    {
+        var first = store.IsOpen ? store.Config.Terminals.FirstOrDefault() : null;
+        var draft = (first ?? new TerminalConfig()) with
+        {
+            Url = url?.Trim() ?? "",
+            Enabled = enabled,
+            Mode = requireConfirm ? TerminalMode.Button : first is { Mode: TerminalMode.In or TerminalMode.Out } ? first.Mode : TerminalMode.Auto,
+        };
+        return SaveTerminalAsync(draft, password, first?.Key, initialLookBackDays, ct);
+    }
+
+    /// <summary>
+    /// Bosqich 8: terminalni ro'yxatga qo'shadi/yangilaydi (agent.json) — parol agent.secrets ga (bo'sh — saqlangani qoladi).
+    /// Yoqilganda terminalga ulanib seriya olinadi (kalit seriya bo'ladi), rejim (tugma bor/yo'q) terminalga yoziladi. Ro'yxat qoidasi
+    /// buzilsa (takror nom/seriya/manzil, nom uzun) — <see cref="AgentTerminalOutcome.ConfigInvalid"/>. Kursorga tegilmaydi — yangi
+    /// terminalda 0: agent sikli birinchi pollda tarixni import qiladi (<see cref="AgentState.InitialLookBackDays"/> kun).
+    /// </summary>
+    /// <param name="replaceKey">Tahrirda — eski kalit (manzil/seriya o'zgarsa ham o'sha qator yangilanadi); null — yangi.</param>
+    public async Task<AgentTerminalResult> SaveTerminalAsync(TerminalConfig draft, string? password, string? replaceKey = null, int? initialLookBackDays = null,
+        CancellationToken ct = default)
     {
         if (initialLookBackDays is < 0 or > AgentState.MaxInitialLookBackDays)
             return new(AgentTerminalOutcome.LookBackInvalid);
-        var p = await PrepareTerminalAsync(url, password, ct);
+        var p = await PrepareTerminalAsync(draft.Url, password, replaceKey ?? draft.Key, ct);
         if (p.Outcome != AgentTerminalOutcome.Ok)
             return new(p.Outcome);
+        var terminal = draft with { Url = p.Url, Serial = draft.Serial.Trim(), Name = draft.Name.Trim() };
         TerminalInfo? info = null;
-        if (enabled)
+        if (terminal.Enabled)
         {
             try
             {
                 using var client = _terminalClient(p.Url, p.Password);
                 info = await client.GetInfoAsync(ct);
-                await client.SetAttendanceModeAsync(requireConfirm, ct);
-                await client.SetAttendanceKeysAsync(requireConfirm, ct);
+                await client.SetAttendanceModeAsync(terminal.RequireConfirm, ct);
+                await client.SetAttendanceKeysAsync(terminal.RequireConfirm, ct);
             }
             catch (Exception ex) when (ex is TerminalException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
             {
                 _log($"Terminal sozlamasini saqlashda xato: {ex.Message}");
                 return new(AgentTerminalOutcome.Failed, Error: ex.Message);
             }
+            if (!string.IsNullOrWhiteSpace(info.SerialNumber))
+                terminal = terminal with { Serial = info.SerialNumber.Trim() };
         }
-        var protectedPass = SecretProtector.Protect(p.Password);
-        await store.UpdateStateAsync(s =>
+        var oldKey = replaceKey ?? terminal.Key;
+        // Parol avval yangi kalitga (Save ro'yxatda yo'q kalitlarni tozalaydi — KeepOnly); xato bo'lsa qaytariladi.
+        store.Secrets.SetTerminalPassword(terminal.Key, p.Password);
+        AgentConfig saved;
+        try
         {
-            s.TerminalUrl = p.Url;
-            s.TerminalPassword = protectedPass;
-            s.TerminalEnabled = enabled;
-            s.TerminalRequireConfirm = requireConfirm;
-            if (initialLookBackDays is { } days)
-                s.InitialLookBackDays = days;
-            if (!string.IsNullOrWhiteSpace(info?.SerialNumber))
-                s.TerminalSerial = info!.SerialNumber;
-        }, ct);
+            saved = await store.SaveConfigAsync(c =>
+            {
+                var next = c.WithTerminal(terminal, oldKey);
+                var dup = next.Validate();
+                if (dup.Count > 0)
+                    throw new AgentConfigException(dup);
+                return next;
+            }, ct);
+        }
+        catch (AgentConfigException ex)
+        {
+            if (terminal.Key != oldKey)
+                store.Secrets.SetTerminalPassword(terminal.Key, null);
+            return new(AgentTerminalOutcome.ConfigInvalid, Error: string.Join("; ", ex.Errors.Select(e => e.Message)));
+        }
+        var savedTerminal = saved.FindByKey(terminal.Key) ?? saved.Terminals.First(t => t.Url == terminal.Url);
+        if (oldKey != savedTerminal.Key)
+            await store.RenameCursorAsync(oldKey, savedTerminal.Key, ct);
+        if (initialLookBackDays is { } days && days != store.State.InitialLookBackDays)
+            await store.UpdateStateAsync(s => s.InitialLookBackDays = days, ct);
         Current = await SnapshotAsync(ct);
-        _log($"Terminal sozlamasi saqlandi: {(enabled ? "yoqilgan" : "o'chiq")}, dastlabki import {store.State.InitialLookBackDays} kun");
+        _log($"Terminal sozlamasi saqlandi: {savedTerminal.Name} ({TerminalModes.Code(savedTerminal.Mode)}, {(savedTerminal.Enabled ? "yoqilgan" : "o'chiq")}), dastlabki import {store.State.InitialLookBackDays} kun");
         Saved?.Invoke();
-        return new(AgentTerminalOutcome.Ok, info);
+        return new(AgentTerminalOutcome.Ok, info, Terminal: savedTerminal);
     }
 
-    /// <summary>Manzil/parol tekshiruvi; parol bo'sh bo'lsa bazadagisi olinadi. Xato — faqat <c>Outcome</c>.</summary>
-    private async Task<(string Url, string Password, AgentTerminalOutcome Outcome)> PrepareTerminalAsync(string? url, string? password, CancellationToken ct)
+    /// <summary>Bosqich 8: terminalni ro'yxatdan o'chiradi — paroli (agent.secrets) va kursori ham; voqealar (outbox) qoladi.</summary>
+    public async Task RemoveTerminalAsync(string key, CancellationToken ct = default)
+    {
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        var name = store.Config.FindByKey(key)?.Name ?? key;
+        await store.SaveConfigAsync(c => c.WithoutTerminal(key), ct); // Save → Secrets.KeepOnly
+        await store.RemoveCursorAsync(key, ct);
+        Current = await SnapshotAsync(ct);
+        _log($"Terminal ro'yxatdan o'chirildi: {name}");
+        Saved?.Invoke();
+    }
+
+    /// <summary>
+    /// Manzil/parol tekshiruvi; parol bo'sh bo'lsa saqlangani (<paramref name="existingKey"/> yoki shu manzildagi terminal kaliti) olinadi.
+    /// Xato — faqat <c>Outcome</c>.
+    /// </summary>
+    private async Task<(string Url, string Password, AgentTerminalOutcome Outcome)> PrepareTerminalAsync(string? url, string? password, string? existingKey, CancellationToken ct)
     {
         var trimmed = url?.Trim() ?? "";
         if (trimmed.Length == 0 || !HikTerminalClient.IsValidUrl(trimmed))
             return ("", "", AgentTerminalOutcome.UrlRequired);
         if (!store.IsOpen)
             await store.OpenAsync(ct);
-        var pass = string.IsNullOrEmpty(password) ? SecretProtector.Unprotect(store.State.TerminalPassword) : password;
+        var normalized = HikTerminalClient.NormalizeUrl(trimmed);
+        var pass = password;
+        if (string.IsNullOrEmpty(pass))
+        {
+            var key = existingKey ?? store.Config.Terminals.FirstOrDefault(t => t.Url == normalized)?.Key ?? TerminalConfig.KeyOf("", normalized);
+            pass = store.Secrets.GetTerminalPassword(key);
+        }
         if (string.IsNullOrEmpty(pass))
             return ("", "", AgentTerminalOutcome.PasswordRequired);
-        return (HikTerminalClient.NormalizeUrl(trimmed), pass, AgentTerminalOutcome.Ok);
+        return (normalized, pass, AgentTerminalOutcome.Ok);
     }
 }

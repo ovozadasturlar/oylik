@@ -6,17 +6,19 @@ using Oylik.Contracts;
 namespace Oylik.Data.Agent;
 
 // Bosqich 5 (zanjir, reja-zanjir.md 6.2): agentning O'Z bazasi — `OYLIK_HOME\agent.db`. Desktop bazasi (oylik.db) va
-// PayrollService ishlatilmaydi. Bu kesh: yo'qolsa serverdan tiklanadi (faqat sozlamalar qayta kiritiladi).
-// Pul ma'lumoti yo'q. Sirlar (API kalit, terminal paroli) DPAPI bilan shifrlangan (SecretProtector).
+// PayrollService ishlatilmaydi. Bosqich 8 §1: SOZLAMA endi agent.json da (AgentConfigFile) va sirlar agent.secrets da
+// (AgentSecrets); agent.db faqat HOLAT va KESH: Kompyuter ID/agent Id/server ID, kursorlar (har terminal uchun, TerminalCursors),
+// outbox, xodim keshi, yozish belgilari, bayroqlar. Pul ma'lumoti yo'q.
 
-/// <summary>Bitta qator (Id=1): sozlamalar + kursorlar.</summary>
+/// <summary>Bitta qator (Id=1): holat va bayroqlar. v3 gacha sozlama ustunlari ham shu yerda edi — endi faqat migratsiyada o'qiladi.</summary>
 public sealed class AgentState
 {
     /// <summary>
-    /// 2 — 6.1: <see cref="ServerId"/> ustuni; 3 — Bosqich 8 §0: <see cref="InitialLookBackDays"/>, <see cref="ImportConfirmed"/>
-    /// (hammasi ALTER TABLE bilan qo'shiladi, kesh va kursorlar tozalanmaydi).
+    /// 2 — 6.1: <see cref="ServerId"/>; 3 — §0: <see cref="InitialLookBackDays"/>, <see cref="ImportConfirmed"/>; 4 — Bosqich 8 §1:
+    /// sozlama agent.json/agent.secrets ga ko'chdi (<see cref="AgentStore.MigrateSettingsAsync"/>), kursorlar TerminalCursors jadvalida.
+    /// Hammasi ALTER TABLE/CREATE TABLE bilan — kesh va kursorlar tozalanmaydi.
     /// </summary>
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     /// <summary>«Dastlabki import: N kun» standart qiymati va chegarasi (Sozlamalar → Terminal).</summary>
     public const int DefaultInitialLookBackDays = 30;
@@ -25,11 +27,7 @@ public sealed class AgentState
     public int Id { get; set; } = 1;
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
-    // Server (JOIN, Kind=Agent)
-    public string? LocalServerUrl { get; set; }
-    public string? ServerUrl { get; set; }
-    /// <summary>Agent API kaliti — DPAPI (CurrentUser).</summary>
-    public string? ApiKey { get; set; }
+    // ---- Server holati (JOIN, Kind=Agent); manzillar — agent.json, kalit — agent.secrets ----
     public Guid? InstallationId { get; set; }
     public int TabelBase { get; set; }
     /// <summary>Serverdagi agent Id (ApiKey Id) — PUT status javobidan; buyruq TargetAgentId shu bilan solishtiriladi.</summary>
@@ -39,27 +37,7 @@ public sealed class AgentState
     public bool RealtimeEnabled { get; set; } = true;
     public int PollingIntervalSeconds { get; set; } = 30;
 
-    // Terminal
-    public string? TerminalUrl { get; set; }
-    /// <summary>Admin paroli — DPAPI.</summary>
-    public string? TerminalPassword { get; set; }
-    public bool TerminalEnabled { get; set; }
-    public bool TerminalRequireConfirm { get; set; }
-    public string? TerminalSerial { get; set; }
-    /// <summary>Terminaldan o'qilgan oxirgi voqea SerialNo (kursor).</summary>
-    public long TerminalLastSerial { get; set; }
-    /// <summary>
-    /// Bosqich 8 §0.3: kursor 0 bo'lgan birinchi pollda terminal tarixidan shuncha kun orqaga import (0–90, standart 30);
-    /// 0 — hech narsa import qilinmaydi, kursor terminalning joriy oxirgi SerialNo'siga qo'yiladi (faqat hozirdan).
-    /// </summary>
-    public int InitialLookBackDays { get; set; } = DefaultInitialLookBackDays;
-    /// <summary>
-    /// Bosqich 8 §0.2: serverdan xodimlar 0 bo'lsa («Kompyuter ID to'g'rimi?») terminaldan xodim/voqea importi foydalanuvchi
-    /// Sozlamalarda «Davom et» bosmaguncha boshlanmaydi — bosilgach true; boshqa o'rnatmaga ulanishda qaytadan false.
-    /// </summary>
-    public bool ImportConfirmed { get; set; }
-
-    // Kursorlar / vaqtlar
+    // ---- Kursorlar / vaqtlar ----
     /// <summary>Xodimlar pull kursori (server UpdatedAt, shu jumladan).</summary>
     public DateTimeOffset? EmployeesSyncedAt { get; set; }
     public DateTimeOffset? LastSyncAt { get; set; }
@@ -68,11 +46,42 @@ public sealed class AgentState
     /// <summary>UI tili (tray/sozlamalar oynasi): "uz-Latn" / "uz-Cyrl" / "ru".</summary>
     public string Language { get; set; } = "uz-Latn";
 
-    public bool ServerConfigured => (LocalServerUrl is { Length: > 0 } || ServerUrl is { Length: > 0 }) && ApiKey is { Length: > 0 };
-    public bool TerminalConfigured => TerminalUrl is { Length: > 0 } && TerminalPassword is { Length: > 0 };
+    /// <summary>
+    /// §0.3: kursor 0 bo'lgan birinchi pollda terminal tarixidan shuncha kun orqaga import (0–90, standart 30);
+    /// 0 — hech narsa import qilinmaydi, kursor terminalning joriy oxirgi SerialNo'siga qo'yiladi (faqat hozirdan).
+    /// </summary>
+    public int InitialLookBackDays { get; set; } = DefaultInitialLookBackDays;
+    /// <summary>
+    /// §0.2: serverdan xodimlar 0 bo'lsa («Kompyuter ID to'g'rimi?») terminaldan xodim/voqea importi foydalanuvchi
+    /// Sozlamalarda «Davom et» bosmaguncha boshlanmaydi — bosilgach true; boshqa o'rnatmaga ulanishda qaytadan false.
+    /// </summary>
+    public bool ImportConfirmed { get; set; }
+
+    // ---- v3 sozlama ustunlari (LEGACY): faqat migratsiyada o'qiladi, keyin tozalanadi; yangi kod ishlatmaydi ----
+    public string? LocalServerUrl { get; set; }
+    public string? ServerUrl { get; set; }
+    public string? ApiKey { get; set; }
+    public string? TerminalUrl { get; set; }
+    public string? TerminalPassword { get; set; }
+    public bool TerminalEnabled { get; set; }
+    public bool TerminalRequireConfirm { get; set; }
+    public string? TerminalSerial { get; set; }
+    public long TerminalLastSerial { get; set; }
+
+    /// <summary>Legacy ustunlarda sozlama bor (v3 bazasi) — agent.json ga ko'chirish kerak.</summary>
+    public bool HasLegacySettings => LocalServerUrl is { Length: > 0 } || ServerUrl is { Length: > 0 } || ApiKey is { Length: > 0 } || TerminalUrl is { Length: > 0 };
 
     /// <summary>O'zgarmas nusxa (ko'rsatish uchun).</summary>
     public AgentState Clone() => (AgentState)MemberwiseClone();
+}
+
+/// <summary>Bosqich 8: har terminalning voqea kursori — kalit <see cref="TerminalConfig.Key"/> (seriya; bilinmaguncha manzil).</summary>
+public sealed class TerminalCursor
+{
+    public string Key { get; set; } = "";
+    /// <summary>Terminaldan o'qilgan oxirgi voqea SerialNo.</summary>
+    public long LastSerialNo { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
 }
 
 /// <summary>Serverdan olingan xodim keshi (terminalga yozish uchun). Pul yo'q.</summary>
@@ -107,6 +116,8 @@ public sealed class AgentEvent
     public AttendanceType Type { get; set; }
     public DateTimeOffset OccurredAt { get; set; }
     public long TerminalSerialNo { get; set; }
+    /// <summary>Bosqich 8: voqea qaysi terminaldan (seriya) — DeviceId shundan; eski qatorlarda null (faol terminal olinadi).</summary>
+    public string? TerminalSerial { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>null — hali serverga yetmagan.</summary>
     public DateTimeOffset? SentAt { get; set; }
@@ -127,6 +138,7 @@ public sealed class AgentCommandLog
 public sealed class AgentDbContext(DbContextOptions<AgentDbContext> options) : DbContext(options)
 {
     public DbSet<AgentState> State => Set<AgentState>();
+    public DbSet<TerminalCursor> Cursors => Set<TerminalCursor>();
     public DbSet<AgentEmployee> Employees => Set<AgentEmployee>();
     public DbSet<AgentEvent> Events => Set<AgentEvent>();
     public DbSet<AgentCommandLog> Commands => Set<AgentCommandLog>();
@@ -147,8 +159,12 @@ public sealed class AgentDbContext(DbContextOptions<AgentDbContext> options) : D
         b.Entity<AgentState>(e =>
         {
             e.Property(x => x.Id).ValueGeneratedNever();
-            e.Ignore(x => x.ServerConfigured);
-            e.Ignore(x => x.TerminalConfigured);
+            e.Ignore(x => x.HasLegacySettings);
+        });
+        b.Entity<TerminalCursor>(e =>
+        {
+            e.ToTable("TerminalCursors");
+            e.HasKey(x => x.Key);
         });
         b.Entity<AgentEmployee>(e =>
         {
@@ -173,43 +189,76 @@ public sealed class AgentDbContext(DbContextOptions<AgentDbContext> options) : D
 }
 
 /// <summary>
-/// agent.db ustidagi barcha amallar — bitta DbContext, ketma-ket (semafor): agent sikli (fon oqimi) va «Sozlamalar»
-/// oynasi (UI oqimi) bitta nusxani ulashadi. <see cref="StateChanged"/> — sozlama saqlandi (sikl darhol uyg'onadi).
+/// Agentning saqlash qatlami: agent.db (holat/kesh — bitta DbContext, ketma-ket semafor), <see cref="Config"/> (agent.json) va
+/// <see cref="Secrets"/> (agent.secrets) — hammasi bitta papkada. Agent sikli (fon oqimi) va «Sozlamalar» oynasi (UI oqimi) bitta
+/// nusxani ulashadi. <see cref="StateChanged"/> — sozlama/holat saqlandi yoki agent.json tashqaridan o'zgardi (sikl darhol uyg'onadi).
 /// </summary>
 public sealed class AgentStore : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _path;
+    private readonly Action<string> _log;
     private AgentDbContext? _db;
     private AgentState _state = new();
+    private bool _configHooked;
 
-    public AgentStore(AppPaths paths) : this(PathOf(paths)) { }
+    public AgentStore(AppPaths paths, Action<string>? log = null) : this(PathOf(paths), log) { }
 
-    public AgentStore(string dbPath) => _path = dbPath;
+    public AgentStore(string dbPath, Action<string>? log = null)
+    {
+        _path = dbPath;
+        _log = log ?? (_ => { });
+        Directory = Path.GetDirectoryName(Path.GetFullPath(dbPath))!;
+        Secrets = new AgentSecrets(Directory, _log);
+        ConfigFile = new AgentConfigFile(Directory, Secrets, _log);
+    }
 
     public static string PathOf(AppPaths paths) => Path.Combine(paths.Root, "agent.db");
 
     public string DbPath => _path;
+
+    /// <summary>agent.db, agent.json, agent.secrets turgan papka.</summary>
+    public string Directory { get; }
 
     public bool IsOpen => _db is not null;
 
     /// <summary>Oxirgi o'qilgan/saqlangan holat (o'zgarmas nusxa: ko'rsatish uchun; o'zgartirish — <see cref="UpdateStateAsync"/>).</summary>
     public AgentState State => Volatile.Read(ref _state);
 
-    /// <summary>Sozlama/kursor saqlandi (qaysi oqimdan bo'lsa ham) — sikl uyg'onadi.</summary>
+    /// <summary>Bosqich 8: agent.json (yagona sozlama manbai) — joriy to'g'ri sozlama.</summary>
+    public AgentConfig Config => ConfigFile.Current;
+
+    public AgentConfigFile ConfigFile { get; }
+
+    /// <summary>Sirlar: server API kaliti, terminal parollari (DPAPI LocalMachine).</summary>
+    public AgentSecrets Secrets { get; }
+
+    /// <summary>agent.json xatosi (bitta qator) — tray/oyna uchun; null — fayl to'g'ri.</summary>
+    public string? ConfigError => ConfigFile.ErrorText;
+
+    /// <summary>Server sozlangan: manzil (agent.json) va kalit (agent.secrets) bor.</summary>
+    public bool ServerConfigured => Config.Server.HasUrl && Secrets.ServerApiKey is not null;
+
+    /// <summary>Sozlama/holat saqlandi yoki agent.json o'zgardi (qaysi oqimdan bo'lsa ham) — sikl uyg'onadi.</summary>
     public event Action? StateChanged;
 
-    /// <summary>Bazani ochadi/yaratadi (EnsureCreated, WAL). Sxema versiyasi eski bo'lsa kesh jadvallari qayta yaratiladi, sozlamalar saqlanadi.</summary>
+    /// <summary>agent.json xato (tashqi tahrir) — oxirgi to'g'ri sozlama bilan davom; tray ko'rsatsin.</summary>
+    public event Action<IReadOnlyList<AgentConfigError>>? ConfigFailed;
+
+    /// <summary>
+    /// Bazani ochadi/yaratadi (EnsureCreated, WAL, yetishmagan ustun/jadvallar), agent.json ni o'qiydi (yo'q bo'lsa v3 sozlamasidan
+    /// ko'chiradi yoki bo'sh andoza yozadi), sxema faylini yoniga qo'yadi, kuzatuvni yoqadi.
+    /// </summary>
     public async Task OpenAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var db = new AgentDbContext(AgentDbContext.CreateOptions(_path));
             await db.Database.EnsureCreatedAsync(ct);
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
-            await AddMissingColumnsAsync(db, ct);
+            await EnsureSchemaAdditionsAsync(db, ct);
             var state = await db.State.FirstOrDefaultAsync(ct);
             if (state is null)
             {
@@ -217,15 +266,15 @@ public sealed class AgentStore : IDisposable
                 db.State.Add(state);
                 await db.SaveChangesAsync(ct);
             }
-            else if (state.SchemaVersion is 1 or 2)
+            else if (state.SchemaVersion is >= 1 and < AgentState.CurrentSchemaVersion)
             {
-                // 1 → 2 → 3: faqat sozlama ustunlari qo'shildi (yuqorida, standart qiymat bilan) — kesh va kursorlar qoladi.
+                // 1 → 2 → 3 → 4: faqat ustun/jadval qo'shildi (yuqorida, standart qiymat bilan) — kesh va kursorlar qoladi.
                 state.SchemaVersion = AgentState.CurrentSchemaVersion;
                 await db.SaveChangesAsync(ct);
             }
             else if (state.SchemaVersion != AgentState.CurrentSchemaVersion)
             {
-                // Kesh jadvallari eski sxemada — tozalab qayta yaratamiz; sozlamalar (kalit, terminal) qoladi, kursorlar boshidan.
+                // Yangiroq agent yozgan baza — tozalab qayta yaratamiz; holat (Kompyuter ID, server ID, bayroqlar) qoladi, kursorlar boshidan.
                 var keep = Clone(state);
                 await db.DisposeAsync();
                 SqliteConnection.ClearAllPools();
@@ -235,7 +284,6 @@ public sealed class AgentStore : IDisposable
                 await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
                 keep.SchemaVersion = AgentState.CurrentSchemaVersion;
                 keep.EmployeesSyncedAt = null;
-                keep.TerminalLastSerial = 0;
                 db.State.Add(keep);
                 await db.SaveChangesAsync(ct);
                 state = keep;
@@ -243,11 +291,113 @@ public sealed class AgentStore : IDisposable
             _db?.Dispose();
             _db = db;
             Volatile.Write(ref _state, Clone(state));
+
+            await LoadConfigAsync(db, state, ct);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>agent.json: o'qish; yo'q bo'lsa v3 sozlamasini ko'chirish (yoki bo'sh andoza); xato — log, bo'sh/oxirgi sozlama bilan davom.</summary>
+    private async Task LoadConfigAsync(AgentDbContext db, AgentState state, CancellationToken ct)
+    {
+        var load = ConfigFile.Load();
+        if (load.Missing)
+        {
+            if (state.HasLegacySettings)
+                await MigrateSettingsAsync(db, state, ct);
+            else
+            {
+                ConfigFile.Save(AgentConfig.Empty); // andoza — odam/AI ko'rsin
+                _log($"{AgentConfigFile.FileName} yaratildi (bo'sh andoza): {ConfigFile.Path}");
+            }
+        }
+        else if (!load.Ok)
+        {
+            foreach (var e in load.Errors)
+                _log(e.ToString());
+            _log($"{AgentConfigFile.FileName} xato — {(ConfigFile.Current.Terminals.Count == 0 && !ConfigFile.Current.Server.HasUrl ? "sozlamasiz" : "oxirgi to'g'ri sozlama bilan")} davom etiladi");
+        }
+        else if (state.HasLegacySettings)
+        {
+            // agent.json allaqachon bor (odam yozgan) — v3 ustunlari e'tiborsiz, lekin sirlar bazada qolmasin.
+            await ClearLegacyAsync(db, ct);
+        }
+        ConfigFile.EnsureSchemaFile();
+        if (!_configHooked)
+        {
+            _configHooked = true;
+            ConfigFile.Changed += _ => StateChanged?.Invoke();
+            ConfigFile.Failed += errors => ConfigFailed?.Invoke(errors);
+            ConfigFile.StartWatching();
+        }
+    }
+
+    /// <summary>
+    /// Bosqich 8 §1: v3 agent.db sozlamasi (bitta terminal, manzillar, kalit) → agent.json + agent.secrets; kursor → TerminalCursors
+    /// (seriya bo'yicha; seriya bilinmasa manzil kaliti bilan — birinchi ulanishda ko'chadi). Rejim: RequireConfirm → button, aks holda auto;
+    /// nom «Terminal 1». DPAPI CurrentUser kalit/parol shu hisobda ochilmasa — ko'chmaydi (qaytadan kiritiladi). Keyin legacy ustunlar tozalanadi.
+    /// </summary>
+    public async Task MigrateSettingsAsync(AgentDbContext db, AgentState state, CancellationToken ct)
+    {
+        var config = AgentConfig.Empty.WithServer(state.LocalServerUrl, state.ServerUrl);
+        var notes = new List<string>();
+        if (SecretProtector.Unprotect(state.ApiKey) is { Length: > 0 } apiKey)
+            Secrets.SetServerApiKey(apiKey);
+        else if (state.ApiKey is { Length: > 0 })
+            notes.Add("server kaliti shu hisobda ochilmadi — qaytadan ulanish kerak");
+
+        if (state.TerminalUrl is { Length: > 0 } url)
+        {
+            var terminal = new TerminalConfig
+            {
+                Serial = state.TerminalSerial ?? "",
+                Name = TerminalConfig.DefaultName(1),
+                Url = url,
+                Mode = state.TerminalRequireConfirm ? TerminalMode.Button : TerminalMode.Auto,
+                Enabled = state.TerminalEnabled,
+            };
+            config = config.WithTerminal(terminal);
+            var key = config.Terminals[0].Key;
+            if (SecretProtector.Unprotect(state.TerminalPassword) is { Length: > 0 } password)
+                Secrets.SetTerminalPassword(key, password);
+            else if (state.TerminalPassword is { Length: > 0 })
+                notes.Add("terminal paroli shu hisobda ochilmadi — qaytadan kiritiladi");
+            if (state.TerminalLastSerial > 0)
+            {
+                db.Cursors.Add(new TerminalCursor { Key = key, LastSerialNo = state.TerminalLastSerial, UpdatedAt = DateTimeOffset.UtcNow });
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        try
+        {
+            ConfigFile.Save(config);
+        }
+        catch (AgentConfigException ex)
+        {
+            _log($"v3 sozlamasini {AgentConfigFile.FileName} ga ko'chirib bo'lmadi: {ex.Message}");
+            return;
+        }
+        await ClearLegacyAsync(db, ct);
+        _log($"Sozlama agent.db dan {AgentConfigFile.FileName} ga ko'chirildi ({config.Terminals.Count} terminal{(notes.Count > 0 ? "; " + string.Join("; ", notes) : "")})");
+    }
+
+    private async Task ClearLegacyAsync(AgentDbContext db, CancellationToken ct)
+    {
+        var row = await db.State.SingleAsync(ct);
+        row.LocalServerUrl = null;
+        row.ServerUrl = null;
+        row.ApiKey = null;
+        row.TerminalUrl = null;
+        row.TerminalPassword = null;
+        row.TerminalEnabled = false;
+        row.TerminalRequireConfirm = false;
+        row.TerminalSerial = null;
+        row.TerminalLastSerial = 0;
+        await db.SaveChangesAsync(ct);
+        Volatile.Write(ref _state, Clone(row));
     }
 
     private AgentDbContext Db => _db ?? throw new InvalidOperationException("AgentStore ochilmagan (OpenAsync).");
@@ -275,6 +425,13 @@ public sealed class AgentStore : IDisposable
             Volatile.Write(ref _state, Clone(row));
         }, ct);
 
+    /// <summary>
+    /// agent.json ni o'zgartirib saqlaydi (validatsiya — <see cref="AgentConfigException"/>); <see cref="StateChanged"/> ConfigFile.Changed
+    /// orqali chaqiriladi. Qaytaradi normallangan sozlamani.
+    /// </summary>
+    public Task<AgentConfig> SaveConfigAsync(Func<AgentConfig, AgentConfig> change, CancellationToken ct = default) =>
+        RunAsync(_ => Task.FromResult(ConfigFile.Save(change(Config))), ct);
+
     /// <summary>Ixtiyoriy amal (o'qish/yozish) — semafor ostida.</summary>
     public async Task<T> RunAsync<T>(Func<AgentDbContext, Task<T>> action, CancellationToken ct = default)
     {
@@ -291,6 +448,44 @@ public sealed class AgentStore : IDisposable
 
     public Task RunAsync(Func<AgentDbContext, Task> action, CancellationToken ct = default) =>
         RunAsync(async db => { await action(db); return true; }, ct);
+
+    // ---------- Terminal kursorlari ----------
+
+    /// <summary>Terminal kursori (oxirgi o'qilgan SerialNo); yo'q — 0 (dastlabki import).</summary>
+    public Task<long> GetCursorAsync(string key, CancellationToken ct = default) =>
+        RunAsync(async db => (await db.Cursors.AsNoTracking().FirstOrDefaultAsync(c => c.Key == key, ct))?.LastSerialNo ?? 0, ct);
+
+    public Task SetCursorAsync(string key, long lastSerialNo, CancellationToken ct = default) =>
+        RunAsync(db => UpsertCursorAsync(db, key, lastSerialNo, force: true, ct), ct);
+
+    /// <summary>Seriya bilingach: manzil kaliti ostidagi kursor seriya kalitiga ko'chadi (seriyada kursor bor bo'lsa kattasi qoladi).</summary>
+    public Task RenameCursorAsync(string oldKey, string newKey, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            if (oldKey == newKey)
+                return;
+            var old = await db.Cursors.FindAsync([oldKey], ct);
+            if (old is null)
+                return;
+            db.Cursors.Remove(old);
+            await UpsertCursorAsync(db, newKey, old.LastSerialNo, force: false, ct);
+        }, ct);
+
+    public Task RemoveCursorAsync(string key, CancellationToken ct = default) =>
+        RunAsync(db => db.Cursors.Where(c => c.Key == key).ExecuteDeleteAsync(ct), ct);
+
+    private static async Task UpsertCursorAsync(AgentDbContext db, string key, long lastSerialNo, bool force, CancellationToken ct)
+    {
+        var row = await db.Cursors.FindAsync([key], ct);
+        if (row is null)
+            db.Cursors.Add(new TerminalCursor { Key = key, LastSerialNo = lastSerialNo, UpdatedAt = DateTimeOffset.UtcNow });
+        else if (force || lastSerialNo > row.LastSerialNo)
+        {
+            row.LastSerialNo = lastSerialNo;
+            row.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        await db.SaveChangesAsync(ct);
+    }
 
     // ---------- Xodimlar ----------
 
@@ -383,17 +578,15 @@ public sealed class AgentStore : IDisposable
             return result;
         }, ct);
 
-    public Task AddEventsAsync(IReadOnlyList<AgentEvent> events, long lastSerial, CancellationToken ct = default) =>
+    /// <summary>Voqealarni outbox'ga (takror Id o'tkaziladi) va terminal kursorini (<paramref name="cursorKey"/>) oldinga suradi.</summary>
+    public Task AddEventsAsync(IReadOnlyList<AgentEvent> events, string cursorKey, long lastSerial, CancellationToken ct = default) =>
         RunAsync(async db =>
         {
             foreach (var e in events)
                 if (await db.Events.FindAsync([e.Id], ct) is null)
                     db.Events.Add(e);
-            var row = await db.State.SingleAsync(ct);
-            if (lastSerial > row.TerminalLastSerial)
-                row.TerminalLastSerial = lastSerial;
             await db.SaveChangesAsync(ct);
-            Volatile.Write(ref _state, Clone(row));
+            await UpsertCursorAsync(db, cursorKey, lastSerial, force: false, ct);
         }, ct);
 
     public Task MarkEventsSentAsync(IEnumerable<Guid> ids, DateTimeOffset at, CancellationToken ct = default) =>
@@ -438,34 +631,46 @@ public sealed class AgentStore : IDisposable
 
     private static AgentState Clone(AgentState s) => s.Clone();
 
-    /// <summary>Sozlama jadvaliga keyin qo'shilgan ustunlar (nom, DDL) — eski bazada ALTER TABLE bilan qo'shiladi.</summary>
-    private static readonly (string Name, string Ddl)[] StateColumnsAdded =
+    /// <summary>Keyin qo'shilgan ustunlar (jadval, nom, DDL) — eski bazada ALTER TABLE bilan qo'shiladi (EnsureCreated mavjud bazani o'zgartirmaydi).</summary>
+    private static readonly (string Table, string Column, string Ddl)[] ColumnsAdded =
     [
-        ("ServerId", "ALTER TABLE \"State\" ADD COLUMN \"ServerId\" TEXT NULL;"),
-        ("InitialLookBackDays", "ALTER TABLE \"State\" ADD COLUMN \"InitialLookBackDays\" INTEGER NOT NULL DEFAULT 30;"),
-        ("ImportConfirmed", "ALTER TABLE \"State\" ADD COLUMN \"ImportConfirmed\" INTEGER NOT NULL DEFAULT 0;"),
+        ("State", "ServerId", "ALTER TABLE \"State\" ADD COLUMN \"ServerId\" TEXT NULL;"),
+        ("State", "InitialLookBackDays", "ALTER TABLE \"State\" ADD COLUMN \"InitialLookBackDays\" INTEGER NOT NULL DEFAULT 30;"),
+        ("State", "ImportConfirmed", "ALTER TABLE \"State\" ADD COLUMN \"ImportConfirmed\" INTEGER NOT NULL DEFAULT 0;"),
+        ("Events", "TerminalSerial", "ALTER TABLE \"Events\" ADD COLUMN \"TerminalSerial\" TEXT NULL;"),
     ];
 
-    /// <summary>agent.db migratsiyasiz: yangi sozlama ustunlari yo'q bo'lsa qo'shiladi (eski baza o'qilaveradi, kesh saqlanadi).</summary>
-    private static async Task AddMissingColumnsAsync(AgentDbContext db, CancellationToken ct)
+    /// <summary>Keyin qo'shilgan jadvallar — eski bazada CREATE TABLE IF NOT EXISTS (EF modeli bilan bir xil ustunlar).</summary>
+    private static readonly string[] TablesAdded =
+    [
+        "CREATE TABLE IF NOT EXISTS \"TerminalCursors\" (\"Key\" TEXT NOT NULL CONSTRAINT \"PK_TerminalCursors\" PRIMARY KEY, \"LastSerialNo\" INTEGER NOT NULL, \"UpdatedAt\" INTEGER NULL);",
+    ];
+
+    /// <summary>agent.db migratsiyasiz: yangi ustun/jadvallar yo'q bo'lsa qo'shiladi (eski baza o'qilaveradi, kesh saqlanadi).</summary>
+    private static async Task EnsureSchemaAdditionsAsync(AgentDbContext db, CancellationToken ct)
     {
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var connection = db.Database.GetDbConnection();
         await db.Database.OpenConnectionAsync(ct);
-        await using (var cmd = connection.CreateCommand())
+        foreach (var ddl in TablesAdded)
+            await db.Database.ExecuteSqlRawAsync(ddl, ct);
+        var existing = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var table in ColumnsAdded.Select(c => c.Table).Distinct())
         {
-            cmd.CommandText = "PRAGMA table_info(\"State\");";
+            var set = existing[table] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = $"PRAGMA table_info(\"{table}\");";
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
-                existing.Add(reader.GetString(1));
+                set.Add(reader.GetString(1));
         }
-        foreach (var (name, ddl) in StateColumnsAdded)
-            if (!existing.Contains(name))
+        foreach (var (table, column, ddl) in ColumnsAdded)
+            if (!existing[table].Contains(column))
                 await db.Database.ExecuteSqlRawAsync(ddl, ct);
     }
 
     public void Dispose()
     {
+        ConfigFile.Dispose();
         _db?.Dispose();
         _db = null;
         _gate.Dispose();

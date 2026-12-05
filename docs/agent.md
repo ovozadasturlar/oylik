@@ -118,6 +118,43 @@ Parametrlar:
 - `--no-tray` — foydalanuvchi sessiyasida ham tray ikonasisiz ishlaydi.
 - `--snapshot <papka>` — «Sozlamalar» oynasini 3 tilda (Server/Terminal varaqlari) PNG ga chizadi va chiqadi (UI tekshiruvi; `--home` scratch papka bilan).
 
+## Sozlama fayli — `agent.json` (Bosqich 8, TZ 6.3)
+
+Agentning **yagona sozlama manbai** — `OYLIK_HOMEgent.json` (yoki `%LOCALAPPDATA%\Oylikgent.json`). Odam ham, AI ham
+tahrirlay oladi; tray «Sozlamalar…» oynasi ham shu faylga yozadi. Yonida: `agent.schema.json` (JSON Schema — VS Code sxemani
+ko'rsatadi; `docs/agent.schema.json` bilan bir xil, agent o'zi yozib qo'yadi) va `agent.secrets` (sirlar). `agent.db` endi faqat
+**holat va kesh**: Kompyuter ID, agent/server ID, har terminal kursori (`TerminalCursors`, seriya bo'yicha), outbox, xodim keshi, bayroqlar.
+
+```json
+{
+  "$schema": "./agent.schema.json",
+  "server": { "local": "http://192.168.1.10:5000", "global": "https://oylik.example.uz" },
+  "terminals": [
+    { "serial": "DS-K1T343MX20230001", "name": "Asosiy eshik", "url": "192.168.1.2", "mode": "button", "enabled": true, "password": "<saqlangan>" },
+    { "serial": "", "name": "Garaj", "url": "192.168.1.3", "mode": "in", "enabled": true }
+  ]
+}
+```
+
+- **Sirlar faylda turmaydi.** Terminal paroli va server kaliti `agent.secrets` da (DPAPI **LocalMachine** — xizmat ham, tray ham
+  o'qiydi; fayl boshqa kompyuterda ochilmaydi). Faylga ochiq `"password": "..."` yozilsa agent 1 s ichida o'qib shifrlab saqlaydi va
+  o'rniga `"<saqlangan>"` qo'yadi (log: `agent.json: N terminal paroli shifrlab saqlandi`).
+- **Maydonlar.** `serial` — terminal kaliti (IP almashsa ham); bo'sh qoldirilsa agent birinchi ulanishda o'zi yozadi (parol/kursor
+  manzil kalitidan seriyaga ko'chadi). `name` — eshik nomi (≤ 40, takrorlanmas; bo'sh → «Terminal N»). `url` — `192.168.1.2` yoki
+  `http://…`. `mode`: `button` — Tugma bilan (standart), `auto` — Avtomatik (almashinuv), `in` — Faqat kirish, `out` — Faqat chiqish.
+  `enabled` — o'chiq terminal so'ralmaydi. Eng ko'pi 10 terminal. Izohlar (`//`) va oxirgi vergul ruxsat.
+- **Xato faylda** (noma'lum rejim/maydon, takror seriya/nom/manzil, nom uzun, JSON sintaksisi) — fayl butunlay rad etiladi, agent
+  **oxirgi to'g'ri sozlama** bilan ishlaydi; log va trayda qator bilan: `agent.json 12-qator: rejim noma'lum "kirish" (button | auto | in | out)`.
+- **Qayta ishga tushirmasdan.** Fayl kuzatiladi (1 s debounce) — saqlangach sikl darhol yangi sozlama bilan tick qiladi. Agent o'zi
+  yozganda (seriya aniqlandi, terminal yangi IP'da topildi, desktopdan rejim buyrug'i) atomar yozadi (tmp → rename).
+- **Hozircha bitta terminal.** Agent ro'yxatdagi **birinchi yoqilgan** terminal bilan ishlaydi; qolgan yoqilganlari holatda
+  «kutilmoqda» (ko'p terminal oqimi — serverdagi xom tanish/qaror tayyor bo'lgach). `in`/`out` rejimi agentda qo'llanadi (har tanish
+  Keldi/Ketdi), `button` — terminal tugmasi, `auto` — almashinuv.
+- **Eski agent.db (v3) dan o'tish.** Birinchi ishga tushishda `agent.json` yo'q bo'lsa agent.db dagi sozlama (manzillar, kalit, bitta
+  terminal, kursor) faylga ko'chiriladi: rejim `TerminalRequireConfirm` → `button`, aks holda `auto`; nom «Terminal 1»; kursor
+  seriya bo'yicha; eski ustunlar tozalanadi (endi o'qilmaydi). Kalit/parol boshqa Windows hisobida shifrlangan bo'lsa ko'chmaydi —
+  logda aytiladi, qaytadan kiritiladi. Log: `Sozlama agent.db dan agent.json ga ko'chirildi (1 terminal)`.
+
 ## Ikki manzil, server kimligi, manzilni o'zi topish (TZ 6.1)
 
 Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, global — zaxira; bitta kalit):

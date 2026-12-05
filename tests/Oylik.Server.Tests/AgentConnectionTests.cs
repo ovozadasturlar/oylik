@@ -172,7 +172,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         var model = Model();
         (await JoinAsync(model, Local, Global)).Ok.Should().BeTrue();
         // Sozlamada global manzil boshqa serverga ko'rsatib qolgan (masalan domen boshqa korxonaga o'tgan) va lokal o'chgan.
-        await _store.UpdateStateAsync(s => s.ServerUrl = Other);
+        await _store.SaveConfigAsync(c => c.WithServer(c.Server.LocalUrl, Other));
         _local.Down = Refused;
 
         var log = new List<string>();
@@ -182,7 +182,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         bridge.Status.SyncError.Should().Contain("boshqa serverga tegishli");
         _otherGate.KeyedRequests.Should().Be(0, "begona serverga kalit ketmaydi");
         _otherGate.Paths.Should().OnlyContain(p => p == Api.Routes.Health);
-        _store.State.ApiKey.Should().NotBeNull("kalit saqlanib qoladi");
+        _store.Secrets.ServerApiKey.Should().NotBeNull("kalit saqlanib qoladi");
 
         // Lokal qaytdi — keyingi tick'da odatdagidek.
         _local.Down = null;
@@ -198,7 +198,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
     {
         var model = Model();
         (await JoinAsync(model, Local, Other)).Outcome.Should().Be(AgentJoinOutcome.TwoServers, "hali hech narsa eslab qolinmagan bo'lsa ham");
-        _store.State.ApiKey.Should().BeNull();
+        _store.Secrets.ServerApiKey.Should().BeNull();
         _otherGate.KeyedRequests.Should().Be(0);
         _local.KeyedRequests.Should().Be(0);
 
@@ -207,7 +207,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         model.Saved += () => saved++;
         (await model.SaveServerUrlsAsync(Local, Other)).Outcome.Should().Be(AgentUrlsOutcome.TwoServers);
         saved.Should().Be(0);
-        _store.State.ServerUrl.Should().Be(Global, "saqlanmadi");
+        _store.Config.Server.GlobalUrl.Should().Be(Global, "saqlanmadi");
         _otherGate.KeyedRequests.Should().Be(0);
     }
 
@@ -216,7 +216,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
     {
         var model = Model();
         (await JoinAsync(model, Local, Global)).Ok.Should().BeTrue();
-        var key = _store.State.ApiKey;
+        var key = _store.Secrets.ServerApiKey;
         using var bridge = Bridge();
         (await bridge.TickAsync()).ServerError.Should().BeNull();
         await WaitUntilAsync(() => bridge.Realtime.State == RealtimeState.Connected, "hub ochiladi");
@@ -225,9 +225,9 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         var r = await model.SaveServerUrlsAsync(null, Other);
         r.Outcome.Should().Be(AgentUrlsOutcome.DifferentServer);
         r.ServerId.Should().Be(_otherId);
-        _store.State.ApiKey.Should().Be(key);
+        _store.Secrets.ServerApiKey.Should().Be(key);
         _store.State.ServerId.Should().Be(_serverId);
-        _store.State.ServerUrl.Should().Be(Global);
+        _store.Config.Server.GlobalUrl.Should().Be(Global);
         _otherGate.KeyedRequests.Should().Be(0);
 
         // «Ha» — yangi ID, kalit bekor, Kompyuter ID qoladi; sikl: server yo'q, hub to'xtaydi.
@@ -236,11 +236,11 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         await model.SwitchServerAsync(r.ServerId, null, Other);
         saved.Should().Be(1);
         _store.State.ServerId.Should().Be(_otherId);
-        _store.State.ApiKey.Should().BeNull();
-        _store.State.ServerConfigured.Should().BeFalse();
+        _store.Secrets.ServerApiKey.Should().BeNull();
+        _store.ServerConfigured.Should().BeFalse();
         _store.State.InstallationId.Should().Be(_installationId);
-        _store.State.ServerUrl.Should().Be(Other);
-        _store.State.LocalServerUrl.Should().BeNull();
+        _store.Config.Server.GlobalUrl.Should().Be(Other);
+        _store.Config.Server.LocalUrl.Should().BeNull();
         model.Current!.ServerConfigured.Should().BeFalse();
         var tick = await bridge.TickAsync();
         tick.ServerError.Should().BeNull();
@@ -255,7 +255,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
     {
         var model = Model();
         (await JoinAsync(model, Local, Global)).Ok.Should().BeTrue();
-        var oldKey = _store.State.ApiKey;
+        var oldKey = _store.Secrets.ServerApiKey;
 
         // Boshqa serverdagi o'rnatmaga ulanish: avval tasdiq so'raladi (kod yuborilmaydi), tasdiq bilan — yangi kimlik va kalit.
         var (otherMain, otherInstallation) = await _other.RegisterAsync("Boshqa");
@@ -266,14 +266,14 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         r.ServerId.Should().Be(_otherId);
         _otherGate.KeyedRequests.Should().Be(0);
         _otherGate.Paths.Should().NotContain(p => p.Contains("join", StringComparison.OrdinalIgnoreCase), "kod yuborilmadi");
-        _store.State.ApiKey.Should().Be(oldKey);
+        _store.Secrets.ServerApiKey.Should().Be(oldKey);
 
         r = await model.JoinAsync(null, Other, otherInstallation.ToString(), code, switchConfirmed: true);
         r.Ok.Should().BeTrue(r.Error);
         _store.State.ServerId.Should().Be(_otherId);
-        _store.State.ApiKey.Should().NotBe(oldKey);
+        _store.Secrets.ServerApiKey.Should().NotBe(oldKey);
         _store.State.InstallationId.Should().Be(otherInstallation);
-        _store.State.ServerUrl.Should().Be(Other);
+        _store.Config.Server.GlobalUrl.Should().Be(Other);
     }
 
     [Fact]
@@ -286,7 +286,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         var hidden = new HidingGate(_server.Server.CreateHandler());
         var model2 = new AgentSettingsModel(_store, _server.Clock, serverHttp: u => u == Global ? new HttpClient(hidden, disposeHandler: false) : Http(u));
         (await model2.SaveServerUrlsAsync(null, Global)).Outcome.Should().Be(AgentUrlsOutcome.ServerIdMissing);
-        _store.State.LocalServerUrl.Should().Be(Local, "saqlanmadi");
+        _store.Config.Server.LocalUrl.Should().Be(Local, "saqlanmadi");
     }
 
     /// <summary>Health javobidan serverId/lanPort olib tashlanadi (eski server).</summary>
@@ -323,8 +323,8 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         var r = await JoinAsync(model, null, Global);
         r.Ok.Should().BeTrue(r.Error);
         r.FoundLocalUrl.Should().Be(found);
-        _store.State.LocalServerUrl.Should().Be(found);
-        _store.State.ServerUrl.Should().Be(Global);
+        _store.Config.Server.LocalUrl.Should().Be(found);
+        _store.Config.Server.GlobalUrl.Should().Be(Global);
         model.Current!.LocalServerUrl.Should().Be(found);
         probed.Should().Contain(found).And.OnlyContain(u => u.StartsWith("http://192.168.7.", StringComparison.Ordinal));
         log.Should().Contain(l => l.Contains("lokal manzili topildi"));
@@ -337,7 +337,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         u.Ok.Should().BeTrue(u.Error);
         u.FoundLocalUrl.Should().BeNull();
         probed.Should().NotBeEmpty("majburiy qidiruv (force) — 5 daqiqa cheklovi yo'q");
-        _store.State.LocalServerUrl.Should().BeNull();
+        _store.Config.Server.LocalUrl.Should().BeNull();
 
         // Lokal yozilgan bo'lsa qidiruv yo'q.
         probed.Clear();

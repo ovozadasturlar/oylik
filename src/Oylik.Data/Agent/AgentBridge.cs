@@ -58,6 +58,10 @@ public sealed record AgentBridgeTick(
 /// Bosqich 5 (zanjir): agentning asosiy sikli — Server ↔ Agent ↔ Terminal. Desktop bazasi yo'q, faqat <see cref="AgentStore"/>.
 /// Har tick: xodimlar pull (turtki/interval) → terminal: buyruqlar → xodimlarni yozish → voqealar (Keldi/Ketdi agentda) →
 /// outbox push → holat hisoboti. Xatolar tick'ni yiqitmaydi — keyingi tick'da qayta.
+/// Bosqich 8 §1: sozlama agent.json dan (<see cref="AgentStore.Config"/>) — server manzillari va terminallar; sirlar agent.secrets;
+/// hozircha faqat BIRINCHI yoqilgan terminal (<see cref="AgentConfig.ActiveTerminal"/>) so'raladi, qolganlari «kutilmoqda».
+/// Seriya bilingach agent.json ga yoziladi (sirlar/kursor manzil kalitidan seriya kalitiga ko'chadi); agent.json o'zgarsa
+/// (tashqi tahrir) sikl darhol yangi sozlama bilan ishlaydi.
 /// </summary>
 /// <param name="serverFactory">Testlar uchun: holat → soxta server; null — <see cref="HttpAgentServer"/>.</param>
 /// <param name="terminalFactory">Testlar uchun: (url, parol) → terminal mijozi; null — haqiqiy ISAPI.</param>
@@ -105,6 +109,8 @@ public sealed class AgentBridge(
     private bool _initialPostponedLogged;
     /// <summary>Bosqich 8 §0.2: «xodim yo'q — Davom et kutilmoqda» logi bir marta (holat o'zgarsa qaytadan).</summary>
     private bool _awaitingConfirmLogged;
+    /// <summary>Sikl o'zi agent.json ga yozmoqda (seriya, IP, rejim) — o'z yozuvi «sozlama o'zgardi» deb hisoblanmasin.</summary>
+    private bool _ownConfigWrite;
     private string? _lastReportedError;
     private bool? _lastReportedOnline;
     private string? _syncError;
@@ -155,11 +161,14 @@ public sealed class AgentBridge(
         _hooked = true;
         store.StateChanged += () =>
         {
+            if (_ownConfigWrite)
+                return;
             _employeesDue = true;
             _commandsDue = true;
             _nextStatusAt = DateTimeOffset.MinValue;
             Wake();
         };
+        store.ConfigFailed += _ => Wake(); // agent.json xato — holatda ko'rinsin (oxirgi to'g'ri sozlama bilan davom)
         _realtime.Nudged += n =>
         {
             switch (n.Topic)
@@ -196,11 +205,25 @@ public sealed class AgentBridge(
         ex is HttpRequestException or TaskCanceledException or ServerException or System.Text.Json.JsonException or System.Net.Sockets.SocketException
             or ServerIdentityException; // 6.1: manzil boshqa serverga tegishli — kalit yuborilmadi; holatda ko'rinadi, keyingi tick'da qayta
 
-    private static string ServerKey(AgentState s) => $"{s.LocalServerUrl}|{s.ServerUrl}|{s.ApiKey}";
+    private string ServerKey() => $"{store.Config.Server.LocalUrl}|{store.Config.Server.GlobalUrl}|{store.Secrets.ServerApiKey}";
+
+    /// <summary>Siklning o'z agent.json yozuvi (seriya aniqlandi, IP almashdi, rejim buyrug'i) — StateChanged qayta ishga tushirmaydi.</summary>
+    private async Task<AgentConfig> SaveOwnConfigAsync(Func<AgentConfig, AgentConfig> change, CancellationToken ct)
+    {
+        _ownConfigWrite = true;
+        try
+        {
+            return await store.SaveConfigAsync(change, ct);
+        }
+        finally
+        {
+            _ownConfigWrite = false;
+        }
+    }
 
     private IAgentServer? EnsureServer(AgentState s)
     {
-        if (!s.ServerConfigured)
+        if (!store.ServerConfigured)
         {
             _server = null;
             _serverKey = null;
@@ -208,17 +231,11 @@ public sealed class AgentBridge(
             _connection = null;
             return null;
         }
-        var key = ServerKey(s);
+        var key = ServerKey();
         if (_server is not null && _serverKey == key)
             return _server;
-        var apiKey = SecretProtector.Unprotect(s.ApiKey);
-        if (apiKey is null)
-        {
-            _server = null;
-            _serverKey = null;
-            return null; // kalit boshqa Windows foydalanuvchisi uchun — holatda ko'rinadi
-        }
-        _server = serverFactory?.Invoke(s) ?? new HttpAgentServer(CreateConnection(s, apiKey));
+        var apiKey = store.Secrets.ServerApiKey!;
+        _server = serverFactory?.Invoke(s) ?? new HttpAgentServer(CreateConnection(apiKey));
         _serverKey = key;
         _employeesDue = true;
         _commandsDue = true;
@@ -230,12 +247,13 @@ public sealed class AgentBridge(
     /// ID agent.db ga yoziladi, LAN qidiruvi lokal manzilni yangilasa — saqlanadi; yo'l almashsa hub keyingi tick'da tirik manzil bilan
     /// qayta quriladi (<see cref="RealtimeChannel.EnsureAsync"/> manzil bo'yicha). Eski ulanish Dispose (fon taymeri qolmasin).
     /// </summary>
-    private ServerConnection CreateConnection(AgentState s, string apiKey)
+    private ServerConnection CreateConnection(string apiKey)
     {
         _connection?.Dispose();
-        var connection = new ServerConnection(s.LocalServerUrl, s.ServerUrl, apiKey, _clock, serverHttp, new ServerConnectionOptions
+        var server = store.Config.Server;
+        var connection = new ServerConnection(server.LocalUrl, server.GlobalUrl, apiKey, _clock, serverHttp, new ServerConnectionOptions
         {
-            KnownServerId = s.ServerId,
+            KnownServerId = store.State.ServerId,
             OnServerIdLearned = async id =>
             {
                 await store.UpdateCursorAsync(st => st.ServerId = id);
@@ -243,8 +261,8 @@ public sealed class AgentBridge(
             },
             OnLocalUrlFound = async url =>
             {
-                await store.UpdateCursorAsync(st => st.LocalServerUrl = url);
-                _serverKey = ServerKey(store.State); // o'sha ulanish davom etadi — qayta qurilmaydi
+                await store.SaveConfigAsync(c => c.WithServer(url, c.Server.GlobalUrl)); // agent.json ga
+                _serverKey = ServerKey(); // o'sha ulanish davom etadi — qayta qurilmaydi
                 _log($"Server lokal manzili topildi: {url}");
             },
             Discovery = serverDiscovery,
@@ -274,9 +292,8 @@ public sealed class AgentBridge(
         AgentImportSummary? import = null;
 
         var server = EnsureServer(s);
-        var apiKeyUnreadable = s.ApiKey is { Length: > 0 } && SecretProtector.Unprotect(s.ApiKey) is null;
-        if (apiKeyUnreadable)
-            serverError = "Server kaliti shu foydalanuvchi hisobi uchun emas";
+        if (store.Secrets.ServerApiKeyUnreadable)
+            serverError = "Server kaliti shu kompyuterda ochilmadi (agent.secrets boshqa kompyuterdan) — qaytadan ulaning";
 
         // 1. Xodimlar pull (turtki yoki xavfsizlik ritmi).
         if (server is not null && (_employeesDue || now >= _nextEmployeesAt))
@@ -327,25 +344,30 @@ public sealed class AgentBridge(
             _nextCommandsAt = now + (_pendingCommands || _realtime.State != RealtimeState.Connected ? Api.CommandPollInterval : _options.CommandsSafetyInterval);
         }
 
-        // 3. Terminal.
+        // 3. Terminal — agent.json dagi birinchi yoqilgan (Bosqich 8: hozircha bitta); paroli agent.secrets da.
         var terminalConnected = false;
         TerminalInfo? info = null;
         s = store.State;
-        if (s.TerminalEnabled && s.TerminalConfigured)
+        var terminal = store.Config.ActiveTerminal;
+        var terminalPassword = terminal is null ? null : store.Secrets.GetTerminalPassword(terminal.Key);
+        var cursorKey = terminal?.Key ?? "";
+        if (terminal is not null && terminalPassword is { Length: > 0 })
         {
             HikTerminalClient? client = null;
             try
             {
-                (client, info) = await AcquireAsync(s, ct);
+                (client, info, terminal) = await AcquireAsync(terminal, terminalPassword, ct);
+                cursorKey = terminal.Key;
                 if (client is null)
                     terminalError = "Terminal topilmadi";
                 else
                 {
                     terminalConnected = true;
                     var serial = info!.SerialNumber;
+                    var cursor = await store.GetCursorAsync(cursorKey, ct);
                     var employees = await store.GetEmployeesAsync(ct);
-                    // Tiklash: kursor 0 (yangi agent / agent.db yo'qolgan) va shu jarayonda hali dastlabki import bo'lmagan.
-                    var initial = s.TerminalLastSerial == 0 && !_initialImported;
+                    // Tiklash: kursor 0 (yangi agent / agent.db yo'qolgan / yangi terminal) va shu jarayonda hali dastlabki import bo'lmagan.
+                    var initial = cursor == 0 && !_initialImported;
                     // Bosqich 8 §0.2: serverdan xodimlar tortilgan va 0 ta — Kompyuter ID xato bo'lishi mumkin (05.12 hodisasi):
                     //     terminaldan xodim/voqea importi (3d import, yuzlar, 3c voqealar) «Davom et» tasdig'igacha to'xtaydi —
                     //     aks holda begona o'rnatmaga xodimlar yaratilib, voqealar kursor bilan tashlab yuboriladi. Xodimi bor
@@ -434,24 +456,24 @@ public sealed class AgentBridge(
                         // §0.3: N=0 — tarix olinmaydi: kursor terminalning joriy oxirgi SerialNo'siga (oddiy oyna ichida ko'ringan)
                         //       qo'yiladi; oynada voqea yo'q bo'lsa kursor 0 qoladi — oddiy pollar ham shu oynadan tashqariga chiqmaydi.
                         var recent = await client.FetchFaceEventsAsync(now - _options.EventsLookBack, now.AddMinutes(1), 0, ct);
-                        var cursor = recent.Count > 0 ? recent.Max(e => e.SerialNo) : 0;
-                        if (cursor > s.TerminalLastSerial)
-                            await store.AddEventsAsync([], cursor, ct);
+                        var newCursor = recent.Count > 0 ? recent.Max(e => e.SerialNo) : 0;
+                        if (newCursor > cursor)
+                            await store.AddEventsAsync([], cursorKey, newCursor, ct);
                         _initialImported = true;
-                        _log($"Dastlabki import o'tkazib yuborildi: kursor {cursor}");
+                        _log($"Dastlabki import o'tkazib yuborildi: kursor {newCursor}");
                         _lastPollAt = now;
                     }
                     else
                     {
                         var lookBack = initial ? TimeSpan.FromDays(s.InitialLookBackDays) : _options.EventsLookBack;
-                        var fetched = await client.FetchFaceEventsAsync(now - lookBack, now.AddMinutes(1), s.TerminalLastSerial, ct);
+                        var fetched = await client.FetchFaceEventsAsync(now - lookBack, now.AddMinutes(1), cursor, ct);
                         var (byTabel, duplicateTabels) = AgentAttendance.IndexByTabel(employees);
                         foreach (var d in duplicateTabels)
                             _log($"Takroriy tabel {d} o'tkazib yuborildi");
                         var last = await store.GetLastEventsAsync(now - _options.EventsLookBack, ct);
-                        var decision = AgentAttendance.Decide(serial, fetched, s.TerminalLastSerial, byTabel, last, now);
-                        if (decision.Events.Count > 0 || decision.LastSerial > s.TerminalLastSerial)
-                            await store.AddEventsAsync(decision.Events, decision.LastSerial, ct);
+                        var decision = AgentAttendance.Decide(serial, fetched, cursor, byTabel, last, now, AgentAttendance.ForcedType(terminal.Mode));
+                        if (decision.Events.Count > 0 || decision.LastSerial > cursor)
+                            await store.AddEventsAsync(decision.Events, cursorKey, decision.LastSerial, ct);
                         added = decision.Events.Count;
                         if (initial)
                         {
@@ -475,13 +497,13 @@ public sealed class AgentBridge(
                 client?.Dispose();
             }
         }
-        else if (s.TerminalEnabled)
-            terminalError = "Terminal manzili/paroli kiritilmagan";
+        else if (terminal is not null)
+            terminalError = $"Terminal paroli kiritilmagan ({terminal.Name})";
 
         // 3e. Terminal bo'lmagani uchun bajarilmagan buyruqlar — darhol xato bilan qaytariladi.
         if (server is not null && commands.Count > 0)
         {
-            var reason = s.TerminalEnabled ? $"Terminal ulanmagan: {terminalError}" : "Terminal o'chiq (agent sozlamasi)";
+            var reason = terminal is not null ? $"Terminal ulanmagan: {terminalError}" : "Terminal o'chiq (agent sozlamasi)";
             foreach (var cmd in commands)
             {
                 try
@@ -505,7 +527,7 @@ public sealed class AgentBridge(
         {
             try
             {
-                var serialForDevice = info?.SerialNumber ?? s.TerminalSerial ?? "";
+                var serialForDevice = info?.SerialNumber ?? terminal?.Serial ?? "";
                 while (true)
                 {
                     var batch = await store.GetUnsentEventsAsync(Api.MaxEventsPageSize, ct);
@@ -540,7 +562,7 @@ public sealed class AgentBridge(
                 {
                     s = store.State;
                     var reported = await server.PutTerminalStatusAsync(new TerminalStatusDto(
-                        terminalConnected, info?.SerialNumber ?? s.TerminalSerial, s.TerminalUrl, info?.Model, terminalError,
+                        terminalConnected, info?.SerialNumber ?? terminal?.Serial, terminal?.Url, info?.Model, terminalError,
                         _lastPollAt, _userCount, _facedTabels, _options.AgentName, _options.AgentVersion,
                         RequireConfirm: terminalConnected ? _requireConfirm : null), ct);
                     statusReported = true;
@@ -569,59 +591,101 @@ public sealed class AgentBridge(
         if (server is null)
             await _realtime.EnsureAsync(null, null, enabled: false, ct);
         else if (serverError is null)
-            await _realtime.EnsureAsync(server.HubBaseUrl, SecretProtector.Unprotect(s.ApiKey), s.RealtimeEnabled, ct);
+            await _realtime.EnsureAsync(server.HubBaseUrl, store.Secrets.ServerApiKey, s.RealtimeEnabled, ct);
 
-        await PublishStatusAsync(s, terminalConnected, terminalError, ct);
+        await PublishStatusAsync(s, terminal is not null, terminalConnected, terminalError, ct);
         return new AgentBridgeTick(terminalConnected, pulled, written, added, sent, commandsRun, statusReported, import, terminalError, serverError, facesImported);
     }
 
-    /// <summary>Terminal mijozi: sozlamadagi manzil; javob bermasa — seriya bo'yicha tarmoq skani (backoff), topilsa manzil yangilanadi.</summary>
-    private async Task<(HikTerminalClient? Client, TerminalInfo? Info)> AcquireAsync(AgentState s, CancellationToken ct)
+    /// <summary>
+    /// Terminal mijozi: agent.json dagi manzil; javob bermasa — seriya bo'yicha tarmoq skani (backoff), topilsa manzil agent.json da
+    /// yangilanadi. Seriya bilingach/almashsa — <see cref="LearnSerialAsync"/>. Qaytadi: mijoz, ma'lumot, (yangilangan) terminal sozlamasi.
+    /// </summary>
+    private async Task<(HikTerminalClient? Client, TerminalInfo? Info, TerminalConfig Terminal)> AcquireAsync(TerminalConfig terminal, string pass, CancellationToken ct)
     {
-        var pass = SecretProtector.Unprotect(s.TerminalPassword);
-        if (string.IsNullOrEmpty(pass))
-            throw new TerminalException("Terminal paroli shu foydalanuvchi hisobi uchun emas");
-        var client = _terminalFactory(s.TerminalUrl!, pass);
+        var client = _terminalFactory(terminal.Url, pass);
         try
         {
             var info = await client.GetInfoAsync(ct);
             _discoverDelay = _options.DiscoverMinDelay;
             _nextDiscover = DateTimeOffset.MinValue;
-            if (!string.IsNullOrWhiteSpace(info.SerialNumber) && s.TerminalSerial != info.SerialNumber)
-                await store.UpdateCursorAsync(st => st.TerminalSerial = info.SerialNumber, ct);
-            return (client, info);
+            terminal = await LearnSerialAsync(terminal, info, ct);
+            return (client, info, terminal);
         }
         catch (TerminalException)
         {
             client.Dispose();
         }
 
-        var serial = s.TerminalSerial;
-        if (string.IsNullOrEmpty(serial) || _clock.GetUtcNow() < _nextDiscover)
-            return (null, null);
+        var serial = terminal.Serial;
+        if (serial.Length == 0 || _clock.GetUtcNow() < _nextDiscover)
+            return (null, null, terminal);
         var found = await _discover(serial, pass, ct);
         if (found is null)
         {
             _nextDiscover = _clock.GetUtcNow() + _discoverDelay;
             _discoverDelay = TimeSpan.FromTicks(Math.Min(_discoverDelay.Ticks * 2, _options.DiscoverMaxDelay.Ticks));
-            return (null, null);
+            return (null, null, terminal);
         }
         _discoverDelay = _options.DiscoverMinDelay;
         _nextDiscover = DateTimeOffset.MinValue;
-        if (found == HikTerminalClient.NormalizeUrl(s.TerminalUrl!))
-            return (null, null);
-        await store.UpdateCursorAsync(st => st.TerminalUrl = found, ct);
-        _log($"Terminal yangi IP'da topildi va yangilandi: {found}");
-        var moved = _terminalFactory(found, pass);
+        if (found == HikTerminalClient.NormalizeUrl(terminal.Url))
+            return (null, null, terminal);
+        var moved = terminal with { Url = found };
         try
         {
-            return (moved, await moved.GetInfoAsync(ct));
+            await SaveOwnConfigAsync(c => c.WithTerminal(moved, terminal.Key), ct);
+            terminal = moved;
+            _log($"Terminal yangi IP'da topildi va {AgentConfigFile.FileName} da yangilandi: {found}");
+        }
+        catch (AgentConfigException ex)
+        {
+            _log($"Terminal yangi IP'da topildi ({found}), lekin {AgentConfigFile.FileName} ga yozilmadi: {ex.Message}");
+        }
+        var movedClient = _terminalFactory(found, pass);
+        try
+        {
+            return (movedClient, await movedClient.GetInfoAsync(ct), terminal);
         }
         catch (TerminalException)
         {
-            moved.Dispose();
-            return (null, null);
+            movedClient.Dispose();
+            return (null, null, terminal);
         }
+    }
+
+    /// <summary>
+    /// Seriya bilinmagan terminal (agent.json da bo'sh) birinchi ulanganda — seriya yoziladi, parol va kursor manzil kalitidan seriya
+    /// kalitiga ko'chadi. Seriya ALMASHSA (o'sha manzilda boshqa qurilma) — yangi seriya yoziladi, parol ko'chadi, kursor esa yangi
+    /// qurilma uchun 0 dan (eski qurilma tarixi aralashmasin). agent.json yozilmasa (takror seriya) — eski sozlama bilan davom.
+    /// </summary>
+    private async Task<TerminalConfig> LearnSerialAsync(TerminalConfig terminal, TerminalInfo info, CancellationToken ct)
+    {
+        var serial = info.SerialNumber?.Trim() ?? "";
+        if (serial.Length == 0 || terminal.Serial == serial)
+            return terminal;
+        var oldKey = terminal.Key;
+        var updated = terminal with { Serial = serial };
+        // Parol avval yangi kalitga — Save ro'yxatda yo'q kalitlarning parolini o'chiradi (KeepOnly).
+        store.Secrets.RenameTerminal(oldKey, updated.Key);
+        try
+        {
+            await SaveOwnConfigAsync(c => c.WithTerminal(updated, oldKey), ct);
+        }
+        catch (AgentConfigException ex)
+        {
+            store.Secrets.RenameTerminal(updated.Key, oldKey);
+            _log($"Terminal seriyasi {serial} {AgentConfigFile.FileName} ga yozilmadi: {ex.Message}");
+            return terminal;
+        }
+        if (terminal.Serial.Length == 0)
+        {
+            await store.RenameCursorAsync(oldKey, updated.Key, ct);
+            _log($"Terminal seriyasi aniqlandi va saqlandi: {serial} ({terminal.Name})");
+        }
+        else
+            _log($"Terminal almashgan ({terminal.Name}): {terminal.Serial} → {serial} — tarix yangi qurilmadan");
+        return updated;
     }
 
     /// <summary>
@@ -846,7 +910,10 @@ public sealed class AgentBridge(
                 var requireConfirm = ParseBoolPayload(cmd.PayloadBase64); // base64 ichida UTF-8 "true"/"false" (yoki ochiq matn)
                 await client.SetAttendanceModeAsync(requireConfirm, ct);
                 await client.SetAttendanceKeysAsync(requireConfirm, ct);
-                await store.UpdateCursorAsync(st => st.TerminalRequireConfirm = requireConfirm, ct);
+                // agent.json dagi rejim: tugma → button, tugmasiz → auto (in/out rejimi tugmasiz bo'lgani uchun saqlanadi)
+                await SaveOwnConfigAsync(c => c.ActiveTerminal is { } t
+                    ? c.WithTerminal(t with { Mode = requireConfirm ? TerminalMode.Button : t.Mode == TerminalMode.Button ? TerminalMode.Auto : t.Mode })
+                    : c, ct);
                 _requireConfirm = requireConfirm;
                 _nextStatusAt = DateTimeOffset.MinValue; // rejim o'zgardi — holat darhol serverga
                 return null;
@@ -884,7 +951,7 @@ public sealed class AgentBridge(
         }
     }
 
-    private async Task PublishStatusAsync(AgentState s, bool terminalConnected, string? terminalError, CancellationToken ct)
+    private async Task PublishStatusAsync(AgentState s, bool terminalEnabled, bool terminalConnected, string? terminalError, CancellationToken ct)
     {
         var now = _clock.GetUtcNow();
         var zone = TimeZoneInfo.Local;
@@ -893,15 +960,17 @@ public sealed class AgentBridge(
         var status = new AgentStatus
         {
             Language = s.Language,
-            TerminalEnabled = s.TerminalEnabled,
+            TerminalEnabled = terminalEnabled,
             TerminalConnected = terminalConnected,
             LastPollAt = _lastPollAt,
             TerminalError = terminalError,
             TodayEvents = await store.CountEventsSinceAsync(dayStart, ct),
-            ServerConfigured = s.ServerConfigured,
+            ServerConfigured = store.ServerConfigured,
             LastSyncAt = s.LastSyncAt,
             SyncError = _syncError,
             Realtime = _realtime.State,
+            WaitingTerminals = store.Config.WaitingTerminals.Count,
+            ConfigError = store.ConfigError,
             UpdatedAt = now,
         };
         Volatile.Write(ref _status, status);
@@ -911,8 +980,7 @@ public sealed class AgentBridge(
     /// <summary>Keyingi tick'gacha pauza: buyruq kutilayotgan yoki hub uzilgan bo'lsa — qisqa (5 s), aks holda PollInterval; Wake uzadi.</summary>
     private TimeSpan Delay()
     {
-        var s = store.State;
-        if (s.ServerConfigured && (_pendingCommands || _realtime.State != RealtimeState.Connected))
+        if (store.ServerConfigured && (_pendingCommands || _realtime.State != RealtimeState.Connected))
             return _options.PollInterval < Api.CommandPollInterval ? _options.PollInterval : Api.CommandPollInterval;
         return _options.PollInterval;
     }

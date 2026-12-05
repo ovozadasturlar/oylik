@@ -38,8 +38,10 @@ public static class AgentAttendance
     /// <param name="afterSerial">Kursor — shundan kichik/teng voqealar o'tkaziladi.</param>
     /// <param name="byTabel">Tabel → xodim (faqat bir xil tabel bitta xodimda; takrorlar oldindan chiqarib tashlangan).</param>
     /// <param name="lastEvents">Har xodimning oxirgi voqeasi (shu qaror ichida yangilanadi).</param>
+    /// <param name="forcedType">Bosqich 8: terminal rejimi «Faqat kirish/chiqish» — har tanish shu tur (tugma/almashinuv e'tiborsiz).</param>
     public static Decision Decide(string terminalSerial, IReadOnlyList<TerminalEvent> events, long afterSerial,
-        IReadOnlyDictionary<int, AgentEmployee> byTabel, IDictionary<Guid, AgentEvent> lastEvents, DateTimeOffset now)
+        IReadOnlyDictionary<int, AgentEmployee> byTabel, IDictionary<Guid, AgentEvent> lastEvents, DateTimeOffset now,
+        AttendanceType? forcedType = null)
     {
         var result = new List<AgentEvent>();
         var maxSerial = afterSerial;
@@ -62,7 +64,7 @@ public static class AgentAttendance
             if (last is not null && last.OccurredAt > ev.Time)
                 last = null; // vaqt orqaga (soat tuzatildi) — almashinuvni oxirgidan emas, Keldi'dan boshlaymiz
 
-            var explicitType = ev.AttendanceStatus switch
+            var explicitType = forcedType ?? ev.AttendanceStatus switch
             {
                 "checkIn" => (AttendanceType?)AttendanceType.In,
                 "checkOut" => AttendanceType.Out,
@@ -84,6 +86,7 @@ public static class AgentAttendance
                 Type = type,
                 OccurredAt = ev.Time,
                 TerminalSerialNo = ev.SerialNo,
+                TerminalSerial = terminalSerial,
                 CreatedAt = now,
             };
             result.Add(e);
@@ -107,6 +110,15 @@ public static class AgentAttendance
         return (byTabel, duplicates);
     }
 
+    /// <param name="terminalSerial">Voqeada seriya yo'q bo'lsa (eski qator) — shu.</param>
     public static AttendanceEventDto ToDto(AgentEvent e, string terminalSerial) =>
-        new(e.Id, e.EmployeeId, e.Type, e.OccurredAt, DeviceId(terminalSerial));
+        new(e.Id, e.EmployeeId, e.Type, e.OccurredAt, DeviceId(e.TerminalSerial is { Length: > 0 } own ? own : terminalSerial));
+
+    /// <summary>Rejim → majburiy tur: In/Out; Button/Auto — null (tugma yoki almashinuv).</summary>
+    public static AttendanceType? ForcedType(TerminalMode mode) => mode switch
+    {
+        TerminalMode.In => AttendanceType.In,
+        TerminalMode.Out => AttendanceType.Out,
+        _ => null,
+    };
 }

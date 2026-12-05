@@ -110,7 +110,7 @@ public sealed class AgentBridgeRealtimeTests : IAsyncLifetime
         await WaitUntilAsync(async () => (await desktop.GetCommandsAsync()).Any(c => c.Id == cmd.Id && c.Status == TerminalCommandStatus.Done),
             "turtki orqali buyruq darhol bajariladi");
         _terminal.AttendanceMode.Should().Be("manual");
-        _store.State.TerminalRequireConfirm.Should().BeTrue();
+        _store.Config.ActiveTerminal!.Mode.Should().Be(TerminalMode.Button, "rejim agent.json ga yozildi");
 
         // Desktop: xodimni o'chirish buyrug'i → terminaldan o'chadi.
         var del = await desktop.CreateCommandAsync(new CreateTerminalCommandRequest(TerminalCommandType.DeleteUser, olim.Id));
