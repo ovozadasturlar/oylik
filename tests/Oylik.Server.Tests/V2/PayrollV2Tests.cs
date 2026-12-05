@@ -16,9 +16,14 @@ namespace Oylik.Server.Tests.V2;
 /// B1.3 (docs/api-v2.md §3): oylik serverda — R1–R11, R8 zanjiri, H11 ogohlantirish, rollar, rowVersion 409, yopiq oy 409,
 /// avanslar, A9, import (docs/sample.xlsx tuzilmasi) → ma'lum Jami/Avans/Qoldiq, audit va Nudge.
 /// </summary>
-public sealed class PayrollV2Tests : IAsyncLifetime
+public abstract class PayrollV2Scenarios : IAsyncLifetime
 {
-    private readonly TestServer _server = new();
+    private TestServer _server = null!;
+
+    /// <summary>null — o'tkazib yuboriladi (PG berilmagan).</summary>
+    protected abstract TestServer? CreateServer();
+
+    protected virtual Task CleanupAsync() => Task.CompletedTask;
     private HttpClient _admin = null!;
     private HttpClient _buxgalter = null!;
     private HttpClient _rahbar = null!;
@@ -27,6 +32,9 @@ public sealed class PayrollV2Tests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        if (CreateServer() is not { } server)
+            return;
+        _server = server;
         var (_, id, apiKey, password) = await _server.RegisterV2Async();
         _installation = id;
         (_admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
@@ -37,10 +45,12 @@ public sealed class PayrollV2Tests : IAsyncLifetime
         (_qorovul, _) = await _server.LoginV2Async(apiKey, "qorovul", "parol-123");
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
+        if (_server is null)
+            return;
         _server.Dispose();
-        return Task.CompletedTask;
+        await CleanupAsync();
     }
 
     private static string SamplePath()
@@ -93,8 +103,7 @@ public sealed class PayrollV2Tests : IAsyncLifetime
 
     private static DateTimeOffset At(int month, int day, int hour) => new(2026, month, day, hour, 0, 0, TimeSpan.FromHours(5));
 
-    [Fact]
-    public async Task Sample_workbook_import_gives_known_totals_and_edits_follow_R1_R4()
+    protected async Task Sample_workbook_import_gives_known_totals_and_edits_follow_R1_R4()
     {
         var preview = ExcelImporter.Read(SamplePath(), 30);
         var rows = preview.Rows.Select(r => new ImportRowDto(r.FullName, r.MonthlySalary, r.DailyRate, r.DaysWorked, r.Advance)).ToArray();
@@ -143,8 +152,7 @@ public sealed class PayrollV2Tests : IAsyncLifetime
         (await PageAsync(period.Id)).Lines.Single(l => l.EmployeeId == olim.EmployeeId).Total.Should().Be(6_000_000);
     }
 
-    [Fact]
-    public async Task Roles_guard_payroll_endpoints()
+    protected async Task Roles_guard_payroll_endpoints()
     {
         var period = await CreatePeriodAsync(2026, 10);
         (await _rahbar.GetAsync(ApiV2.Routes.Period(period.Id))).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -160,8 +168,7 @@ public sealed class PayrollV2Tests : IAsyncLifetime
         (await _admin.PostAsync(ApiV2.Routes.ReopenPeriod(period.Id), null)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    [Fact]
-    public async Task R5_R7_R10_open_period_exists_closed_month_and_line_removal()
+    protected async Task R5_R7_R10_open_period_exists_closed_month_and_line_removal()
     {
         await ImportAsync(2026, 10, new ImportRowDto("Нодир", 6_000_000, 200_000, 0), new ImportRowDto("Гайрат", 6_000_000, 200_000, 3));
         var period = (await _buxgalter.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Single();
@@ -193,8 +200,7 @@ public sealed class PayrollV2Tests : IAsyncLifetime
         (await PageAsync(nov.Id)).Lines.Select(l => l.FullName).Should().BeEquivalentTo(["Гайрат", "Нодир"]);
     }
 
-    [Fact]
-    public async Task R8_debt_carries_once_through_reopen_cycle_and_reopen_chain()
+    protected async Task R8_debt_carries_once_through_reopen_cycle_and_reopen_chain()
     {
         // DataTests.September_debt_carries_over_once_through_reopen_cycle bilan bir xil
         await ImportAsync(2026, 9, new ImportRowDto("Олим ака", 6_000_000, 200_000, 5));
@@ -232,8 +238,7 @@ public sealed class PayrollV2Tests : IAsyncLifetime
         await ProblemAsync(await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(oct.Id), new ClosePeriodRequest(), Api.Json), HttpStatusCode.Conflict, ProblemCodes.Validation);
     }
 
-    [Fact]
-    public async Task Close_warns_about_unconfirmed_events_until_forced_and_copy_attendance_fills_days()
+    protected async Task Close_warns_about_unconfirmed_events_until_forced_and_copy_attendance_fills_days()
     {
         await ImportAsync(2026, 10, new ImportRowDto("Бекзод", 6_000_000, 200_000, 0), new ImportRowDto("Жамшид", 6_000_000, 200_000, 0));
         var period = (await _buxgalter.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Single();
@@ -272,4 +277,60 @@ public sealed class PayrollV2Tests : IAsyncLifetime
         var export = (await _rahbar.GetFromJsonAsync<ExportDto>(ApiV2.Routes.Export(period.Id), Api.Json))!;
         export.Rows.Select(r => r.FullName).Should().Equal("Бекзод", "Жамшид");
     }
+}
+
+public sealed class PayrollV2Tests : PayrollV2Scenarios
+{
+    protected override TestServer CreateServer() => new();
+
+    [Fact]
+    public Task Sample_workbook_import_gives_known_totals_and_edits_follow_R1_R4_() => Sample_workbook_import_gives_known_totals_and_edits_follow_R1_R4();
+
+    [Fact]
+    public Task Roles_guard_payroll_endpoints_() => Roles_guard_payroll_endpoints();
+
+    [Fact]
+    public Task R5_R7_R10_open_period_exists_closed_month_and_line_removal_() => R5_R7_R10_open_period_exists_closed_month_and_line_removal();
+
+    [Fact]
+    public Task R8_debt_carries_once_through_reopen_cycle_and_reopen_chain_() => R8_debt_carries_once_through_reopen_cycle_and_reopen_chain();
+
+    [Fact]
+    public Task Close_warns_about_unconfirmed_events_until_forced_and_copy_attendance_fills_days_() => Close_warns_about_unconfirmed_events_until_forced_and_copy_attendance_fills_days();
+}
+
+/// <summary>Xuddi shu ssenariylar haqiqiy PostgreSQL'da (xmin RowVersion, timestamptz, kompozit FK) — faqat <c>OYLIK_TEST_PG</c> bilan.</summary>
+public sealed class PayrollV2PostgresTests : PayrollV2Scenarios
+{
+    private readonly string _database = "oylik_test_" + Guid.NewGuid().ToString("N");
+
+    private static string? Admin => Environment.GetEnvironmentVariable(PostgresFactAttribute.Variable);
+
+    protected override TestServer? CreateServer() => string.IsNullOrWhiteSpace(Admin)
+        ? null
+        : new TestServer(new Npgsql.NpgsqlConnectionStringBuilder(Admin) { Database = _database }.ConnectionString);
+
+    protected override async Task CleanupAsync()
+    {
+        Npgsql.NpgsqlConnection.ClearAllPools();
+        await using var conn = new Npgsql.NpgsqlConnection(Admin);
+        await conn.OpenAsync();
+        await using var cmd = new Npgsql.NpgsqlCommand($"DROP DATABASE IF EXISTS \"{_database}\" WITH (FORCE)", conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    [PostgresFact]
+    public Task Sample_workbook_import_gives_known_totals_and_edits_follow_R1_R4_() => Sample_workbook_import_gives_known_totals_and_edits_follow_R1_R4();
+
+    [PostgresFact]
+    public Task Roles_guard_payroll_endpoints_() => Roles_guard_payroll_endpoints();
+
+    [PostgresFact]
+    public Task R5_R7_R10_open_period_exists_closed_month_and_line_removal_() => R5_R7_R10_open_period_exists_closed_month_and_line_removal();
+
+    [PostgresFact]
+    public Task R8_debt_carries_once_through_reopen_cycle_and_reopen_chain_() => R8_debt_carries_once_through_reopen_cycle_and_reopen_chain();
+
+    [PostgresFact]
+    public Task Close_warns_about_unconfirmed_events_until_forced_and_copy_attendance_fills_days_() => Close_warns_about_unconfirmed_events_until_forced_and_copy_attendance_fills_days();
 }
