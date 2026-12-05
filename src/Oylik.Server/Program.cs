@@ -14,6 +14,8 @@ builder.Services.Configure<ServerHostOptions>(builder.Configuration.GetSection("
 builder.Services.AddSingleton<ServerInfo>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<WriteGate>();
+builder.Services.AddSingleton<Oylik.Server.V2.PayrollGate>();
+builder.Services.AddScoped<Oylik.Server.V2.PayrollWorkspace>();
 builder.Services.AddProblemDetails();
 // Bosqich 4: real-time "turtki" (nudge-then-sync) — ma'lumot HTTP sinxron orqali, hub faqat "o'zgarish bor" deydi.
 builder.Services.AddSignalR().AddJsonProtocol(o =>

@@ -15,6 +15,9 @@ public sealed class ServerOptions
     /// telefon va agent o'zgarmaydi.
     /// </summary>
     public bool LegacyDesktopSync { get; set; } = true;
+
+    /// <summary>Bosqich 7: davomat/oylik hisobidagi mahalliy vaqt (IANA yoki Windows Id). Topilmasa — +05:00.</summary>
+    public string TimeZone { get; set; } = "Asia/Tashkent";
 }
 
 /// <summary><see cref="ServerOptions.LegacyDesktopSync"/> o'chiq bo'lsa — desktop kalitiga 426. RequireCaller'dan keyin qo'yiladi.</summary>
@@ -70,6 +73,7 @@ public static class Endpoints
 
         TerminalEndpoints.Map(app);
         V2.AuthEndpoints.Map(app);
+        V2.PayrollEndpoints.Map(app);
     }
 
     private static IResult Problem(int status, string title) => Results.Problem(statusCode: status, title: title);
