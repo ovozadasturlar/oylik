@@ -405,8 +405,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.Import!.Added.Should().Be(1, "avval 3d — xodim importi");
         tick.EventsAdded.Should().Be(5, "30 kunlik tarix, noma'lum tabel voqeasi ham (import o'tgan)");
         tick.EventsSent.Should().Be(5);
-        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - bridge.Options.InitialLookBack);
-        bridge.Options.InitialLookBack.Should().Be(TimeSpan.FromDays(30));
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(AgentState.DefaultInitialLookBackDays));
+        _store.State.InitialLookBackDays.Should().Be(30, "standart");
         _store.State.TerminalLastSerial.Should().Be(5);
         log.Should().Contain("Terminaldan dastlabki import: 5 voqea (30 kun)");
         var nodir = _server.Employees.Single(e => e.TabelNo == "7").Id;
@@ -459,6 +459,116 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _clock.Now += TimeSpan.FromSeconds(10);
         await bridge.TickAsync();
         _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsLookBack);
+    }
+
+    // ---------- Bosqich 8 §0.3: «Dastlabki import: N kun» ----------
+
+    [Fact]
+    public async Task Initial_import_depth_comes_from_the_setting()
+    {
+        await _store.UpdateStateAsync(s => s.InitialLookBackDays = 7);
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        _clock.Now = At(18);
+        _terminal.Events.Add((1, "1", At(8).AddDays(-1), null));
+
+        var tick = await bridge.TickAsync();
+        tick.EventsAdded.Should().Be(1);
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(7), "faqat 7 kun");
+        log.Should().Contain("Terminaldan dastlabki import: 1 voqea (7 kun)");
+    }
+
+    [Fact]
+    public async Task Initial_import_zero_days_sets_cursor_to_current_serial_and_imports_nothing()
+    {
+        await _store.UpdateStateAsync(s => s.InitialLookBackDays = 0);
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        _clock.Now = At(18);
+        _terminal.Users["7"] = ("Нодир", true); // xodim importi (3d) o'zgarmaydi — faqat voqealar tarixi olinmaydi
+        _terminal.Events.Add((1, "1", At(8), null));
+        _terminal.Events.Add((2, "7", At(9), null));
+        _terminal.Events.Add((3, "1", At(17), null));
+
+        var tick = await bridge.TickAsync();
+        tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
+        tick.Import!.Added.Should().Be(1, "xodim importi avvalgidek");
+        tick.EventsAdded.Should().Be(0, "N=0 — tarix olinmaydi");
+        tick.EventsSent.Should().Be(0);
+        _store.State.TerminalLastSerial.Should().Be(3, "kursor terminalning joriy oxirgi SerialNo'siga qo'yildi");
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - bridge.Options.EventsLookBack, "oddiy oyna — 30 kun so'ralmaydi");
+        log.Should().Contain("Dastlabki import o'tkazib yuborildi: kursor 3");
+        log.Should().NotContain(l => l.StartsWith("Terminaldan dastlabki import:"));
+        _server.Events.Should().BeEmpty();
+
+        // Keyingi voqea — oddiy yo'lda yoziladi; eski 1–3 hech qachon olinmaydi.
+        _terminal.Events.Add((4, "1", At(17, 30), null));
+        _clock.Now += TimeSpan.FromSeconds(10);
+        tick = await bridge.TickAsync();
+        tick.EventsAdded.Should().Be(1);
+        tick.EventsSent.Should().Be(1);
+        _server.Events.Should().ContainSingle().Which.OccurredAt.Should().Be(At(17, 30));
+        _store.State.TerminalLastSerial.Should().Be(4);
+    }
+
+    // ---------- Bosqich 8 §0.2: xodimsiz o'rnatma — import «Davom et» gacha kutadi ----------
+
+    [Fact]
+    public async Task Empty_installation_blocks_terminal_import_until_user_confirms()
+    {
+        _server.Employees.Clear(); // Kompyuter ID xato bo'lishi mumkin — o'rnatmada xodim yo'q
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        _clock.Now = At(18);
+        _terminal.Users["7"] = ("Нодир", true);
+        _terminal.Faces["7"] = [0xFF, 0xD8, 7];
+        _terminal.Events.Add((1, "7", At(8), null));
+
+        var tick = await bridge.TickAsync();
+        tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
+        tick.ServerError.Should().BeNull();
+        tick.StatusReported.Should().BeTrue("holat hisoboti to'xtamaydi");
+        tick.Import.Should().BeNull("terminaldan xodim importi kutadi");
+        tick.FacesImported.Should().Be(0);
+        tick.EventsAdded.Should().Be(0, "voqealar ham kutadi — aks holda noma'lum tabel deb kursor bilan yo'qolardi");
+        _store.State.TerminalLastSerial.Should().Be(0);
+        _terminal.EventQueriesFrom.Should().BeEmpty();
+        _server.Employees.Should().BeEmpty("begona o'rnatmaga xodim yaratilmadi");
+        log.Should().ContainSingle(l => l.StartsWith("Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?"));
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await bridge.TickAsync();
+        log.Should().ContainSingle(l => l.StartsWith("Bu o'rnatmada xodim yo'q"), "har tick'da takrorlanmaydi");
+
+        // Sozlamalar oynasi: ogohlantirish ko'rinadi; «Davom et» → bayroq agent.db da, sikl davom etadi.
+        var model = new AgentSettingsModel(_store, _clock, log: log.Add);
+        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeTrue();
+        await model.ConfirmImportAsync();
+        model.Current!.NeedsImportConfirmation.Should().BeFalse();
+        _store.State.ImportConfirmed.Should().BeTrue();
+
+        _clock.Now += TimeSpan.FromSeconds(10);
+        tick = await bridge.TickAsync();
+        tick.Import!.Added.Should().Be(1);
+        tick.FacesImported.Should().Be(1);
+        tick.EventsAdded.Should().Be(1);
+        tick.EventsSent.Should().Be(1);
+        _store.State.TerminalLastSerial.Should().Be(1);
+        _server.Employees.Should().ContainSingle().Which.TabelNo.Should().Be("7");
+        log.Should().Contain("Terminaldan dastlabki import: 1 voqea (30 kun)");
+    }
+
+    [Fact]
+    public async Task Installation_with_employees_imports_without_confirmation()
+    {
+        using var bridge = Bridge();
+        _clock.Now = At(18);
+        _terminal.Users["7"] = ("Нодир", true);
+        _terminal.Events.Add((1, "1", At(8), null));
+        var tick = await bridge.TickAsync();
+        tick.Import!.Added.Should().Be(1, "odatiy yo'l — tasdiqsiz");
+        tick.EventsAdded.Should().Be(1);
+        _store.State.ImportConfirmed.Should().BeFalse("bayroq kerak bo'lmadi");
+        (await new AgentSettingsModel(_store, _clock).LoadAsync()).NeedsImportConfirmation.Should().BeFalse();
     }
 
     // ---------- Tiklash: terminal → server yuz importi ----------
@@ -581,6 +691,42 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         using var third = new AgentStore(path);
         await third.OpenAsync();
         third.State.ServerId.Should().Be(id);
+        _store = third; // DisposeAsync uchun
+    }
+
+    [Fact]
+    public async Task Agent_db_v2_is_upgraded_to_v3_keeping_cache_and_cursor()
+    {
+        await _store.UpsertEmployeesAsync(_server.Employees);
+        await _store.UpdateStateAsync(s => s.TerminalLastSerial = 42);
+        _store.Dispose();
+        SqliteConnection.ClearAllPools();
+        var path = Path.Combine(_root, "agent.db");
+        await using (var raw = new SqliteConnection($"Data Source={path}"))
+        {
+            await raw.OpenAsync();
+            await using var cmd = raw.CreateCommand();
+            cmd.CommandText = "ALTER TABLE State DROP COLUMN InitialLookBackDays; ALTER TABLE State DROP COLUMN ImportConfirmed; UPDATE State SET SchemaVersion = 2;";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        SqliteConnection.ClearAllPools();
+
+        using var again = new AgentStore(path);
+        await again.OpenAsync();
+        again.State.SchemaVersion.Should().Be(3);
+        again.State.InitialLookBackDays.Should().Be(30, "yangi ustun standart qiymat bilan");
+        again.State.ImportConfirmed.Should().BeFalse();
+        again.State.TerminalLastSerial.Should().Be(42, "kursor saqlandi");
+        (await again.GetEmployeesAsync()).Should().HaveCount(2, "kesh saqlandi");
+        SecretProtector.Unprotect(again.State.ApiKey).Should().Be("agent-key");
+
+        await again.UpdateStateAsync(s => { s.InitialLookBackDays = 0; s.ImportConfirmed = true; });
+        again.Dispose();
+        SqliteConnection.ClearAllPools();
+        using var third = new AgentStore(path);
+        await third.OpenAsync();
+        third.State.InitialLookBackDays.Should().Be(0);
+        third.State.ImportConfirmed.Should().BeTrue();
         _store = third; // DisposeAsync uchun
     }
 

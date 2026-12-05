@@ -12,8 +12,15 @@ namespace Oylik.Data.Agent;
 /// <summary>Bitta qator (Id=1): sozlamalar + kursorlar.</summary>
 public sealed class AgentState
 {
-    /// <summary>2 — 6.1: <see cref="ServerId"/> ustuni (ALTER TABLE bilan qo'shiladi, kesh tozalanmaydi).</summary>
-    public const int CurrentSchemaVersion = 2;
+    /// <summary>
+    /// 2 — 6.1: <see cref="ServerId"/> ustuni; 3 — Bosqich 8 §0: <see cref="InitialLookBackDays"/>, <see cref="ImportConfirmed"/>
+    /// (hammasi ALTER TABLE bilan qo'shiladi, kesh va kursorlar tozalanmaydi).
+    /// </summary>
+    public const int CurrentSchemaVersion = 3;
+
+    /// <summary>«Dastlabki import: N kun» standart qiymati va chegarasi (Sozlamalar → Terminal).</summary>
+    public const int DefaultInitialLookBackDays = 30;
+    public const int MaxInitialLookBackDays = 90;
 
     public int Id { get; set; } = 1;
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
@@ -41,6 +48,16 @@ public sealed class AgentState
     public string? TerminalSerial { get; set; }
     /// <summary>Terminaldan o'qilgan oxirgi voqea SerialNo (kursor).</summary>
     public long TerminalLastSerial { get; set; }
+    /// <summary>
+    /// Bosqich 8 §0.3: kursor 0 bo'lgan birinchi pollda terminal tarixidan shuncha kun orqaga import (0–90, standart 30);
+    /// 0 — hech narsa import qilinmaydi, kursor terminalning joriy oxirgi SerialNo'siga qo'yiladi (faqat hozirdan).
+    /// </summary>
+    public int InitialLookBackDays { get; set; } = DefaultInitialLookBackDays;
+    /// <summary>
+    /// Bosqich 8 §0.2: serverdan xodimlar 0 bo'lsa («Kompyuter ID to'g'rimi?») terminaldan xodim/voqea importi foydalanuvchi
+    /// Sozlamalarda «Davom et» bosmaguncha boshlanmaydi — bosilgach true; boshqa o'rnatmaga ulanishda qaytadan false.
+    /// </summary>
+    public bool ImportConfirmed { get; set; }
 
     // Kursorlar / vaqtlar
     /// <summary>Xodimlar pull kursori (server UpdatedAt, shu jumladan).</summary>
@@ -83,7 +100,7 @@ public sealed class AgentEmployee
 /// <summary>Terminaldan yozilgan davomat voqeasi: serverga jo'natish navbati (outbox) + Keldi/Ketdi almashinuvi tarixi.</summary>
 public sealed class AgentEvent
 {
-    /// <summary>Deterministik: hik:{terminal seriya}:{voqea SerialNo} — server takrorni rad etadi.</summary>
+    /// <summary>Deterministik (<see cref="AgentAttendance.EventId"/>: eski desktop importi bilan bir xil) — server takrorni rad etadi.</summary>
     public Guid Id { get; set; }
     public Guid EmployeeId { get; set; }
     public int TabelNo { get; set; }
@@ -200,9 +217,9 @@ public sealed class AgentStore : IDisposable
                 db.State.Add(state);
                 await db.SaveChangesAsync(ct);
             }
-            else if (state.SchemaVersion == 1)
+            else if (state.SchemaVersion is 1 or 2)
             {
-                // 1 → 2: faqat sozlama ustuni qo'shildi (yuqorida) — kesh va kursorlar qoladi.
+                // 1 → 2 → 3: faqat sozlama ustunlari qo'shildi (yuqorida, standart qiymat bilan) — kesh va kursorlar qoladi.
                 state.SchemaVersion = AgentState.CurrentSchemaVersion;
                 await db.SaveChangesAsync(ct);
             }
@@ -336,6 +353,20 @@ public sealed class AgentStore : IDisposable
             await db.Employees.ExecuteUpdateAsync(s => s.SetProperty(e => e.WrittenSignature, (string?)null).SetProperty(e => e.FaceWrittenAt, (DateTimeOffset?)null), ct);
         }, ct);
 
+    /// <summary>
+    /// Bosqich 8 §0.1: boshqa o'rnatmaga ulanganda xodim keshi (yozuv/yuz belgilari bilan) butunlay tozalanadi — eski o'rnatma
+    /// xodimlari «takroriy tabel» bo'lib qolmasin. Voqealar va terminal kursori tegilmaydi. Qaytaradi: o'chirilgan qatorlar.
+    /// </summary>
+    public Task<int> ClearEmployeesAsync(CancellationToken ct = default) =>
+        RunAsync(db => db.Employees.ExecuteDeleteAsync(ct), ct);
+
+    /// <summary>
+    /// Bosqich 8 §0.1: boshqa o'rnatmaga ulanganda outbox'dagi JO'NATILMAGAN voqealar (eski o'rnatma xodim Id'lari bilan — yangi
+    /// serverda 400 «Noma'lum xodim» bo'lib navbatni tiqib qo'yardi) tashlanadi; jo'natilganlar (almashinuv tarixi) qoladi.
+    /// </summary>
+    public Task<int> DiscardUnsentEventsAsync(CancellationToken ct = default) =>
+        RunAsync(db => db.Events.Where(e => e.SentAt == null).ExecuteDeleteAsync(ct), ct);
+
     // ---------- Voqealar ----------
 
     public Task<List<AgentEvent>> GetUnsentEventsAsync(int limit, CancellationToken ct = default) =>
@@ -411,6 +442,8 @@ public sealed class AgentStore : IDisposable
     private static readonly (string Name, string Ddl)[] StateColumnsAdded =
     [
         ("ServerId", "ALTER TABLE \"State\" ADD COLUMN \"ServerId\" TEXT NULL;"),
+        ("InitialLookBackDays", "ALTER TABLE \"State\" ADD COLUMN \"InitialLookBackDays\" INTEGER NOT NULL DEFAULT 30;"),
+        ("ImportConfirmed", "ALTER TABLE \"State\" ADD COLUMN \"ImportConfirmed\" INTEGER NOT NULL DEFAULT 0;"),
     ];
 
     /// <summary>agent.db migratsiyasiz: yangi sozlama ustunlari yo'q bo'lsa qo'shiladi (eski baza o'qilaveradi, kesh saqlanadi).</summary>

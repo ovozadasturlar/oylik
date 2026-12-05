@@ -23,12 +23,6 @@ public sealed record AgentBridgeOptions
     /// <summary>Har pollda shuncha orqadagi voqealar qayta ko'riladi (kursor bo'yicha filtrlanadi).</summary>
     public TimeSpan EventsLookBack { get; init; } = TimeSpan.FromDays(2);
 
-    /// <summary>
-    /// Tiklash: kursor 0 (yangi agent yoki agent.db yo'qolgan) — birinchi pollda terminal tarixi shuncha orqadan import qilinadi
-    /// (voqea Id deterministik — serverda bor voqealar Duplicate bo'lib qaytadi, takror yozilmaydi).
-    /// </summary>
-    public TimeSpan InitialLookBack { get; init; } = TimeSpan.FromDays(30);
-
     /// <summary>Jo'natilgan voqealar shundan eski bo'lsa tozalanadi (almashinuv uchun oxirgi kunlar yetadi).</summary>
     public TimeSpan EventsRetention { get; init; } = TimeSpan.FromDays(3);
 
@@ -109,6 +103,8 @@ public sealed class AgentBridge(
     /// <summary>Dastlabki import (kursor 0) shu jarayonda bajarildi — terminalda voqea bo'lmasa ham qayta urinmaslik uchun.</summary>
     private bool _initialImported;
     private bool _initialPostponedLogged;
+    /// <summary>Bosqich 8 §0.2: «xodim yo'q — Davom et kutilmoqda» logi bir marta (holat o'zgarsa qaytadan).</summary>
+    private bool _awaitingConfirmLogged;
     private string? _lastReportedError;
     private bool? _lastReportedOnline;
     private string? _syncError;
@@ -350,6 +346,14 @@ public sealed class AgentBridge(
                     var employees = await store.GetEmployeesAsync(ct);
                     // Tiklash: kursor 0 (yangi agent / agent.db yo'qolgan) va shu jarayonda hali dastlabki import bo'lmagan.
                     var initial = s.TerminalLastSerial == 0 && !_initialImported;
+                    // Bosqich 8 §0.2: serverdan xodimlar tortilgan va 0 ta — Kompyuter ID xato bo'lishi mumkin (05.12 hodisasi):
+                    //     terminaldan xodim/voqea importi (3d import, yuzlar, 3c voqealar) «Davom et» tasdig'igacha to'xtaydi —
+                    //     aks holda begona o'rnatmaga xodimlar yaratilib, voqealar kursor bilan tashlab yuboriladi. Xodimi bor
+                    //     o'rnatma (odatiy yo'l) — avvalgidek, tasdiqsiz.
+                    var awaitingConfirm = employees.Count == 0 && s.LastSyncAt is not null && !s.ImportConfirmed;
+                    if (awaitingConfirm && !_awaitingConfirmLogged)
+                        _log("Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi? Terminaldan import Sozlamalarda «Davom et» bosilguncha kutadi");
+                    _awaitingConfirmLogged = awaitingConfirm;
                     // Tiklashda terminalda allaqachon yuzi bor xodimlar — birinchi yozuvda serverdagi yuz ustiga yozilmaydi.
                     var terminalFaced = initial ? FacedTabels(await client.ListUsersAsync(ct)).ToHashSet() : null;
 
@@ -397,7 +401,7 @@ public sealed class AgentBridge(
                         var users = await client.ListUsersAsync(ct);
                         _userCount = users.Count;
                         _facedTabels = FacedTabels(users).Order().ToList();
-                        if (server is not null && serverError is null)
+                        if (server is not null && serverError is null && !awaitingConfirm)
                         {
                             try
                             {
@@ -414,16 +418,32 @@ public sealed class AgentBridge(
                     }
 
                     // 3c. Davomat voqealari: terminal → agent qarori (Keldi/Ketdi) → outbox. Dastlabki import (kursor 0) —
-                    //     InitialLookBack orqadan, faqat server bilan (xodim importi o'tgan bo'lsin); server yo'q — keyingi tick.
-                    if (initial && (server is null || serverError is not null))
+                    //     InitialLookBackDays orqadan, faqat server bilan (xodim importi o'tgan bo'lsin); server yo'q — keyingi tick.
+                    if (awaitingConfirm)
+                    {
+                        // Voqealar ham kutadi: 0 xodim bilan hammasi «noma'lum tabel» bo'lib kursor bilan yo'qolardi.
+                    }
+                    else if (initial && (server is null || serverError is not null))
                     {
                         if (!_initialPostponedLogged)
                             _log("Terminaldan dastlabki import keyinga qoldirildi — server yo'q");
                         _initialPostponedLogged = true;
                     }
+                    else if (initial && s.InitialLookBackDays <= 0)
+                    {
+                        // §0.3: N=0 — tarix olinmaydi: kursor terminalning joriy oxirgi SerialNo'siga (oddiy oyna ichida ko'ringan)
+                        //       qo'yiladi; oynada voqea yo'q bo'lsa kursor 0 qoladi — oddiy pollar ham shu oynadan tashqariga chiqmaydi.
+                        var recent = await client.FetchFaceEventsAsync(now - _options.EventsLookBack, now.AddMinutes(1), 0, ct);
+                        var cursor = recent.Count > 0 ? recent.Max(e => e.SerialNo) : 0;
+                        if (cursor > s.TerminalLastSerial)
+                            await store.AddEventsAsync([], cursor, ct);
+                        _initialImported = true;
+                        _log($"Dastlabki import o'tkazib yuborildi: kursor {cursor}");
+                        _lastPollAt = now;
+                    }
                     else
                     {
-                        var lookBack = initial ? _options.InitialLookBack : _options.EventsLookBack;
+                        var lookBack = initial ? TimeSpan.FromDays(s.InitialLookBackDays) : _options.EventsLookBack;
                         var fetched = await client.FetchFaceEventsAsync(now - lookBack, now.AddMinutes(1), s.TerminalLastSerial, ct);
                         var (byTabel, duplicateTabels) = AgentAttendance.IndexByTabel(employees);
                         foreach (var d in duplicateTabels)

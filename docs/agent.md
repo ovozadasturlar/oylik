@@ -142,12 +142,25 @@ Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, glob
 
 `agent.db` — kesh; yo'qolsa yoki agent boshqa kompyuterga ko'chsa, sozlamalar (JOIN + terminal) qayta kiritiladi, qolgani o'zi tiklanadi:
 
-- **Davomat tarixi.** Kursor 0 (yangi baza) bo'lgan birinchi pollda agent terminaldan oxirgi **30 kun** voqealarini o'qiydi
-  (`AgentBridgeOptions.InitialLookBack`), Keldi/Ketdi qarorini tartib bilan chiqaradi va serverga yuboradi. Voqea Id
-  deterministik (`hik:{terminal seriya}:{voqea SerialNo}`) — serverda allaqachon bor voqealar «takror» deb qaytadi va qayta
+- **Davomat tarixi.** Kursor 0 (yangi baza) bo'lgan birinchi pollda agent terminaldan oxirgi **N kun** voqealarini o'qiydi
+  (Sozlamalar → Terminal → «Dastlabki import: oxirgi necha kun», 0–90, standart 30; `agent.db` `State.InitialLookBackDays`),
+  Keldi/Ketdi qarorini tartib bilan chiqaradi va serverga yuboradi. **N = 0** — tarix olinmaydi: kursor terminalning joriy
+  oxirgi SerialNo'siga qo'yiladi, davomat faqat hozirdan (log: `Dastlabki import o'tkazib yuborildi: kursor N`). Voqea Id
+  deterministik (`hik-event:{DeviceId(seriya)}:{voqea SerialNo}`, DeviceId = `hik-terminal:{seriya}`; eski desktop importi
+  (16.11) bilan bir xil — eski agentdan o'tishda tiklash importi takrorlamaydi) — serverda allaqachon bor voqealar «takror»
+  deb qaytadi va qayta
   yozilmaydi; agent ularni yetkazilgan deb belgilaydi. Tartib: avval terminaldagi serverda yo'q tabellar xodim sifatida
   serverga (import), so'ng voqealar — shunda noma'lum tabel voqealari ham tushadi. Server bo'lmasa (oflayn) dastlabki import
   keyingi pollga qoldiriladi (kursor 0 qoladi). Log: `Terminaldan dastlabki import: N voqea (30 kun)`.
+- **Xodimsiz o'rnatma (Bosqich 8 §0.2).** Serverdan xodimlar **0** bo'lsa (Kompyuter ID xato bo'lishi mumkin — 05.12 hodisasi)
+  Sozlamalar → Server varag'ida va logda «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?»; terminaldan xodim/yuz/voqea
+  importi foydalanuvchi **«Davom et»** bosmaguncha boshlanmaydi (`State.ImportConfirmed`; holat hisoboti va buyruqlar
+  ishlaydi). Xodimi bor o'rnatma — avvalgidek, tasdiqsiz.
+- **Boshqa Kompyuter ID ga qayta ulanish (§0.1).** JOIN boshqa o'rnatmaga bo'lsa xodim keshi (terminalga yozuv va yuz belgilari
+  bilan) tozalanadi — eski o'rnatma xodimlari «takroriy tabel» bo'lib voqealarni to'xtatmasin; outbox'dagi **jo'natilmagan**
+  voqealar tashlanadi (eski xodim Id'lari yangi serverda 400 bo'lib navbatni tiqib qo'yardi); terminal kursori **saqlanadi**
+  (eski voqealar qayta import qilinmaydi), «Davom et» tasdig'i qaytadan so'raladi. O'sha Kompyuter ID ga qayta ulanish — hech
+  narsa tozalanmaydi. Log: `Boshqa o'rnatmaga ulanish: xodim keshi tozalandi (N xodim…), N jo'natilmagan voqea tashlandi`.
 - **Xodimlar.** Serverdan to'liq tortiladi; terminaldagi serverda yo'q tabellar serverga yaratiladi (yuqoridagi import).
 - **Yuzlar.** Har holat oralig'ida (60 s) terminal foydalanuvchilari ro'yxati bilan: terminalda yuzi bor, agent hali yuzini
   yozmagan/tekshirmagan xodim — serverda yuz yo'q bo'lsa terminaldan yuklab serverga qo'yiladi (server mavjud yuz ustiga

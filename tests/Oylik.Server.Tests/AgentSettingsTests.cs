@@ -209,6 +209,71 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         counting.Hosts.Should().Contain("192.0.2.6").And.NotContain("192.0.2.5");
     }
 
+    /// <summary>
+    /// Bosqich 8 §0.1 (05.12 hodisasi): agent boshqa Kompyuter ID ga qayta ulansa — eski o'rnatma xodimlari keshda qolib «takroriy
+    /// tabel» bo'lmasin: kesh (yozuv/yuz belgilari bilan) tozalanadi, terminal kursori saqlanadi (eski voqealar qayta import
+    /// qilinmaydi). O'sha Kompyuter ID ga qayta ulanish — hech narsa tozalanmaydi. Xodimsiz o'rnatma — Sozlamalarda ogohlantirish.
+    /// </summary>
+    [Fact]
+    public async Task Rejoin_to_another_installation_clears_employee_cache_but_keeps_terminal_cursor()
+    {
+        var (mainA, installationA) = await _server.RegisterAsync("Zavod A");
+        await TestServer.PutEmployeesAsync(mainA, TestServer.Employee("Олим ака") with { TabelNo = "1" });
+        var (mainB, installationB) = await _server.RegisterAsync("Zavod B");
+        var url = _http.BaseAddress!.ToString();
+        var log = new List<string>();
+        var model = Model(log);
+        await model.LoadAsync();
+
+        (await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA))).Ok.Should().BeTrue();
+        (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false)).Ok.Should().BeTrue();
+        _terminal.Events.Add((7, "1", _server.Clock.GetUtcNow().AddMinutes(-10)));
+        using (var bridge = Bridge())
+        {
+            var tick = await bridge.TickAsync();
+            tick.ServerError.Should().BeNull();
+            tick.EmployeesWritten.Should().Be(1);
+            tick.EventsSent.Should().Be(1);
+        }
+        (await _store.GetEmployeesAsync()).Should().ContainSingle().Which.WrittenSignature.Should().NotBeNull("A xodimi keshda, terminalga yozilgan");
+        _store.State.TerminalLastSerial.Should().Be(7);
+        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeFalse("A da xodim bor");
+        // Outbox'da hali jo'natilmagan voqea (server oflayn paytida yozilgan deylik) — A xodimi Id'si bilan.
+        var olimId = (await _store.GetEmployeesAsync()).Single().Id;
+        var unsent = new AgentEvent { Id = Guid.NewGuid(), EmployeeId = olimId, TabelNo = 1, Type = AttendanceType.Out, OccurredAt = _server.Clock.GetUtcNow(), TerminalSerialNo = 8, CreatedAt = _server.Clock.GetUtcNow() };
+        await _store.AddEventsAsync([unsent], 8);
+        (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle();
+
+        // O'sha o'rnatmaga qayta ulanish (yangi kod) — kesh, outbox va kursor tegilmaydi.
+        (await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA))).Ok.Should().BeTrue();
+        (await _store.GetEmployeesAsync()).Should().ContainSingle();
+        (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle("jo'natilmagan voqea qoladi — o'sha o'rnatma");
+        _store.State.TerminalLastSerial.Should().Be(8);
+        log.Should().NotContain(l => l.Contains("keshi tozalandi"));
+
+        // Boshqa o'rnatma (B, xodimsiz) — kesh tozalanadi, kursor qoladi.
+        (await model.JoinAsync(null, url, installationB.ToString(), await JoinCodeAsync(mainB, installationB))).Ok.Should().BeTrue();
+        _store.State.InstallationId.Should().Be(installationB);
+        (await _store.GetEmployeesAsync()).Should().BeEmpty("A xodimlari B da «takroriy tabel» bo'lmasin");
+        (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty("A xodim Id'li voqea B serveriga ketmaydi (400 → outbox tiqilib qolardi)");
+        (await _store.CountEventsSinceAsync(DateTimeOffset.MinValue)).Should().Be(1, "jo'natilgan voqea (almashinuv tarixi) qoladi");
+        _store.State.TerminalLastSerial.Should().Be(8, "eski voqealar qayta import qilinmaydi");
+        _store.State.ImportConfirmed.Should().BeFalse();
+        log.Should().ContainSingle(l => l.Contains("keshi tozalandi") && l.Contains("1 jo'natilmagan voqea tashlandi"));
+
+        // B da xodim 0 → sikl xodimlarni tortadi (0), terminal importi kutadi; Sozlamalar ogohlantiradi.
+        _terminal.Users["1"] = ("Олим ака", true);
+        using (var bridge = Bridge())
+        {
+            var tick = await bridge.TickAsync();
+            tick.ServerError.Should().BeNull();
+            tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
+            tick.Import.Should().BeNull("«Davom et» kutilmoqda");
+        }
+        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeTrue();
+        (await mainB.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Should().BeEmpty("B ga terminal xodimi yaratilmadi");
+    }
+
     [Fact]
     public async Task Join_reports_unreachable_server()
     {

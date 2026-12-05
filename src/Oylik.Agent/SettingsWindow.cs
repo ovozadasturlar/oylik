@@ -16,6 +16,8 @@ namespace Oylik.Agent;
 /// ulanish — JOIN; yangi ro'yxatdan o'tish agentda yo'q) va Terminal (manzil, parol, ☑ o'qilsin, ☑ tasdiq → Tekshirish/Saqlash).
 /// Mantiq — <see cref="AgentSettingsModel"/> (UI'siz, testlanadi); bu oyna faqat maydonlar va matnlar. Har saqlashdan keyin
 /// <paramref name="saved"/> chaqiriladi — worker darhol tick qiladi, agent yangi sozlama bilan ishlaydi.
+/// Bosqich 8 §0: Server varag'ida «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?» ogohlantirishi + «Davom et» (terminaldan
+/// import tasdig'i); Terminal varag'ida «Dastlabki import: N kun» (0–90, standart 30; 0 — faqat hozirdan).
 /// Ekran: oyna ish maydonidan (taskbar'siz, DPI hisobga olingan) baland bo'lmaydi — maydonlar scroll ichida, tugmalar
 /// (Ulanish / Manzillarni saqlash / Tekshirish / Saqlash / Yopish) va natija xabari pastdagi doimiy panelda; yuklangach ish
 /// maydoni markazida (1366×768 da ham «Ulanish» ko'rinadi — mijoz noutbuki).
@@ -39,12 +41,21 @@ public sealed class SettingsWindow : Window
     /// <summary>JOIN'siz manzil to'g'rilash — faqat ulangan agentda yoqiq.</summary>
     private readonly Button _saveUrls = new() { IsEnabled = false };
     private readonly TextBlock _serverMessage = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    /// <summary>§0.2: xodimsiz o'rnatma ogohlantirishi va «Davom et» — faqat <see cref="AgentSettingsSnapshot.NeedsImportConfirmation"/> da.</summary>
+    private readonly TextBlock _emptyWarning = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, IsVisible = false };
+    private readonly Button _continueImport = new() { IsVisible = false };
 
     // Terminal
     private readonly TextBox _terminalUrl = new() { Watermark = "192.168.1.2" };
     private readonly TextBox _terminalPassword = new() { PasswordChar = '•' };
     private readonly CheckBox _terminalEnabled = new();
     private readonly CheckBox _terminalConfirm = new();
+    /// <summary>§0.3: «Dastlabki import: N kun» (0–90).</summary>
+    private readonly NumericUpDown _lookBack = new()
+    {
+        Minimum = 0, Maximum = AgentState.MaxInitialLookBackDays, Increment = 1, FormatString = "0", ClipValueToMinMax = true,
+        Value = AgentState.DefaultInitialLookBackDays, Width = 140, HorizontalAlignment = HorizontalAlignment.Left,
+    };
     private readonly Button _test = new();
     private readonly Button _save = new();
     private readonly TextBlock _terminalMessage = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
@@ -83,6 +94,7 @@ public sealed class SettingsWindow : Window
         _saveUrls.Click += async (_, _) => await GuardAsync(SaveServerUrlsAsync);
         _test.Click += async (_, _) => await GuardAsync(TestTerminalAsync);
         _save.Click += async (_, _) => await GuardAsync(SaveTerminalAsync);
+        _continueImport.Click += async (_, _) => await GuardAsync(ConfirmImportAsync);
         _close.Click += (_, _) => Close();
         Opened += async (_, _) => await GuardAsync(LoadAsync);
 
@@ -90,6 +102,7 @@ public sealed class SettingsWindow : Window
         _body.Children.Add(_loading);
         _serverActions.Children.Add(_join);
         _serverActions.Children.Add(_saveUrls);
+        _serverActions.Children.Add(_continueImport);
         _terminalActions.Children.Add(_test);
         _terminalActions.Children.Add(_save);
         var actions = new DockPanel();
@@ -198,6 +211,8 @@ public sealed class SettingsWindow : Window
         _saveUrls.Content = Strings.SaveServerAddresses;
         _test.Content = Strings.TerminalTest;
         _save.Content = Strings.TerminalSave;
+        _continueImport.Content = Strings.AgentContinueImport;
+        _emptyWarning.Text = Strings.AgentNoEmployeesWarning;
         _close.Content = Strings.AgentStatusClose;
         _terminalEnabled.Content = new TextBlock { Text = Strings.TerminalEnabledLabel, TextWrapping = TextWrapping.Wrap };
         _terminalConfirm.Content = new TextBlock { Text = Strings.TerminalRequireConfirmLabel, TextWrapping = TextWrapping.Wrap };
@@ -206,6 +221,7 @@ public sealed class SettingsWindow : Window
         tabs.Items.Add(Section(Strings.AgentTabServer, Strings.AgentSettingsServerSection,
             Hint(Strings.AgentSettingsServerHint),
             _serverState,
+            _emptyWarning,
             Field(Strings.LocalServerUrl, _localUrl),
             Field(Strings.GlobalServerUrl, _globalUrl),
             Field(Strings.JoinInstallationIdLabel, _mainId),
@@ -218,7 +234,9 @@ public sealed class SettingsWindow : Window
             Field(Strings.TerminalPasswordLabel, _terminalPassword),
             Hint(Strings.AgentTerminalPasswordKept),
             _terminalEnabled,
-            _terminalConfirm));
+            _terminalConfirm,
+            Field(Strings.AgentInitialLookBackLabel, _lookBack),
+            Hint(Strings.AgentInitialLookBackHint)));
         // Server ulangan bo'lsa odatda terminal sozlanadi — o'sha varaq ochiq.
         tabs.SelectedIndex = _model.Current is { ServerConfigured: true, ApiKeyUnreadable: false } ? 1 : 0;
         tabs.SelectionChanged += (_, _) => ShowActionsFor(tabs.SelectedIndex);
@@ -272,10 +290,33 @@ public sealed class SettingsWindow : Window
             : s.ServerConfigured ? Strings.AgentServerJoined(s.InstallationId.ToString())
             : Strings.AgentServerNotJoined;
         _saveUrls.IsEnabled = s.ServerConfigured; // hali JOIN qilinmagan — avval ulanish
+        _emptyWarning.IsVisible = _continueImport.IsVisible = s.NeedsImportConfirmation;
         _terminalUrl.Text = s.TerminalUrl ?? "";
         _terminalPassword.Text = s.TerminalHasPassword ? PasswordPlaceholder : "";
         _terminalEnabled.IsChecked = s.TerminalEnabled;
         _terminalConfirm.IsChecked = s.TerminalRequireConfirm;
+        _lookBack.Value = s.InitialLookBackDays;
+    }
+
+    /// <summary>§0.3: maydon qiymati (bo'sh — standart 30).</summary>
+    private int EnteredLookBackDays() => (int)Math.Round((double)(_lookBack.Value ?? AgentState.DefaultInitialLookBackDays));
+
+    /// <summary>§0.2: «Davom et» — xodimsiz o'rnatmada ham terminaldan import boshlansin.</summary>
+    private async Task ConfirmImportAsync()
+    {
+        SetBusy(true);
+        try
+        {
+            await _model.ConfirmImportAsync();
+            _serverMessage.Text = Strings.AgentImportContinued;
+            if (_model.Current is { } s)
+                Apply(s);
+            _saved();
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     /// <summary>Parol maydoni o'zgarmagan (yulduzchalar) yoki bo'sh — null: model bazadagisini ishlatadi.</summary>
@@ -430,7 +471,7 @@ public sealed class SettingsWindow : Window
         try
         {
             var r = await _model.SaveTerminalAsync(_terminalUrl.Text, EnteredPassword(),
-                _terminalEnabled.IsChecked == true, _terminalConfirm.IsChecked == true);
+                _terminalEnabled.IsChecked == true, _terminalConfirm.IsChecked == true, initialLookBackDays: EnteredLookBackDays());
             _terminalMessage.Text = TerminalText(r, ok: $"{Strings.TerminalSaved} {Strings.AgentSettingsSaved}");
             if (r.Ok)
             {
@@ -450,6 +491,7 @@ public sealed class SettingsWindow : Window
         AgentTerminalOutcome.Ok => ok,
         AgentTerminalOutcome.UrlRequired => Strings.TerminalUrlRequired,
         AgentTerminalOutcome.PasswordRequired => Strings.TerminalPasswordRequired,
+        AgentTerminalOutcome.LookBackInvalid => Strings.AgentInitialLookBackInvalid,
         _ => r.Error ?? "",
     };
 
@@ -457,6 +499,7 @@ public sealed class SettingsWindow : Window
     {
         _join.IsEnabled = !busy;
         _saveUrls.IsEnabled = !busy && _model.Current is { ServerConfigured: true };
+        _continueImport.IsEnabled = !busy;
         _test.IsEnabled = !busy;
         _save.IsEnabled = !busy;
     }

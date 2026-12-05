@@ -616,6 +616,19 @@ public static partial class Strings
     public static string AgentTerminalPasswordKept => L("Saqlangan parol o'zgarmaydi (bo'sh qoldirilsa)", "Сохранённый пароль не меняется (если оставить пустым)");
     public static string AgentTerminalBusy => L("Terminal bilan bog'lanilmoqda…", "Связь с терминалом…");
     public static string AgentSettingsSaved => L("Saqlandi — agent yangi sozlama bilan ishlayapti.", "Сохранено — агент работает с новыми настройками.");
+    // Bosqich 8 §0: xodimsiz o'rnatma ogohlantirishi («Davom et»), «Dastlabki import: N kun»
+    public static string AgentNoEmployeesWarning => L(
+        "Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi? Terminaldan xodim va voqea importi «Davom et» bosilguncha boshlanmaydi.",
+        "В этой установке нет сотрудников — верен ли ID компьютера? Импорт сотрудников и событий с терминала не начнётся, пока не нажато «Продолжить».");
+    public static string AgentContinueImport => L("Davom et", "Продолжить");
+    public static string AgentImportContinued => L(
+        "Import davom etadi — agent terminaldagi xodim va voqealarni shu o'rnatmaga yozadi.",
+        "Импорт продолжается — агент запишет сотрудников и события с терминала в эту установку.");
+    public static string AgentInitialLookBackLabel => L("Dastlabki import: oxirgi necha kun (0–90; 0 — faqat hozirdan)", "Первичный импорт: за сколько дней (0–90; 0 — только с этого момента)");
+    public static string AgentInitialLookBackHint => L(
+        "Agent birinchi ulanganda (yoki bazasi yo'qolganda) terminal tarixidan shuncha kun orqaga voqealar olinadi. 0 — eski voqealar olinmaydi, davomat faqat hozirdan boshlab yoziladi.",
+        "При первом подключении агента (или потере его базы) события берутся из истории терминала за столько дней назад. 0 — старые события не берутся, посещаемость пишется только с этого момента.");
+    public static string AgentInitialLookBackInvalid => L("Dastlabki import kunlari 0 dan 90 gacha bo'lsin.", "Дни первичного импорта — от 0 до 90.");
 
     /// <summary>`Server: ulangan · lokal · oxirgi 10:41 · Qorovul-1 (10:40)`</summary>
     public static string ServerStatus(Oylik.Data.Sync.ServerRoute route, DateTimeOffset? lastSync, string? device, DateTimeOffset? deviceSeen)

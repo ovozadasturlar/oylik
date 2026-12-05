@@ -74,6 +74,8 @@ public enum AgentTerminalOutcome
     PasswordRequired,
     /// <summary>Terminal javob bermadi yoki parol xato — <see cref="AgentTerminalResult.Error"/> da sabab.</summary>
     Failed,
+    /// <summary>«Dastlabki import: N kun» 0–<see cref="AgentState.MaxInitialLookBackDays"/> oralig'ida emas.</summary>
+    LookBackInvalid,
 }
 
 public sealed record AgentTerminalResult(AgentTerminalOutcome Outcome, TerminalInfo? Info = null, string? Error = null)
@@ -83,6 +85,9 @@ public sealed record AgentTerminalResult(AgentTerminalOutcome Outcome, TerminalI
 
 /// <summary>Sozlamalar oynasi uchun agent.db dagi joriy holat (sir yo'q: parol/kalit faqat «bor/yo'q»).</summary>
 /// <param name="ApiKeyUnreadable">Kalit bor, lekin shu foydalanuvchi hisobi ocha olmaydi (boshqa hisob shifrlagan).</param>
+/// <param name="InitialLookBackDays">Bosqich 8 §0.3: «Dastlabki import: N kun» (0 — faqat hozirdan).</param>
+/// <param name="EmployeesSynced">Serverdan xodimlar kamida bir marta muvaffaqiyatli tortilgan (LastSyncAt bor).</param>
+/// <param name="ImportConfirmed">Bosqich 8 §0.2: 0 xodimli o'rnatmada terminal importi «Davom et» bilan tasdiqlangan.</param>
 public sealed record AgentSettingsSnapshot(
     string? LocalServerUrl,
     string? GlobalServerUrl,
@@ -95,7 +100,17 @@ public sealed record AgentSettingsSnapshot(
     bool TerminalRequireConfirm,
     int Employees,
     string Language,
-    Guid? ServerId = null);
+    Guid? ServerId = null,
+    int InitialLookBackDays = AgentState.DefaultInitialLookBackDays,
+    bool EmployeesSynced = false,
+    bool ImportConfirmed = false)
+{
+    /// <summary>
+    /// Bosqich 8 §0.2: ulangan, serverdan xodimlar tortilgan va 0 ta — «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?»;
+    /// terminaldan import «Davom et» (<see cref="AgentSettingsModel.ConfirmImportAsync"/>) bosilguncha kutadi.
+    /// </summary>
+    public bool NeedsImportConfirmation => ServerConfigured && !ApiKeyUnreadable && EmployeesSynced && Employees == 0 && !ImportConfirmed;
+}
 
 /// <summary>
 /// Bosqich 5 (reja #2 → zanjir): agentning o'z sozlamalari — desktop shart emas, baza <see cref="AgentStore"/> (agent.db).
@@ -149,7 +164,24 @@ public sealed class AgentSettingsModel(
             s.TerminalEnabled, s.TerminalRequireConfirm,
             employees,
             s.Language,
-            s.ServerId);
+            s.ServerId,
+            s.InitialLookBackDays,
+            EmployeesSynced: s.LastSyncAt is not null,
+            ImportConfirmed: s.ImportConfirmed);
+    }
+
+    /// <summary>
+    /// Bosqich 8 §0.2: foydalanuvchi «Davom et» bosdi — 0 xodimli o'rnatmada ham terminaldan xodim/voqea importi boshlansin
+    /// (agent.db da bayroq; boshqa o'rnatmaga ulanishda qaytadan so'raladi). Sikl <see cref="AgentStore.StateChanged"/> bilan uyg'onadi.
+    /// </summary>
+    public async Task ConfirmImportAsync(CancellationToken ct = default)
+    {
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        await store.UpdateStateAsync(s => s.ImportConfirmed = true, ct);
+        Current = await SnapshotAsync(ct);
+        _log("Xodimsiz o'rnatmada terminaldan import tasdiqlandi («Davom et»)");
+        Saved?.Invoke();
     }
 
     // ---------- 6.1: server kimligi (ikki manzil bitta server), LAN qidiruvi ----------
@@ -252,7 +284,11 @@ public sealed class AgentSettingsModel(
 
     /// <summary>
     /// Asosiy kompyuterdagi o'rnatmaga Agent kaliti bilan ulanadi: server manzil(lar)i, asosiy Kompyuter ID va 6 xonali kod →
-    /// o'z API kaliti (shifrlab saqlanadi). Kursorlar boshidan. Xatolar natijada (otilmaydi).
+    /// o'z API kaliti (shifrlab saqlanadi). Xodimlar pull kursori boshidan. Xatolar natijada (otilmaydi).
+    /// Bosqich 8 §0.1: BOSHQA Kompyuter ID ga ulansa — xodim keshi va terminal yozuv/yuz belgilari tozalanadi (eski o'rnatma
+    /// xodimlari «takroriy tabel» bo'lmasin) va outbox'dagi jo'natilmagan voqealar (eski xodim Id'lari) tashlanadi, import tasdig'i
+    /// qaytadan; terminal kursori SAQLANADI (eski voqealar qayta import qilinmaydi). O'sha Kompyuter ID ga qayta ulanish — hech narsa
+    /// tozalanmaydi.
     /// </summary>
     /// <param name="switchConfirmed">6.1: foydalanuvchi boshqa serverga o'tishni tasdiqladi (avvalgi natija DifferentServer).</param>
     public async Task<AgentJoinResult> JoinAsync(string? localUrl, string? globalUrl, string? installationId, string? code, CancellationToken ct = default,
@@ -289,6 +325,14 @@ public sealed class AgentSettingsModel(
             }
             var res = await HttpAgentServer.JoinAsAgentAsync(local, global, mainId, joinCode, name, _clock, serverHttp, ct, knownServerId: identity.ServerId);
             var protectedKey = SecretProtector.Protect(res.ApiKey);
+            var otherInstallation = store.State.InstallationId is { } previous && previous != res.InstallationId;
+            if (otherInstallation)
+            {
+                // Avval kesh (StateChanged'dan oldin — sikl uyg'onganda kesh allaqachon toza); kursor TerminalLastSerial tegilmaydi.
+                var removed = await store.ClearEmployeesAsync(ct);
+                var discarded = await store.DiscardUnsentEventsAsync(ct); // eski xodim Id'li voqealar yangi serverga ketmasin (400 → outbox tiqilib qolardi)
+                _log($"Boshqa o'rnatmaga ulanish: xodim keshi tozalandi ({removed} xodim, yozuv/yuz belgilari bilan), {discarded} jo'natilmagan voqea tashlandi; terminal kursori saqlandi");
+            }
             await store.UpdateStateAsync(s =>
             {
                 s.LocalServerUrl = local;
@@ -301,6 +345,8 @@ public sealed class AgentSettingsModel(
                 s.EmployeesSyncedAt = null;
                 s.LastSyncAt = null;
                 s.LastStatusReportAt = null;
+                if (otherInstallation)
+                    s.ImportConfirmed = false; // yangi o'rnatmada xodim 0 bo'lsa — qaytadan «Davom et»
             }, ct);
             var found = local is null ? await DiscoverLocalAsync(identity.ServerId, identity.LanPort, ct) : null;
             Current = await SnapshotAsync(ct);
@@ -420,10 +466,14 @@ public sealed class AgentSettingsModel(
     /// <summary>
     /// Terminal sozlamasini saqlaydi (parol shifrlangan). Yoqilganda: rejim (Kelish/Ketish tugmalari) o'rnatiladi, seriya
     /// eslab qolinadi. Kursorga tegilmaydi — 0 bo'lsa agent sikli birinchi pollda terminal tarixini import qiladi
-    /// (<see cref="AgentBridgeOptions.InitialLookBack"/>; tiklash).
+    /// (<see cref="AgentState.InitialLookBackDays"/> kun; tiklash).
     /// </summary>
-    public async Task<AgentTerminalResult> SaveTerminalAsync(string? url, string? password, bool enabled, bool requireConfirm, CancellationToken ct = default)
+    /// <param name="initialLookBackDays">Bosqich 8 §0.3: «Dastlabki import: N kun» (0–90; 0 — faqat hozirdan); null — o'zgarmaydi.</param>
+    public async Task<AgentTerminalResult> SaveTerminalAsync(string? url, string? password, bool enabled, bool requireConfirm, CancellationToken ct = default,
+        int? initialLookBackDays = null)
     {
+        if (initialLookBackDays is < 0 or > AgentState.MaxInitialLookBackDays)
+            return new(AgentTerminalOutcome.LookBackInvalid);
         var p = await PrepareTerminalAsync(url, password, ct);
         if (p.Outcome != AgentTerminalOutcome.Ok)
             return new(p.Outcome);
@@ -450,11 +500,13 @@ public sealed class AgentSettingsModel(
             s.TerminalPassword = protectedPass;
             s.TerminalEnabled = enabled;
             s.TerminalRequireConfirm = requireConfirm;
+            if (initialLookBackDays is { } days)
+                s.InitialLookBackDays = days;
             if (!string.IsNullOrWhiteSpace(info?.SerialNumber))
                 s.TerminalSerial = info!.SerialNumber;
         }, ct);
         Current = await SnapshotAsync(ct);
-        _log($"Terminal sozlamasi saqlandi: {(enabled ? "yoqilgan" : "o'chiq")}");
+        _log($"Terminal sozlamasi saqlandi: {(enabled ? "yoqilgan" : "o'chiq")}, dastlabki import {store.State.InitialLookBackDays} kun");
         Saved?.Invoke();
         return new(AgentTerminalOutcome.Ok, info);
     }
