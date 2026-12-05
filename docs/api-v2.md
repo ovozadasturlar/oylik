@@ -37,16 +37,16 @@ server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/inst
 
 | Metod | Yo'l | Rol | Vazifa |
 |---|---|---|---|
-| GET | `/api/v2/periods` → `[{id, year, month, status, closedAt, rowVersion}]` | hamma | oylar |
+| GET | `/api/v2/periods` → `[{id, year, month, status, closedAt, rowVersion}]` | Admin, Buxgalter, Rahbar (Qorovul — 403, maoshsiz) | oylar |
 | POST | `/api/v2/periods` `{year, month}` | Buxgalter | yangi oy (ochiq oy bo'lsa `PERIOD_OPEN_EXISTS`; qatorlar faol xodimlardan) |
-| POST | `/api/v2/periods/{id}/close` · `/reopen` | Admin | R8 qarz zanjiri serverda; `Tasdiqlash kerak` bo'lsa `{warnings}` + `force` |
-| GET | `/api/v2/periods/{id}` → `PayrollPageDto` | hamma | jadval: qatorlar (xodim, oklad, stavka, kun, jami, avans, qoldiq, qarz, davomat maslahati A9, jadvalli soat, nofaol/tarixli belgilari, rowVersion), xulosa, tarmoq filtri uchun `branchId` |
+| POST | `/api/v2/periods/{id}/close` `{force}` · `/reopen` | Admin | R8 qarz zanjiri serverda; tasdiqlanmagan voqea bo'lsa va `force` yo'q → 200 + `warnings` (oy ochiq qoladi); reopen → qayta ochilgan oylar ro'yxati |
+| GET | `/api/v2/periods/{id}` → `PayrollPageDto` | Admin, Buxgalter, Rahbar | jadval: qatorlar (xodim, oklad, stavka, kun, jami, avans, qoldiq, qarz, davomat maslahati A9, jadvalli soat, nofaol/tarixli belgilari, rowVersion), xulosa, tarmoq filtri uchun `branchId` |
 | PATCH | `/api/v2/periods/{id}/lines/{employeeId}` `{daysWorked?, monthlySalary?, dailyRate?, note?, branchId?, rowVersion}` → qator + xulosa | Buxgalter | katak yozish (R2–R4, R7, R11); yopiq oy → `PERIOD_CLOSED` |
 | DELETE | `/api/v2/periods/{id}/lines/{employeeId}` | Buxgalter | oy jadvalidan olib tashlash (kun 0, avans yo'q — `LINE_NOT_EMPTY`) |
 | POST | `/api/v2/periods/{id}/copy-attendance` `{employeeIds?}` | Buxgalter | A9 ko'chirish (kunbay) |
 | GET | `/api/v2/periods/{id}/advances?employeeId=` · POST `{employeeId, date, amount, note}` · DELETE `/api/v2/advances/{id}` | Buxgalter | avanslar (5.3) |
-| GET | `/api/v2/periods/{id}/sheet` → `PaySheetDto` | hamma | vedomost/hisob varaqasi ma'lumoti (5.11) — PDF desktopda yasaladi |
-| GET | `/api/v2/periods/{id}/export` → `ExportDto` | hamma | Excel eksport ma'lumoti (5.8) — fayl desktopda |
+| GET | `/api/v2/periods/{id}/sheet` → `PaySheetDto` | Admin, Buxgalter, Rahbar | vedomost/hisob varaqasi ma'lumoti (5.11) — PDF desktopda yasaladi |
+| GET | `/api/v2/periods/{id}/export` → `ExportDto` | Admin, Buxgalter, Rahbar | Excel eksport ma'lumoti (5.8) — fayl desktopda |
 | POST | `/api/v2/import` `{employees[], lines[]}` | Buxgalter | Excel import (5.7) — fayl desktopda o'qiladi, tuzilma serverga |
 
 ## 4. Xodimlar, tarmoqlar, jadvallar, sozlamalar
