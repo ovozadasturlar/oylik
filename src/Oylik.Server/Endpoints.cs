@@ -8,6 +8,27 @@ public sealed class ServerOptions
 {
     /// <summary>Yangi o'rnatma ro'yxatdan o'tishi uchun kalit. Bo'sh bo'lsa ro'yxatdan o'tish yopiq.</summary>
     public string RegistrationKey { get; set; } = "";
+
+    /// <summary>
+    /// Bosqich 7: eski (v1) desktop sinxroni — xodimlar PUT/GET, voqealar POST/GET desktop kaliti bilan. O'tkazishdan keyin
+    /// <c>false</c> (env <c>Oylik__LegacyDesktopSync=false</c>): desktop kaliti → 426 PROTOCOL_MISMATCH («Dastur yangilansin»);
+    /// telefon va agent o'zgarmaydi.
+    /// </summary>
+    public bool LegacyDesktopSync { get; set; } = true;
+}
+
+/// <summary><see cref="ServerOptions.LegacyDesktopSync"/> o'chiq bo'lsa — desktop kalitiga 426. RequireCaller'dan keyin qo'yiladi.</summary>
+public sealed class LegacyDesktopGate : IEndpointFilter
+{
+    public ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        var options = http.RequestServices.GetRequiredService<IOptions<ServerOptions>>().Value;
+        if (!options.LegacyDesktopSync && Caller.Get(http) is { IsDevice: false, IsAgent: false })
+            return ValueTask.FromResult<object?>(V2.V2Results.Problem(StatusCodes.Status426UpgradeRequired, Contracts.V2.ProblemCodes.ProtocolMismatch,
+                "Dastur yangilansin — server yangi protokolda (v2)."));
+        return next(context);
+    }
 }
 
 /// <summary>Seq qiymatlarini ketma-ket berish uchun yozuvlarni navbatga qo'yadi (SQLite bitta yozuvchi).</summary>
@@ -28,7 +49,7 @@ public static class Endpoints
     {
         app.MapGet(Api.Routes.Health, (TimeProvider clock, ServerInfo info, IOptions<ServerHostOptions> host) =>
             new HealthResponse("ok", clock.GetUtcNow(), typeof(Endpoints).Assembly.GetName().Version?.ToString(3) ?? "0",
-                info.ServerId, host.Value.LanPort));
+                info.ServerId, host.Value.LanPort, Contracts.V2.ApiV2.Protocol));
 
         app.MapPost(Api.Routes.Installations, RegisterInstallation);
         app.MapPost("/api/installations/{id:guid}/pairing-codes", CreatePairingCode).RequireCaller(CallerKind.Desktop);
@@ -39,14 +60,16 @@ public static class Endpoints
         app.MapPost("/api/devices/{id:guid}/deactivate", DeactivateDevice).RequireCaller(CallerKind.Desktop);
 
         // Bosqich 5: agent kaliti — employees GET, PUT (faqat yangi tabel), events POST; qolganlari 403.
-        app.MapPut(Api.Routes.Employees, PutEmployees).RequireCaller(CallerKind.Desktop | CallerKind.Agent);
-        app.MapGet(Api.Routes.Employees, GetEmployees).RequireCaller(CallerKind.Any | CallerKind.Agent);
+        var legacy = new LegacyDesktopGate();
+        app.MapPut(Api.Routes.Employees, PutEmployees).RequireCaller(CallerKind.Desktop | CallerKind.Agent).AddEndpointFilter(legacy);
+        app.MapGet(Api.Routes.Employees, GetEmployees).RequireCaller(CallerKind.Any | CallerKind.Agent).AddEndpointFilter(legacy);
 
-        app.MapPost(Api.Routes.Events, PostEvents).RequireCaller(CallerKind.Any | CallerKind.Agent);
-        app.MapPost("/api/attendance/events/{id:guid}/void", VoidEvent).RequireCaller(CallerKind.Any);
-        app.MapGet(Api.Routes.Events, GetEvents).RequireCaller(CallerKind.Any);
+        app.MapPost(Api.Routes.Events, PostEvents).RequireCaller(CallerKind.Any | CallerKind.Agent).AddEndpointFilter(legacy);
+        app.MapPost("/api/attendance/events/{id:guid}/void", VoidEvent).RequireCaller(CallerKind.Any).AddEndpointFilter(legacy);
+        app.MapGet(Api.Routes.Events, GetEvents).RequireCaller(CallerKind.Any).AddEndpointFilter(legacy);
 
         TerminalEndpoints.Map(app);
+        V2.AuthEndpoints.Map(app);
     }
 
     private static IResult Problem(int status, string title) => Results.Problem(statusCode: status, title: title);
@@ -87,6 +110,8 @@ public static class Endpoints
         }
 
         db.Installations.Add(new Installation { Id = id, Name = req.Name.Trim(), CreatedAt = now });
+        // Bosqich 7: boshlang'ich oylik ma'lumoti (sozlamalar, tarmoqlar, jadval namunalari) va admin hisobi — parol faqat javobda.
+        var adminPassword = V2.InstallationSeed.Add(db, id, req.Name.Trim(), now);
         db.ApiKeys.Add(new ApiKey
         {
             Id = Guid.NewGuid(),
@@ -97,7 +122,7 @@ public static class Endpoints
             CreatedAt = now,
         });
         await db.SaveChangesAsync();
-        return Results.Ok(new RegisterInstallationResponse(id, apiKey));
+        return Results.Ok(new RegisterInstallationResponse(id, apiKey, adminPassword));
     }
 
     // ---------- Ko'p-zavod: ulanish (Bosqich 3) ----------

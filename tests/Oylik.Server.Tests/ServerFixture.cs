@@ -20,7 +20,7 @@ public sealed class FakeClock(DateTimeOffset now) : TimeProvider
 /// Har test uchun alohida server va SQLite fayli (Oylik:Database=sqlite — EnsureCreated, migratsiyasiz).
 /// <paramref name="postgres"/> berilsa — o'sha PostgreSQL'da migratsiyalar bilan (opt-in, <see cref="PostgresTests"/>).
 /// </summary>
-public sealed class TestServer(string? postgres = null) : WebApplicationFactory<Program>
+public sealed class TestServer(string? postgres = null, bool legacyDesktopSync = true) : WebApplicationFactory<Program>
 {
     public const string RegistrationKey = "test-registration-key";
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "oylik-server-tests-" + Guid.NewGuid().ToString("N"));
@@ -43,6 +43,7 @@ public sealed class TestServer(string? postgres = null) : WebApplicationFactory<
             builder.UseSetting("ConnectionStrings:Oylik", postgres);
         }
         builder.UseSetting("Oylik:RegistrationKey", RegistrationKey);
+        builder.UseSetting("Oylik:LegacyDesktopSync", legacyDesktopSync ? "true" : "false");
         builder.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(Clock));
     }
 
@@ -63,6 +64,32 @@ public sealed class TestServer(string? postgres = null) : WebApplicationFactory<
         var client = CreateClient();
         client.DefaultRequestHeaders.Add(Api.ApiKeyHeader, body.ApiKey);
         return (client, body.InstallationId);
+    }
+
+    /// <summary>Bosqich 7: ro'yxatdan o'tish + admin bir martalik paroli; kalitli klient (sessiyasiz).</summary>
+    public async Task<(HttpClient Desktop, Guid InstallationId, string ApiKey, string AdminPassword)> RegisterV2Async(string name = "Korxona")
+    {
+        var id = Guid.NewGuid();
+        var res = await CreateClient().PostAsJsonAsync(Api.Routes.Installations, new RegisterInstallationRequest(name, RegistrationKey, id), Api.Json);
+        res.EnsureSuccessStatusCode();
+        var body = (await res.Content.ReadFromJsonAsync<RegisterInstallationResponse>(Api.Json))!;
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(Api.ApiKeyHeader, body.ApiKey);
+        return (client, body.InstallationId, body.ApiKey, body.AdminPassword!);
+    }
+
+    /// <summary>Bosqich 7: v2 kirish → kalit + sessiya (Bearer) bilan klient.</summary>
+    public async Task<(HttpClient Client, Contracts.V2.LoginResponse Login)> LoginV2Async(string apiKey, string login, string password)
+    {
+        var anonymous = CreateClient();
+        anonymous.DefaultRequestHeaders.Add(Api.ApiKeyHeader, apiKey);
+        var res = await anonymous.PostAsJsonAsync(Contracts.V2.ApiV2.Routes.Login, new Contracts.V2.LoginRequest(login, password, "Test-PC"), Api.Json);
+        res.EnsureSuccessStatusCode();
+        var body = (await res.Content.ReadFromJsonAsync<Contracts.V2.LoginResponse>(Api.Json))!;
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(Api.ApiKeyHeader, apiKey);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.Token);
+        return (client, body);
     }
 
     public async Task<string> PairingCodeAsync(HttpClient desktop, Guid installationId)

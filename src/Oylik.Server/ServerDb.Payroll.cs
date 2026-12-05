@@ -108,9 +108,17 @@ public sealed partial class ServerDb
     public void SetInstallation(object entity, Guid installationId) =>
         Entry(entity).Property(InstallationColumn).CurrentValue = installationId;
 
-    /// <summary>Yozuv versiyasi (409 ROW_CONFLICT uchun) — API'da matn.</summary>
-    public string RowVersionOf(object entity) => Convert.ToString(Entry(entity).Property(RowVersionProperty).CurrentValue,
-        System.Globalization.CultureInfo.InvariantCulture) ?? "0";
+    /// <summary>
+    /// Yozuv versiyasi (409 ROW_CONFLICT uchun) — API'da matn. Soya ustun: yozuv kuzatilayotgan bo'lishi shart
+    /// (AsNoTracking bilan o'qilgan obyektda qiymat yo'q — xato beradi, jim «0» emas).
+    /// </summary>
+    public string RowVersionOf(object entity)
+    {
+        var entry = Entry(entity);
+        if (entry.State == EntityState.Detached)
+            throw new InvalidOperationException($"{entity.GetType().Name}: RowVersion faqat kuzatilayotgan yozuvda (AsNoTracking emas).");
+        return Convert.ToString(entry.Property(RowVersionProperty).CurrentValue, System.Globalization.CultureInfo.InvariantCulture) ?? "0";
+    }
 
     /// <summary>Klient yuborgan versiyani asl qiymat qilib qo'yadi — SaveChanges eskisini topsa DbUpdateConcurrencyException.</summary>
     public bool ExpectRowVersion(object entity, string rowVersion)

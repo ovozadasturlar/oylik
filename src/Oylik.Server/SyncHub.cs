@@ -61,12 +61,12 @@ public static class SyncHubAuth
 /// <summary>Endpointlardan o'rnatma guruhiga turtki. Best-effort: kutilmaydi, xato faqat loglanadi — so'rov buzilmaydi.</summary>
 public sealed class SyncNotifier(IHubContext<SyncHub> hub, ILogger<SyncNotifier> log)
 {
-    public void Nudge(Guid installationId, SyncTopic topic, long? seq = null)
+    public void Nudge(Guid installationId, SyncTopic topic, long? seq = null, Guid? id = null)
     {
         Task send;
         try
         {
-            send = hub.Clients.Group(SyncHub.GroupOf(installationId)).SendAsync(SyncHubMethods.Nudge, new SyncNudge(topic, seq));
+            send = hub.Clients.Group(SyncHub.GroupOf(installationId)).SendAsync(SyncHubMethods.Nudge, new SyncNudge(topic, seq, id));
         }
         catch (Exception ex)
         {
