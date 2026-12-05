@@ -1,0 +1,107 @@
+# API v2 — server-markaziy Oylik (Bosqich 7, B yo'li) — Contracts dizayni
+
+Maqsad: desktop yupqa klient (`docs/reja-server-markaz.md`), hamma ma'lumot serverda, qoidalar (TZ §4) serverda.
+Bu hujjat `src/Oylik.Contracts` uchun manba; DTO o'zgarishi faqat `oy` orqali. Telefon (APK) v1 endpointlarida qoladi.
+
+## 1. Umumiy qoidalar
+
+- Yo'llar `/api/v2/...`. `GET /api/health` → `{status, version, serverId, lanPort, protocol: 2}`; klient `protocol` mos
+  kelmasa ishlamaydi («Dastur yangilansin» / «Server yangilansin»). v1 desktop sinxron yo'llari (`PUT /api/employees`,
+  `GET /api/attendance/events?sinceSeq`) o'tkazishdan keyin desktop kaliti uchun `426 Upgrade Required` (telefon uchun qoladi).
+- Autentifikatsiya: `X-Api-Key` (o'rnatma kaliti — kompyuter) **+** `Authorization: Bearer <sessiya>` (foydalanuvchi).
+  Sessiya `POST /api/v2/auth/login` dan; rol har so'rovda serverda tekshiriladi. Agent — `X-Api-Key` (Kind=Agent), sessiyasiz.
+- Hamma vaqt — ISO 8601 UTC (`timestamptz`), sana — `yyyy-MM-dd`, pul — `long` (so'm), kun — `decimal`.
+- Har o'zgaruvchan yozuvda `rowVersion` (string). `PATCH/PUT` eski `rowVersion` bilan → `409 ROW_CONFLICT` + joriy yozuv.
+- Xatolar — ProblemDetails: `{status, title, code, detail?, current?}`. Kodlar: `NO_PERMISSION`, `PERIOD_CLOSED`,
+  `PERIOD_OPEN_EXISTS`, `ROW_CONFLICT`, `VALIDATION`, `NOT_FOUND`, `PROTOCOL_MISMATCH`, `SESSION_EXPIRED`,
+  `EMPLOYEE_HAS_HISTORY`, `LINE_NOT_EMPTY`, `TERMINAL_OWNED`.
+- Realtime: SignalR `/hub/sync` (mavjud), yangi mavzular: `Payroll(periodId)`, `Employees`, `Events`, `Schedules`,
+  `Settings`, `Users`, `Terminals`, `Audit`. Har yozuvdan keyin server `Nudge`, klient faqat kerakli sahifani qayta so'raydi.
+- Sahifalash faqat katta ro'yxatlarda (`audit`, `events`): `?after=<cursor>&limit=500`.
+
+## 2. Kirish, hisoblar, rollar
+
+| Metod | Yo'l | Kim | Vazifa |
+|---|---|---|---|
+| POST | `/api/v2/auth/login` `{login, password}` → `{token, expiresAt, user:{id, login, name, role}}` | kalit | sessiya (12 soat, uzaytiriladi) |
+| POST | `/api/v2/auth/logout` | sessiya | sessiyani yopish |
+| GET | `/api/v2/users` · POST · PATCH `/{id}` `{name?, role?, isActive?, rowVersion}` | Admin | hisoblar |
+| POST | `/api/v2/users/{id}/password` `{newPassword}` | Admin / o'zi | parol |
+| GET | `/api/v2/sessions` · DELETE `/{id}` | Admin | faol sessiyalar, bekor qilish |
+
+Rollar (mavjud): **Admin** (hammasi, oy yopish/qayta ochish, hisoblar, terminal buyruqlari), **Buxgalter** (oylik, xodimlar,
+davomat tuzatish), **Rahbar** (faqat ko'rish), **Qorovul** (faqat Davomat → Bugun, voqea qo'shish yo'q). Birinchi o'rnatmada
+server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/installations` javobida bir martalik parol).
+
+## 3. Oylik (TZ §3.2–3.4, §4.1, §5.2–5.5)
+
+| Metod | Yo'l | Rol | Vazifa |
+|---|---|---|---|
+| GET | `/api/v2/periods` → `[{id, year, month, status, closedAt, rowVersion}]` | hamma | oylar |
+| POST | `/api/v2/periods` `{year, month}` | Buxgalter | yangi oy (ochiq oy bo'lsa `PERIOD_OPEN_EXISTS`; qatorlar faol xodimlardan) |
+| POST | `/api/v2/periods/{id}/close` · `/reopen` | Admin | R8 qarz zanjiri serverda; `Tasdiqlash kerak` bo'lsa `{warnings}` + `force` |
+| GET | `/api/v2/periods/{id}` → `PayrollPageDto` | hamma | jadval: qatorlar (xodim, oklad, stavka, kun, jami, avans, qoldiq, qarz, davomat maslahati A9, jadvalli soat, nofaol/tarixli belgilari, rowVersion), xulosa, tarmoq filtri uchun `branchId` |
+| PATCH | `/api/v2/periods/{id}/lines/{employeeId}` `{daysWorked?, monthlySalary?, dailyRate?, note?, branchId?, rowVersion}` → qator + xulosa | Buxgalter | katak yozish (R2–R4, R7, R11); yopiq oy → `PERIOD_CLOSED` |
+| DELETE | `/api/v2/periods/{id}/lines/{employeeId}` | Buxgalter | oy jadvalidan olib tashlash (kun 0, avans yo'q — `LINE_NOT_EMPTY`) |
+| POST | `/api/v2/periods/{id}/copy-attendance` `{employeeIds?}` | Buxgalter | A9 ko'chirish (kunbay) |
+| GET | `/api/v2/periods/{id}/advances?employeeId=` · POST `{employeeId, date, amount, note}` · DELETE `/api/v2/advances/{id}` | Buxgalter | avanslar (5.3) |
+| GET | `/api/v2/periods/{id}/sheet` → `PaySheetDto` | hamma | vedomost/hisob varaqasi ma'lumoti (5.11) — PDF desktopda yasaladi |
+| GET | `/api/v2/periods/{id}/export` → `ExportDto` | hamma | Excel eksport ma'lumoti (5.8) — fayl desktopda |
+| POST | `/api/v2/import` `{employees[], lines[]}` | Buxgalter | Excel import (5.7) — fayl desktopda o'qiladi, tuzilma serverga |
+
+## 4. Xodimlar, tarmoqlar, jadvallar, sozlamalar
+
+| Metod | Yo'l | Rol | Vazifa |
+|---|---|---|---|
+| GET | `/api/v2/employees?includeInactive=` · POST · PATCH `/{id}` · DELETE `/{id}` | Buxgalter | 3.1, 5.4 (tarixli xodim o'chmaydi — `EMPLOYEE_HAS_HISTORY`, nofaol qilinadi); tabel diapazoni serverda |
+| GET | `/api/v2/employees/{id}/face` · PUT (jpeg) · DELETE | Buxgalter | yuz (server → agent → terminallar) |
+| GET/POST/PATCH | `/api/v2/branches` | Buxgalter | 3.9 |
+| GET/POST/PATCH/DELETE | `/api/v2/schedules` | Buxgalter | 5.10, H1–H3 |
+| PUT | `/api/v2/employees/{id}/schedule` `{scheduleId?, fromDate, firstWorkDay?}` | Buxgalter | biriktirish (H9) |
+| PUT/DELETE | `/api/v2/employees/{id}/days/{date}` `{kind: off\|shift\|excused, paid?, start?, durationMin?, note?}` | Buxgalter | dam / boshqa smena / sababli kun (H8, 8) |
+| GET/PUT | `/api/v2/settings` `{companyName, daysInMonth, hoursPerDay, policy:{graceMinutes, overtime:{mode, coefficient?, hourlyRate?}}, quickEntry, rowVersion}` | Admin | 5.6 (ko'rinish lokal) |
+
+## 5. Davomat (TZ §3.7, §4.2, §8)
+
+| Metod | Yo'l | Rol | Vazifa |
+|---|---|---|---|
+| GET | `/api/v2/attendance?year=&month=&employeeId=` → `AttendanceMonthDto` | hamma | kunlar jadvali (A1–A8 natijasi serverda), kun tafsiloti uchun voqealar, manba nomi (eshik), belgilar |
+| GET | `/api/v2/attendance/today` → `TodayDto` | hamma | Bugun paneli (Ichkarida/Ketdi/Kechikmoqda/Kelmagan, H12) |
+| GET | `/api/v2/attendance/pending` | Buxgalter | Tasdiqlash kerak (OpenNoOut/OrphanOut) |
+| POST | `/api/v2/attendance/events` `{employeeId, type, occurredAt, note}` | Buxgalter | qo'lda voqea (A11, audit) |
+| POST | `/api/v2/attendance/events/{id}/void` `{reason}` | Buxgalter | bekor qilish (A11) |
+| GET | `/api/v2/audit?from=&to=&employeeId=&after=` | Admin, Buxgalter | 5.9 |
+
+Telefon (v1, o'zgarmaydi): `POST /api/devices/pair`, `GET /api/employees`, `POST /api/attendance/events`, `…/void`,
+`GET /api/attendance/events?sinceSeq`. Telefon tokeni v2 ning birorta yo'liga kirolmaydi (test).
+
+## 6. Terminallar va agent (Bosqich 8, `docs/reja-agent-kopterminal.md`)
+
+| Metod | Yo'l | Kim | Vazifa |
+|---|---|---|---|
+| PUT | `/api/v2/terminals` `[{serial, name, mode, enabled, model?, firmware?, lastIp?}]` | agent | ro'yxat nusxasi (yozuvchi faqat agent); boshqa agent egalik qilgan seriya → `TERMINAL_OWNED` |
+| POST | `/api/v2/terminals/status` `[{serial, online, lastSeenAt, lastError?, usersCount, facesCount, clockDriftSec, deviceId}]` | agent | holat (DeviceId'ni agent beradi) |
+| GET | `/api/v2/terminals` | desktop | faqat o'qish (nom, rejim, holat) |
+| POST | `/api/v2/terminal/taps` `[{terminalSerial, serialNo, occurredAt, employeeNo, buttonStatus?, faceOk}]` → `{accepted, duplicate, unknown}` | agent | xom tanish → server qarori (rejim) → voqea; idempotent `(installation, serial, serialNo, occurredAt)` |
+| GET | `/api/v2/terminal/commands?pending` · POST `/{id}/result` | agent | buyruqlar (faqat `UploadFace` desktopdan; `PushAll` agent o'zi) |
+| POST | `/api/v2/terminal/commands` `{type: UploadFace, employeeId}` | Buxgalter | rasm yuklash tarqatish |
+| GET | `/api/v2/employees?updatedSince=` | agent | xodimlar (tabel + ism + faol) — mavjud |
+
+## 7. Ko'chirish va boshqaruv
+
+| Metod | Yo'l | Kim | Vazifa |
+|---|---|---|---|
+| POST | `/api/v2/admin/import-legacy` (JSON: `Oylik.exe --export-legacy <oylik.db>` chiqishi) → `{tables:{name, rows}, sums:[{period, total, advance, remainder}]}` | Admin + ro'yxat kaliti, bo'sh o'rnatma | bir martalik ko'chirish; Id'lar saqlanadi |
+| GET | `/api/v2/admin/summary` | Admin | o'rnatma holati: xodim/voqea/oy soni, oxirgi zaxira, agent/terminal holati, sxema versiyasi |
+
+## 8. Desktopda qoladigan narsalar
+
+`%LOCALAPPDATA%\Oylik\server.json` (manzillar — 6.1, o'rnatma kaliti DPAPI), `ui.json` (til, mavzu, oyna, oxirgi tarmoq
+filtri), `logs\`. Sessiya tokeni faqat xotirada. Hech qanday baza/kesh yo'q; «Server yo'q» ekrani; forma xotirada.
+
+## 9. Sinov
+
+- `Oylik.Server.Tests`: har endpoint rol bo'yicha (403), yopiq oy (409 PERIOD_CLOSED), rowVersion (409), R/A/H qoidalari
+  serverda (Core testlari o'zgarmaydi), telefon tokeni v2 ga kirolmaydi, protokol mos kelmasa 426.
+- Uchdan-uchgacha topologiya: 2 desktop + agent (soxta terminal ×2) + telefon → bitta TestServer; eski `oylik.db` →
+  `import-legacy` → sonlar va yig'indilar.
