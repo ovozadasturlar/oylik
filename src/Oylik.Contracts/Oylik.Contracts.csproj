@@ -1,3 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Server ↔ Desktop ↔ Mobile DTO'lari. Tashqi bog'liqliksiz; pul ma'lumoti YO'Q. -->
+  <!-- Server ↔ Desktop ↔ Mobile ↔ Agent DTO'lari. Tashqi bog'liqliksiz. v1 (ildiz): telefon/agent/sinxron — pul ma'lumoti YO'Q;
+       V2 (Bosqich 7, docs/api-v2.md): desktop yupqa klient — oylik ham serverda, telefon tokeni v2 ga kirolmaydi. -->
 </Project>

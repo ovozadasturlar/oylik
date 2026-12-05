@@ -136,7 +136,8 @@ public sealed record EventsPageResponse(IReadOnlyList<ServerEventDto> Events, lo
 /// boshqa ID qaytargan manzil o'lik); <paramref name="LanPort"/> — serverning LAN'dagi porti (compose <c>Server__LanPort</c>) — klient
 /// shu portda /24 ni qidiradi. Eski server ikkalasini qaytarmaydi (null).
 /// </summary>
-public sealed record HealthResponse(string Status, DateTimeOffset ServerTime, string Version, Guid? ServerId = null, int? LanPort = null);
+/// <summary><paramref name="Protocol"/> — Bosqich 7: API v2 protokoli (<see cref="V2.ApiV2.Protocol"/>); null — eski server (v1).</summary>
+public sealed record HealthResponse(string Status, DateTimeOffset ServerTime, string Version, Guid? ServerId = null, int? LanPort = null, int? Protocol = null);
 
 // ---------- Terminal zanjiri (Desktop → Server → Agent → Terminal) — Bosqich 5 ----------
 // Desktop terminalga TO'G'RIDAN-TO'G'RI ulanmaydi: buyruq beradi, server navbatga yozadi (Nudge(Commands)), agent
@@ -236,6 +237,14 @@ public enum SyncTopic
     Commands = 4,
     /// <summary>Bosqich 5: terminal holati yangilandi (agent yozdi — desktop qayta o'qiydi).</summary>
     Terminal = 5,
+    /// <summary>Bosqich 7: oylik (oy/qator/avans) o'zgardi — <see cref="SyncNudge.Id"/> = PeriodId.</summary>
+    Payroll = 6,
+    Schedules = 7,
+    Settings = 8,
+    Users = 9,
+    /// <summary>Bosqich 8: terminallar ro'yxati/holati (agent yozdi).</summary>
+    Terminals = 10,
+    Audit = 11,
 }
 
 /// <summary>
@@ -244,7 +253,7 @@ public enum SyncTopic
 /// SignalR bu yerda yagona aloqa EMAS — tezlashtiruvchi; u yo'q bo'lsa adaptiv polling xuddi shu sinxronni chaqiradi.
 /// Ixtiyoriy <paramref name="Seq"/> — so'nggi voqea kursori (klient allaqachon shundan yangiroq bo'lsa, o'tkazib yuborishi mumkin).
 /// </summary>
-public sealed record SyncNudge(SyncTopic Topic, long? Seq = null);
+public sealed record SyncNudge(SyncTopic Topic, long? Seq = null, Guid? Id = null);
 
 /// <summary>SignalR hub metod nomlari. Hozircha faqat server → klient (nudge); ma'lumot hubда tashilmaydi.</summary>
 public static class SyncHubMethods
