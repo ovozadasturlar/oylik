@@ -300,14 +300,6 @@ public static class AttendanceEndpoints
 
     // ---------- Audit (5.9) ----------
 
-    /// <summary>Audit yozuvining API Id'si: ichki tartib raqami (long) Guid ko'rinishida (oxirgi 8 bayt).</summary>
-    public static Guid AuditId(long id)
-    {
-        Span<byte> bytes = stackalloc byte[16];
-        BitConverter.TryWriteBytes(bytes[8..], id);
-        return new Guid(bytes);
-    }
-
     /// <summary>Eng yangisidan; <c>after</c> — oldingi sahifaning <c>next</c> kursori; <c>limit</c> ≤ 500.</summary>
     private static async Task<IResult> Audit(DateTimeOffset? from, DateTimeOffset? to, Guid? employeeId, string? after, int? limit, HttpContext http, ServerDb db)
     {
@@ -327,7 +319,7 @@ public static class AttendanceEndpoints
             query = query.Where(a => a.Id < cursor);
         }
         var page = await query.OrderByDescending(a => a.Id).Take(take + 1).ToListAsync();
-        var items = page.Take(take).Select(a => new AuditEntryDto(AuditId(a.Id), a.At, a.UserLogin, a.Machine, $"{a.Entity}.{a.Field}", a.EmployeeId,
+        var items = page.Take(take).Select(a => new AuditEntryDto(a.Id, a.At, a.UserLogin, a.Machine, $"{a.Entity}.{a.Field}", a.EmployeeId,
             a.Comment, a.OldValue, a.NewValue)).ToList();
         return Results.Ok(new AuditPageDto(items, page.Count > take ? page[take - 1].Id.ToString(CultureInfo.InvariantCulture) : null));
     }
