@@ -199,7 +199,7 @@ public enum DatabaseProvider
     Sqlite,
 }
 
-public sealed class ServerDb(DbContextOptions<ServerDb> options) : DbContext(options)
+public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbContext(options)
 {
     /// <summary><c>postgres</c> (yoki bo'sh) | <c>sqlite</c>; boshqa qiymat — xato (jim default emas).</summary>
     public static DatabaseProvider ParseProvider(string? value) => value?.Trim().ToLowerInvariant() switch
@@ -317,6 +317,8 @@ public sealed class ServerDb(DbContextOptions<ServerDb> options) : DbContext(opt
         });
 
         b.Entity<EmployeeFace>(e => e.HasKey(x => new { x.InstallationId, x.EmployeeId }));
+
+        ConfigurePayroll(b);
     }
 
     private sealed class UtcTicksConverter() : ValueConverter<DateTimeOffset, long>(
