@@ -225,6 +225,23 @@ public sealed partial class LocalizationTests : IDisposable
             Strings.Domain(new DomainException(error, "LOG", Oct)).Should().NotBe("LOG", $"{error} tarjimasi yo'q");
     }
 
+    /// <summary>PDF fayl nomi har tilda «.pdf» bilan tugaydi — kirill transliteratsiyasi kengaytmaga tegmaydi (avval «.пдф» edi).</summary>
+    [Theory]
+    [MemberData(nameof(Languages))]
+    public void Pdf_file_names_keep_the_pdf_extension(UiLanguage language)
+    {
+        Strings.SetLanguage(language);
+        var month = new MonthKey(2026, 10);
+        string[] names = [Strings.PdfSheetFileName(month, null), Strings.PdfSheetFileName(month, "Bosh ofis"), Strings.PdfFileName(month, "Олим ака", 9)];
+        names.Should().AllSatisfy(n => n.Should().EndWith(".pdf"));
+        names[0].Should().Be(language switch
+        {
+            UiLanguage.UzLatn => "Vedomost 2026-10.pdf",
+            UiLanguage.UzCyrl => "Ведомост 2026-10.pdf",
+            _ => "Ведомость 2026-10.pdf",
+        });
+    }
+
     [Fact]
     public void Schedule_texts_hours_and_rates()
     {

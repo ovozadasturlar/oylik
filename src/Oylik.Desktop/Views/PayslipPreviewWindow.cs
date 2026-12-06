@@ -22,6 +22,10 @@ public sealed class PayslipPreviewWindow : DialogWindow
     private readonly TextBlock _status = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly Button[] _actions;
     private byte[]? _pdf;
+    private readonly TaskCompletionSource<bool> _rendered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Oyna ochilib PDF va sahifa rasmlari tayyor bo'ldi (true) yoki xato (false) — snapshot/test kutadi.</summary>
+    public Task<bool> Rendered => _rendered.Task;
 
     /// <summary>Hujjat tarkibi (testlar uchun): xodim varaqalari va vedomost.</summary>
     public IReadOnlyList<PayslipModel> Slips => _slips;
@@ -99,11 +103,13 @@ public sealed class PayslipPreviewWindow : DialogWindow
             _status.Text = "";
             foreach (var b in _actions)
                 b.IsEnabled = true;
+            _rendered.TrySetResult(true);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "PDF");
             _status.Text = Strings.PdfFailed(ex.Message);
+            _rendered.TrySetResult(false);
         }
     }
 
@@ -147,7 +153,13 @@ public sealed class PayslipPreviewWindow : DialogWindow
         });
         if (file?.TryGetLocalPath() is not { } path)
             return;
-        await File.WriteAllBytesAsync(path, _pdf!);
+        await SaveToAsync(path);
+    }
+
+    /// <summary>«PDF saqlash» — tanlangan yo'lga (oynadagi bilan aynan bir xil bayt; snapshot ham shu yo'ldan).</summary>
+    public async Task SaveToAsync(string path)
+    {
+        await File.WriteAllBytesAsync(path, _pdf ?? throw new InvalidOperationException("PDF hali tayyor emas."));
         _status.Text = Strings.PdfSaved(path);
     }
 

@@ -778,9 +778,10 @@ public static partial class Strings
         ? F($"{HoursMinutes(row.WorkedMinutes)} s", $"{HoursMinutes(row.WorkedMinutes)} ч")
         : F($"{NumberText.Days(row.DaysWorked)} kun", $"{NumberText.Days(row.DaysWorked)} дн.");
     public static string PdfFileName(MonthKey month, string name, int tabelNo) => $"OY-{month.Year:0000}-{month.Month:00}-{tabelNo:0000} {name}.pdf";
-    public static string PdfSheetFileName(MonthKey month, string? branch) => branch is null
-        ? F($"Vedomost {month.Year:0000}-{month.Month:00}.pdf", $"Ведомость {month.Year:0000}-{month.Month:00}.pdf")
-        : F($"Vedomost {month.Year:0000}-{month.Month:00} - {branch}.pdf", $"Ведомость {month.Year:0000}-{month.Month:00} - {branch}.pdf");
+    /// <summary>Kengaytma tarjimadan tashqarida: kirillda «.pdf» → «.пдф» bo'lib qolardi (fayl PDF sifatida ochilmasdi).</summary>
+    public static string PdfSheetFileName(MonthKey month, string? branch) => (branch is null
+        ? F($"Vedomost {month.Year:0000}-{month.Month:00}", $"Ведомость {month.Year:0000}-{month.Month:00}")
+        : F($"Vedomost {month.Year:0000}-{month.Month:00} - {branch}", $"Ведомость {month.Year:0000}-{month.Month:00} - {branch}")) + ".pdf";
 
     // Oldindan ko'rish oynasi
     public static string PrintAction => L("Chop etish", "Печать");

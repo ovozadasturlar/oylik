@@ -40,6 +40,17 @@
     <EmbeddedResource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 
+  <!--
+    QuestPDF paketi (buildTransitive) o'zining Lato shriftini (QuestPDF.Fonts.Lato.br) chiqish papkasiga qo'yadi — single-file'ga
+    kirmaydi va exe yonida qoladi. Biz uni ishlatmaymiz (PDF shriftlari yuqorida, exe ichida; UseSystemFonts=false) — publish'ga
+    kirmasin: mijozga faqat Oylik.exe. Exe yolg'iz turganda PDF — snapshot (V2-Pdf-*.pdf) bilan tekshirilgan.
+  -->
+  <Target Name="ExcludeQuestPdfDefaultFont" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'QuestPDF.Fonts.Lato.br'" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <ProjectReference Include="..\Oylik.Contracts\Oylik.Contracts.csproj" />
     <!-- B2.8: yupqa klient — faqat server API (Client); lokal baza qatlami, EF Core va SQLite yo'q (ArchitectureTests). -->

@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Oylik.Client;
+using Oylik.Core.Domain;
 using Oylik.Desktop.Resources;
 using Oylik.Desktop.V2;
 using Serilog;
@@ -138,6 +139,8 @@ public partial class App
                 await Task.WhenAny(shell.FirstLoadAsync(item.Page), Task.Delay(TimeSpan.FromSeconds(15)));
                 await Task.Delay(400);
                 Render(window, Path.Combine(folder, $"V2-{item.Page}.png"));
+                if (shell.CurrentPage is PayrollPageViewModel payroll && payroll.Rows.Count > 0)
+                    await SnapshotPdfsAsync(window, payroll, folder);
             }
             shell.ShowMissing("Connection refused (192.0.2.10:5000)");
             shell.RetryText = Strings.ServerRetryIn(5);
@@ -145,5 +148,38 @@ public partial class App
             Render(window, Path.Combine(folder, "V2-ServerMissing-over-workspace.png"));
         }
         desktop.Shutdown();
+    }
+
+    /// <summary>
+    /// TZ 5.11 snapshot: hisob varaqasi (birinchi qator) va vedomost — haqiqiy oldindan ko'rish oynasi (PDF + sahifa rasmlari,
+    /// shriftlar exe ichidan) → «PDF saqlash» yo'li bilan <c>V2-&lt;fayl&gt;.pdf</c> va oyna PNG. Publish qilingan exe yolg'iz
+    /// turganda ham PDF yasalishini tekshirish uchun (QuestPDF'ning Lato fayli publish'ga kirmaydi).
+    /// </summary>
+    private static async Task SnapshotPdfsAsync(Window owner, PayrollPageViewModel payroll, string folder)
+    {
+        var previous = payroll.PdfViewer;
+        var index = 0;
+        payroll.PdfViewer = async (title, slips, sheet, fileName) =>
+        {
+            var preview = new Views.PayslipPreviewWindow(title, slips, sheet, new MonthKey(payroll.Period!.Year, payroll.Period.Month), fileName);
+            preview.Show(owner);
+            var ok = await Task.WhenAny(preview.Rendered, Task.Delay(TimeSpan.FromSeconds(30))) == preview.Rendered && await preview.Rendered;
+            await Task.Delay(300);
+            index++;
+            Render(preview, Path.Combine(folder, $"V2-Pdf-{index}.png"));
+            if (ok)
+                await preview.SaveToAsync(Path.Combine(folder, $"V2-Pdf-{index}-{fileName}"));
+            Log.Information("Snapshot PDF {Index}: {File} {Result}", index, fileName, ok ? "saqlandi" : "XATO");
+            preview.Close();
+        };
+        try
+        {
+            await payroll.ShowPayslipAsync(payroll.Rows[0]);
+            await payroll.ShowSheetAsync();
+        }
+        finally
+        {
+            payroll.PdfViewer = previous;
+        }
     }
 }
