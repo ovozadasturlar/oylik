@@ -92,6 +92,7 @@ public sealed class V2AuditTests : IAsyncLifetime
         advance.Dto.Action.Should().StartWith("Advance.");
         advance.What.Should().Be($"{Strings.AuditEntityV2("Advance")} · {Strings.AuditField("Amount")}");
         advance.Change.Should().Contain("→").And.Contain("300");
+        advance.Details.Split(Environment.NewLine).Should().Equal(advance.What, advance.Change, advance.Comment); // kesilgan ustunlar — ToolTip'da to'liq
         page.Items.Should().Contain(r => r.Employee == "Олим ака");
 
         Strings.SetLanguage(UiLanguage.Ru);

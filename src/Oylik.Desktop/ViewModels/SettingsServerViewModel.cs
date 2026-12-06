@@ -311,6 +311,54 @@ public sealed partial class SettingsViewModel
         ServerMessage = Main.Sync.IsConnected ? null : Main.Sync.LastError;
     }
 
+    /// <summary>
+    /// B2.7: «Yangi rejimga o'tish» — faqat server v2 protokolida (health.Protocol); tasdiq (standart «Yo'q»): eski baza serverga
+    /// ko'chirilganiga ishonch (import-legacy). So'ng baza yopiladi va <c>backups\pre-v2-…</c> ga ko'chadi, server.json yoziladi, dastur qayta ochiladi.
+    /// </summary>
+    [RelayCommand]
+    private async Task SwitchToV2Async()
+    {
+        ServerMessage = null;
+        var settings = Main.Service.Settings;
+        if (!V2Switch.CanSwitch(settings) || Main.Sync.Connection is not { } connection)
+        {
+            ServerMessage = Main.Sync.NotConfiguredText;
+            return;
+        }
+        HealthResponse health;
+        try
+        {
+            health = await connection.RunAsync(c => c.HealthAsync());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ServerException or ServerIdentityException or JsonException)
+        {
+            ServerMessage = Strings.ServerUnreachable(ex.Message);
+            return;
+        }
+        if (health.Protocol != Oylik.Contracts.V2.ApiV2.Protocol)
+        {
+            ServerMessage = Strings.V2NotSupported;
+            return;
+        }
+        if (!await Main.Dialogs.ConfirmAsync(Strings.ConfirmSwitchToV2, Strings.SwitchToV2, defaultNo: true))
+            return;
+
+        var json = V2Switch.ServerJson(settings, health.ServerId, Environment.MachineName);
+        Main.Sync.Stop();
+        Main.Service.Dispose();
+        try
+        {
+            var folder = V2Switch.Apply(Main.Paths, json, DateTimeOffset.Now);
+            Log.Information("v2 ga o'tildi: eski baza {Folder}", folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, "v2 ga o'tish: baza ko'chmadi");
+            await Main.Dialogs.MessageAsync(Strings.SwitchToV2, Strings.SwitchToV2Failed(ex.Message));
+        }
+        Main.Restart?.Invoke(); // muvaffaqiyat — v2 qobiq; xato — eski qobiq o'z bazasi bilan
+    }
+
     [RelayCommand]
     private async Task DisconnectAsync()
     {

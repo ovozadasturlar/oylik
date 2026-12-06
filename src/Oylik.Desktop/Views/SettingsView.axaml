@@ -219,6 +219,9 @@
                     IsVisible="{Binding IsServerConfigured}" />
             <Button Content="{r:T SyncNow}" Command="{Binding SyncNowCommand}" IsVisible="{Binding IsServerConfigured}" />
             <Button Content="{r:T DisconnectServer}" Command="{Binding DisconnectCommand}" IsVisible="{Binding IsServerConfigured}" />
+            <!-- B2.7: v2 (server-markaziy) qobiqqa o'tish -->
+            <Button x:Name="SwitchToV2Button" Content="{r:T SwitchToV2}" Command="{Binding SwitchToV2Command}" IsVisible="{Binding IsServerConfigured}"
+                    ToolTip.Tip="{r:T SwitchToV2Tip}" />
           </WrapPanel>
           <TextBlock Text="{Binding ServerMessage}" TextWrapping="Wrap" FontWeight="SemiBold"
                      IsVisible="{Binding ServerMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

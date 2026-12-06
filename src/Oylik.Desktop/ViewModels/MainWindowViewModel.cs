@@ -258,6 +258,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Mavzuni darhol qo'llash (App beradi).</summary>
     public Action<UiTheme>? ApplyTheme { get; set; }
 
+    /// <summary>B2.7: dasturni qayta ishga tushirish (v2 ga o'tgach) — App beradi; testda soxtasi.</summary>
+    public Action? Restart { get; set; }
+
     /// <summary>`--snapshot` rejimida server bilan sinxronlanmaydi.</summary>
     public bool NoSync { get; set; }
 

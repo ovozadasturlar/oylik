@@ -330,6 +330,23 @@ public static partial class Strings
     public static string ConnectServer => L("Serverga ulash", "Подключить к серверу");
     public static string SyncNow => L("Hozir sinxronlash", "Синхронизировать сейчас");
     public static string DisconnectServer => L("Ulanishni o'chirish", "Отключить");
+    // B2.7: v2 ga o'tish
+    public static string SwitchToV2 => L("Yangi rejimga o'tish", "Перейти в новый режим");
+    public static string SwitchToV2Tip => L(
+        "Ma'lumot faqat serverda saqlanadi, bu kompyuter — yupqa klient. Lokal baza zaxiraga ko'chiriladi.",
+        "Данные хранятся только на сервере, этот компьютер — тонкий клиент. Локальная база переносится в резервную папку.");
+    public static string ConfirmSwitchToV2 => L(
+        "Yangi rejimda dastur faqat server bilan ishlaydi; bu kompyuterdagi baza zaxira papkasiga ko'chiriladi va ochilmaydi.\n\n" +
+        "Eski baza serverga ko'chirilganiga (serverda eski bazadan ko'chirish bajarilganiga) ishonch hosil qiling — aks holda bu yerdagi o'zgarishlar serverda bo'lmaydi.\n\nDavom etilsinmi?",
+        "В новом режиме программа работает только с сервером; база на этом компьютере переносится в резервную папку и больше не открывается.\n\n" +
+        "Убедитесь, что старая база перенесена на сервер (выполнен перенос старой базы), — иначе изменения отсюда на сервере не появятся.\n\nПродолжить?");
+    public static string V2NotSupported => L(
+        "Server yangi rejimni qo'llamaydi — avval serverni yangilang.",
+        "Сервер не поддерживает новый режим — сначала обновите сервер.");
+    public static string SwitchToV2Failed(string error) => F(
+        $"Bazani ko'chirib bo'lmadi — eski rejim davom etadi: {error}",
+        $"Не удалось перенести базу — остаётся старый режим: {error}");
+
     public static string ConfirmDisconnectServer => L(
         "Server bilan ulanish o'chirilsinmi?\n\nLokal davomat ma'lumotlari saqlanib qoladi. Qayta ulash uchun ro'yxatdan o'tish kaliti kerak bo'ladi.",
         "Отключиться от сервера?\n\nЛокальные данные посещаемости сохранятся. Для повторного подключения понадобится ключ регистрации.");

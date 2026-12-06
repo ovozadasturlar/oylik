@@ -57,6 +57,13 @@ public partial class App : Application
             desktop.Exit += (_, _) => main.Dispose();
             main.Theme = theme;
             main.ApplyTheme = ApplyTheme;
+            main.Restart = () =>
+            {
+                // B2.7: yangi jarayon server.json bilan v2 qobiqda ochiladi; bu jarayon yopiladi
+                if (Environment.ProcessPath is { } exe)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false });
+                desktop.Shutdown();
+            };
             main.IsDarkActual = ActualThemeVariant == ThemeVariant.Dark;
             ActualThemeVariantChanged += (_, _) =>
             {
