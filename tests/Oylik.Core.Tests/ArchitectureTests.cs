@@ -251,6 +251,35 @@ public sealed class ArchitectureTests
     }
 
     /// <summary>
+    /// B4: server tasviri (Dockerfile) Server'ning barcha loyiha bog'lanishlarini (tranzitiv) va Directory.Build.props'ni (versiya)
+    /// ko'chiradi — B1 da Core qo'shilganda Dockerfile yangilanmagan, `docker build` kompilyatsiyada yiqilardi.
+    /// </summary>
+    [Fact]
+    public void Server_docker_image_copies_every_project_the_server_builds_from()
+    {
+        var repo = Repo();
+        var projects = new SortedSet<string>(StringComparer.Ordinal);
+        void Walk(string name)
+        {
+            if (!projects.Add(name))
+                return;
+            var csproj = File.ReadAllText(Path.Combine(repo, "src", name, name + ".csproj"));
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(csproj, @"ProjectReference Include=""\.\.[\\/]([\w.]+)[\\/]"))
+                Walk(m.Groups[1].Value);
+        }
+        Walk("Oylik.Server");
+        projects.Should().Contain(["Oylik.Server", "Oylik.Contracts", "Oylik.Core"]);
+
+        var dockerfile = File.ReadAllText(Path.Combine(repo, "src", "Oylik.Server", "Dockerfile"));
+        dockerfile.Should().Contain("COPY Directory.Build.props ./", "versiya (Version) shu yerda");
+        foreach (var p in projects)
+        {
+            dockerfile.Should().Contain($"COPY src/{p}/{p}.csproj src/{p}/", $"{p} restore'dan oldin");
+            dockerfile.Should().Contain($"COPY src/{p}/ src/{p}/", $"{p} manbasi");
+        }
+    }
+
+    /// <summary>
     /// Server terminal/voqea Id formulalarini (<c>MD5("hik-terminal:{seriya}")</c>, <c>hik-event:…</c>) bilmasligi kerak —
     /// Id'larni agent o'zi beradi.
     /// </summary>

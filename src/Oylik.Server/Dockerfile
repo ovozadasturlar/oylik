@@ -2,10 +2,13 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY Directory.Build.props ./
+# Server loyiha bog'lanishlari (Oylik.Server.csproj ProjectReference) bilan bir xil bo'lsin — Core B1 (05.12) dan beri
 COPY src/Oylik.Contracts/Oylik.Contracts.csproj src/Oylik.Contracts/
+COPY src/Oylik.Core/Oylik.Core.csproj src/Oylik.Core/
 COPY src/Oylik.Server/Oylik.Server.csproj src/Oylik.Server/
 RUN dotnet restore src/Oylik.Server/Oylik.Server.csproj
 COPY src/Oylik.Contracts/ src/Oylik.Contracts/
+COPY src/Oylik.Core/ src/Oylik.Core/
 COPY src/Oylik.Server/ src/Oylik.Server/
 RUN dotnet publish src/Oylik.Server/Oylik.Server.csproj -c Release -o /app --no-restore
 
