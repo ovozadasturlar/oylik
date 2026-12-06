@@ -33,6 +33,10 @@ o'z kalitlari bilan ishlashda davom etadi.
    **Ro'yxat kaliti uzunligi** (qiymati ko'rsatilmaydi): server papkasida
    `((Select-String '^OYLIK_REGISTRATION_KEY=' .env).Line.Length - 23)` — **≥ 32** bo'lishi shart; qisqa bo'lsa 0.3.0 ro'yxatni
    yopadi (mavjud o'rnatmalar ishlayveradi). Almashtirish kerak bo'lsa — yangi tasodifiy kalit (`openssl rand -hex 32`), faqat `.env` ga.
+   **`OYLIK_TRUSTED_PROXIES`** — bo'sh qoldiriladi (sukut: `X-Forwarded-For` e'tiborsiz; login/ro'yxat limitlari hamma uchun
+   umumiy, hisob qulfi alohida). Docker shlyuzi yoki keng diapazon YOZILMAYDI — LAN'dan published portga kelgan ulanishlar ham
+   shlyuzdan ko'rinadi, ya'ni har LAN kompyuter IP'ni soxtalashtira oladi. Faqat proksi compose tarmog'idagi konteyner bo'lsa —
+   o'sha konteynerning aniq IP'si.
 2. **Mashq** (mijoz serverida vaqtinchalik konteyner, `docs/server-postgres.md` §5, mijoz bazasi dump'ining NUSXASI bilan; asosiy
    server va baza tegilmaydi):
    1. `docker load -i oylik-server-<sana>.tar` → vaqtinchalik konteyner nusxa bazaga → loglarda migratsiyalar, `/api/health`
