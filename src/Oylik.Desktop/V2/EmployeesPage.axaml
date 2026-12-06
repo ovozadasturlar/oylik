@@ -106,11 +106,13 @@
           <DataGridTemplateColumn Width="84" MinWidth="84" IsReadOnly="True">
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate x:DataType="v2:EmployeeRow">
-                <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,0" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="12,0" VerticalAlignment="Center">
                   <Button Classes="link face" Padding="4" Command="{Binding FaceCommand}" ToolTip.Tip="{Binding FaceTip}">
                     <PathIcon Width="15" Height="15" Foreground="{Binding FaceBrush}"
                               Data="M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z" />
                   </Button>
+                  <Button Classes="link" Content="↺" FontSize="15" Foreground="{DynamicResource ManualBrush}" Command="{Binding ResetDailyCommand}"
+                          IsVisible="{Binding CanResetDaily}" ToolTip.Tip="{r:T ResetToAuto}" />
                   <Button Classes="link" Content="✕" Foreground="{DynamicResource NegativeBrush}" Command="{Binding DeleteCommand}"
                           ToolTip.Tip="{r:T DeleteEmployeeTip}"
                           IsVisible="{Binding $parent[DataGrid].((v2:EmployeesPageViewModel)DataContext).CanEdit}" />

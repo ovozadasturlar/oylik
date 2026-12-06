@@ -18,6 +18,7 @@ public sealed partial class PayrollLineRow : OptimisticRow<PayrollLineDto>
     private static readonly IBrush Ink = Palette.Get("InkBrush");
     private static readonly IBrush Negative = Palette.Get("NegativeBrush");
     private static readonly IBrush NameAbsent = Palette.Get("NameAbsentBrush");
+    private static readonly IBrush Manual = Palette.Get("ManualBrush");
 
     private readonly PayrollPageViewModel _parent;
 
@@ -33,9 +34,10 @@ public sealed partial class PayrollLineRow : OptimisticRow<PayrollLineDto>
     public string SearchKey => Line.FullName;
     public string NameText => Line.FullName;
 
-    /// <summary>Umumiy uslublar (AppStyles: <c>daily</c>) uchun — v2 da qo'lda stavka belgisi serverdan kelmaydi.</summary>
-    public IBrush DailyBrush => Ink;
-    public FontStyle DailyFontStyle => FontStyle.Normal;
+    /// <summary>R1: qo'lda kiritilgan Kunlik — ko'k kursiv (AppStyles: <c>daily</c>); jadvalli qatorda Summa — soatlik stavka.</summary>
+    public bool IsManualDaily => Line.DailyRateIsManual && !IsSchedule;
+    public IBrush DailyBrush => IsManualDaily ? Manual : Ink;
+    public FontStyle DailyFontStyle => IsManualDaily ? FontStyle.Italic : FontStyle.Normal;
     public bool IsSchedule => Line.CalcMode == CalcMode.Schedule;
 
     /// <summary>H12: jadvalli xodim bugun kelmagan — ism katagi bo'yaladi. Belgi yo'q — Transparent (hit-test uchun).</summary>
@@ -71,9 +73,9 @@ public sealed partial class PayrollLineRow : OptimisticRow<PayrollLineDto>
                 _parent.Reject(this, Strings.InvalidNumber);
                 return;
             }
-            if (daily == Line.DailyRate)
+            if (daily == Line.DailyRate && Line.DailyRateIsManual)
                 return;
-            _parent.Save(this, l => l with { DailyRate = daily }, () => new UpdateLineRequest(DailyRate: daily));
+            _parent.Save(this, l => l with { DailyRate = daily, DailyRateIsManual = true }, () => new UpdateLineRequest(DailyRate: daily));
         }
     }
 

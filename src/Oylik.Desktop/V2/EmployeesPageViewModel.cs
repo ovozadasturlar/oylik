@@ -22,6 +22,7 @@ public sealed partial class EmployeeRow : OptimisticRow<EmployeeV2Dto>
     private static readonly IBrush Ink = Palette.Get("InkBrush");
     private static readonly IBrush Faced = Palette.Get("SuccessBrush");
     private static readonly IBrush NoFace = Palette.Get("FaintBrush");
+    private static readonly IBrush Manual = Palette.Get("ManualBrush");
 
     private readonly EmployeesPageViewModel _parent;
 
@@ -61,7 +62,7 @@ public sealed partial class EmployeeRow : OptimisticRow<EmployeeV2Dto>
         }
     }
 
-    /// <summary>R11 qisqa kiritish; R1 + R9 — karta va ochiq oy qatori (server).</summary>
+    /// <summary>R11 qisqa kiritish; karta (keyingi oylar uchun) — ochiq oy qatori Oylik ekranida (R9 qator → karta).</summary>
     public string SalaryText
     {
         get => NumberText.Money(Line.MonthlySalary);
@@ -87,14 +88,24 @@ public sealed partial class EmployeeRow : OptimisticRow<EmployeeV2Dto>
                 _parent.Reject(this, Strings.InvalidNumber);
                 return;
             }
-            if (daily != Line.DailyRate)
-                _parent.Save(this, e => e with { DailyRate = daily }, () => new UpdateEmployeeRequest(DailyRate: daily));
+            if (daily != Line.DailyRate || !Line.DailyRateIsManual)
+                _parent.Save(this, e => e with { DailyRate = daily, DailyRateIsManual = true }, () => new UpdateEmployeeRequest(DailyRate: daily));
         }
     }
 
-    /// <summary>Umumiy uslublar (AppStyles: <c>daily</c>) uchun.</summary>
-    public IBrush DailyBrush => Ink;
-    public FontStyle DailyFontStyle => FontStyle.Normal;
+    /// <summary>R1: qo'lda kiritilgan Kunlik — ko'k kursiv (AppStyles: <c>daily</c>), «↺» bilan avtoga qaytadi.</summary>
+    public bool IsManualDaily => Line.DailyRateIsManual;
+    public IBrush DailyBrush => IsManualDaily ? Manual : Ink;
+    public FontStyle DailyFontStyle => IsManualDaily ? FontStyle.Italic : FontStyle.Normal;
+    public bool CanResetDaily => IsManualDaily && _parent.CanEdit;
+
+    /// <summary>«↺»: Kunlik avtomatik (Oklad ÷ kunlar) — server karta va ochiq oy qatorlarini qayta hisoblaydi (PATCH DailyRate=0).</summary>
+    [RelayCommand]
+    private void ResetDaily()
+    {
+        if (IsManualDaily)
+            _parent.Save(this, e => e with { DailyRateIsManual = false }, () => new UpdateEmployeeRequest(DailyRate: 0));
+    }
 
     public bool IsActive
     {
@@ -122,7 +133,7 @@ public sealed partial class EmployeeRow : OptimisticRow<EmployeeV2Dto>
 
     public IReadOnlyList<string> PayModeChoices => _parent.PayModeChoices;
 
-    /// <summary>Kunbay (0) / Jadval bo'yicha (1) — karta va ochiq oy qatorlari (server).</summary>
+    /// <summary>Kunbay (0) / Jadval bo'yicha (1) — karta va ochiq oy qatorlari (server, H9).</summary>
     public int PayModeIndex
     {
         get => (int)Line.CalcMode;

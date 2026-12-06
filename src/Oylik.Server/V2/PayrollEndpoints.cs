@@ -115,7 +115,9 @@ public static class PayrollEndpoints
             schedule ? line.WorkedMinutes : null,
             schedule ? Domain.PayrollMath.RoundToSum(line.HourlyRate) : null,
             !period.IsClosed && ws.AbsentToday(employee),
-            ws.Db.RowVersionOf(line));
+            ws.Db.RowVersionOf(line),
+            // R1: belgi xodim kartasida; yopiq oy qatori — o'sha paytdagi nusxa, bugungi belgi unga tegishli emas
+            !period.IsClosed && employee.DailyRateIsManual);
     }
 
     public static PayrollSummaryDto SummaryOf(PayrollWorkspace ws, Domain.PayrollPeriod period)

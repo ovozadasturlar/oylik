@@ -69,6 +69,37 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
     private async Task<EventV2Dto> ManualAsync(Guid employeeId, AttendanceType type, DateTimeOffset at, string? note = "qo'lda") =>
         await Ok<EventV2Dto>(await _bux.PostAsJsonAsync(ApiV2.Routes.AttendanceEvents, new CreateManualEventRequest(employeeId, type, at, note), Api.Json));
 
+    /// <summary>R1/R9: qo'lda kunlik belgisi ikkala DTO'da; xodim PATCH DailyRate=0 — karta va ochiq oy qatori avtoga, yopiq oy o'zgarmaydi.</summary>
+    [Fact]
+    public async Task Manual_daily_rate_flag_and_reset_to_auto()
+    {
+        var sep = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 9), Api.Json));
+        var nodir = await CreateAsync("Нодир", salary: 6_000_000);
+        nodir.DailyRateIsManual.Should().BeFalse();
+        var line = (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(sep.Id)))).Lines.Single();
+        var manual = await Ok<LineUpdateResponse>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Line(sep.Id, nodir.Id),
+            new UpdateLineRequest(DailyRate: 250_000, DaysWorked: 10, RowVersion: line.RowVersion), Api.Json));
+        manual.Line.DailyRateIsManual.Should().BeTrue();
+        var card = (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single();
+        (card.DailyRate, card.DailyRateIsManual).Should().Be((250_000L, true));
+
+        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(sep.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
+        var oct = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(oct.Id)))).Lines.Single()
+            .Should().Match<PayrollLineDto>(l => l.DailyRate == 250_000 && l.DailyRateIsManual);
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(sep.Id)))).Lines.Single().DailyRateIsManual
+            .Should().BeFalse("yopiq oy qatori — nusxa, belgi ko'rsatilmaydi");
+
+        card = (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single();
+        var reset = await Ok<EmployeeV2Dto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id),
+            new UpdateEmployeeRequest(DailyRate: 0, RowVersion: card.RowVersion), Api.Json));
+        (reset.DailyRate, reset.DailyRateIsManual).Should().Be((200_000L, false), "6 000 000 ÷ 30");
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(oct.Id)))).Lines.Single()
+            .Should().Match<PayrollLineDto>(l => l.DailyRate == 200_000 && !l.DailyRateIsManual, "ochiq oy qatori ham avtoga");
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(sep.Id)))).Lines.Single().DailyRate
+            .Should().Be(250_000, "yopiq oy o'zgarmaydi");
+    }
+
     [Fact]
     public async Task Employees_get_tabels_join_open_period_and_reach_phones()
     {

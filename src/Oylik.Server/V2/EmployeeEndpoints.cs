@@ -88,7 +88,8 @@ public static class EmployeeEndpoints
         var assignment = ws.ContextFor(e.Id).AssignmentOn(ws.Today);
         return new EmployeeV2Dto(e.Id, e.FullName, TabelText(e.TabelNo), e.Note, e.IsActive, e.BranchId, PayrollEndpoints.ModeOf(e.PayMode),
             e.MonthlySalary, e.DailyRate, assignment?.ScheduleId, assignment?.EffectiveFrom, faces.Contains(e.Id),
-            Domain.PayrollEngine.EmployeeHasHistory(ws.Periods, e.Id, withEvents.Contains(e.Id)), e.UpdatedAt, ws.Db.RowVersionOf(e));
+            Domain.PayrollEngine.EmployeeHasHistory(ws.Periods, e.Id, withEvents.Contains(e.Id)), e.UpdatedAt, ws.Db.RowVersionOf(e),
+            e.DailyRateIsManual);
     }
 
     private static async Task<(HashSet<Guid> Faces, HashSet<Guid> WithEvents)> MarksAsync(PayrollWorkspace ws, IReadOnlyCollection<Guid>? only = null)
@@ -212,9 +213,16 @@ public static class EmployeeEndpoints
             {
                 if (rate == 0 && employee.DailyRateIsManual)
                 {
-                    employee.ResetDailyRateToAuto(ws.Settings.DaysInMonth); // 0 — avtomatik (Oklad ÷ kunlar)
-                    engine.Log("Employee", employee.Id, "DailyRateIsManual", "true", "false");
-                    employee.UpdatedAt = ws.Now;
+                    // 0 — avtomatik (Oklad ÷ kunlar): karta va ochiq oylardagi qatorlar (eski «↺» kabi); yopiq oylar o'zgarmaydi
+                    var open = ws.Periods.Where(p => !p.IsClosed).Select(p => (Period: p, Line: p.FindLine(employee.Id))).Where(x => x.Line is not null).ToList();
+                    if (open.Count == 0)
+                    {
+                        employee.ResetDailyRateToAuto(ws.Settings.DaysInMonth);
+                        engine.Log("Employee", employee.Id, "DailyRateIsManual", "true", "false");
+                        employee.UpdatedAt = ws.Now;
+                    }
+                    foreach (var (period, line) in open)
+                        engine.ResetDailyRate(period, line!, employee);
                 }
                 else if (rate > 0)
                     engine.SetEmployeeDailyRate(employee, rate);

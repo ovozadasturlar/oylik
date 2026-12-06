@@ -294,6 +294,41 @@ public sealed class V2EmployeesTests : IAsyncLifetime
             .Should().ThrowAsync<ApiException>();
     }
 
+    /// <summary>R1: qo'lda Kunlik — ikkala ekranda ko'k kursiv; Xodimlar «↺» — karta va ochiq oy qatori avtoga (Oylik turtki bilan ko'radi).</summary>
+    [AvaloniaFact]
+    public async Task Manual_daily_rate_is_italic_and_resets_to_auto()
+    {
+        await _other.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Бекзод", MonthlySalary: 6_000_000));
+        var days = (await _other.GetAsync<SettingsDto>(ApiV2.Routes.Settings)).DaysInMonth;
+        var auto = Core.Domain.PayrollMath.DailyRate(6_000_000, days);
+        var vm = await PageAsync();
+        var payroll = new PayrollPageViewModel(await ApiAsync("admin", _password, "pc-2"), UserRole.Admin, () => _dialogs);
+        await payroll.LoadAsync();
+        var line = payroll.Rows.Single(r => r.Name == "Бекзод");
+        line.IsManualDaily.Should().BeFalse();
+        line.DailyFontStyle.Should().Be(FontStyle.Normal);
+
+        line.DailyText = "250000";
+        line.IsManualDaily.Should().BeTrue("optimistik");
+        await payroll.WhenSavedAsync();
+        line.IsManualDaily.Should().BeTrue("server tasdiqladi");
+        line.DailyFontStyle.Should().Be(FontStyle.Italic);
+
+        await vm.OnNudge(new SyncNudge(SyncTopic.Employees));
+        var row = Row(vm, "Бекзод");
+        (row.Line.DailyRate, row.IsManualDaily, row.CanResetDaily).Should().Be((250_000L, true, true));
+        row.DailyFontStyle.Should().Be(FontStyle.Italic);
+
+        row.ResetDailyCommand.Execute(null);
+        row.IsManualDaily.Should().BeFalse("optimistik");
+        await vm.WhenSavedAsync();
+        vm.Error.Should().BeNull();
+        (row.Line.DailyRate, row.IsManualDaily, row.DailyFontStyle).Should().Be((auto, false, FontStyle.Normal));
+
+        await payroll.OnNudge(new SyncNudge(SyncTopic.Employees));
+        (line.Line.DailyRate, line.IsManualDaily).Should().Be((auto, false), "ochiq oy qatori ham avtoga");
+    }
+
     [AvaloniaFact]
     public async Task Rahbar_sees_everything_read_only()
     {
@@ -310,6 +345,7 @@ public sealed class V2EmployeesTests : IAsyncLifetime
         _dialogs.Messages.Should().BeEmpty();
         vm.Error.Should().BeNull("serverga umuman yuborilmadi (NO_PERMISSION xatosi ham yo'q)");
         row.ScheduleText.Should().Be(Strings.ScheduleNone);
+        (row.IsManualDaily, row.CanResetDaily).Should().Be((true, false), "«↺» faqat yozuvchi rolda");
     }
 
     [AvaloniaFact]
@@ -355,7 +391,8 @@ public sealed class V2EmployeesLayoutTests : IDisposable
         var branch = new BranchDto(Guid.NewGuid(), "Bosh ofis (markaziy)", 0, "v");
         var schedule = new ScheduleDto(Guid.NewGuid(), "12 soat 08:00–20:00", ScheduleKind.Weekly, "08:00", 720, 60, [1, 2, 3, 4, 5, 6], 0, 0, true, "v");
         EmployeeV2Dto E(string name, string? note, long salary, long daily, CalcMode mode, Guid? sched, bool active = true, string tabel = "1000999") =>
-            new(Guid.NewGuid(), name, tabel, note, active, branch.Id, mode, salary, daily, sched, null, true, false, DateTimeOffset.UnixEpoch, "v");
+            new(Guid.NewGuid(), name, tabel, note, active, branch.Id, mode, salary, daily, sched, null, true, false, DateTimeOffset.UnixEpoch, "v",
+                DailyRateIsManual: true); // «↺» ham ko'rinadi — amallar ustuni eng keng holatda
         var api = new FakeApi(
         [
             E(longName, longNote, 20_000_000, 1_266_667, CalcMode.Schedule, schedule.Id),

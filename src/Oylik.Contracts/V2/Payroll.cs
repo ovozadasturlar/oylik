@@ -52,7 +52,7 @@ public sealed record PayrollLineDto(
     /// <summary>Jadvalli xodim bugun kelmagan (H12) — Oylik ekranida ism katagi belgisi.</summary>
     bool AbsentToday,
     string RowVersion,
-    /// <summary>R1: kunlik stavka qo'lda berilgan (okladdan hisoblanmagan) — UI ko'k kursiv; 0 yozilsa avtoga qaytadi.</summary>
+    /// <summary>R1: kunlik stavka qo'lda berilgan (okladdan hisoblanmagan) — UI ko'k kursiv; faqat ochiq oyda. Avtoga qaytarish — xodim PATCH DailyRate=0 (qator PATCH 0 = qo'lda 0, R11).</summary>
     bool DailyRateIsManual = false);
 
 public sealed record PayrollSummaryDto(int Employees, long TotalSalary, long TotalAdvance, long TotalRemainder, decimal TotalDays, int ClosedWarnings = 0);
