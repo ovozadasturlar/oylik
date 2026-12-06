@@ -379,6 +379,40 @@ public static partial class Strings
     public static string JoinCopyText(string installationId, string code) => F(
         $"Kompyuter ID: {installationId}\nUlanish kodi: {code}", $"ID компьютера: {installationId}\nКод подключения: {code}");
 
+    // B4: eski bazadan ko'chirish (import-legacy) — Sozlamalar, faqat Admin
+    public static string LegacyImportSection => L("Eski bazadan ko'chirish", "Перенос из старой базы");
+    public static string LegacyImportHint => L(
+        "Bir martalik: eski Oylik bazasining eksport fayli serverga ko'chiriladi — faqat bo'sh o'rnatmaga (oylar, qatorlar, avanslar hali yo'q). Natija eksport yonidagi xulosa fayli bilan avtomatik solishtiriladi.",
+        "Однократно: файл экспорта старой базы Oylik переносится на сервер — только в пустую установку (месяцев, строк и авансов ещё нет). Результат автоматически сверяется с файлом итогов рядом с экспортом.");
+    public static string LegacyImportButton => L("Eksport faylini tanlash…", "Выбрать файл экспорта…");
+    public static string LegacyImportRunning => L("Ko'chirilmoqda…", "Перенос…");
+    public static string ConfirmLegacyImport(string file, DateTimeOffset exportedAt) => F(
+        $"«{file}» ({exportedAt:dd.MM.yyyy HH:mm} da eksport qilingan) serverga ko'chirilsinmi?\n\nBir martalik amal: faqat bo'sh o'rnatmaga. Xodimlar eski bazadagi qiymatlar bilan almashtiriladi, voqealar birlashtiriladi.",
+        $"Перенести «{file}» (экспорт от {exportedAt:dd.MM.yyyy HH:mm}) на сервер?\n\nОднократное действие: только в пустую установку. Сотрудники заменяются значениями из старой базы, отметки объединяются.");
+    public static string LegacyImportTables(string tables) => F($"Ko'chirildi: {tables}", $"Перенесено: {tables}");
+    public static string LegacyImportPeriod(string month, long total, long advance, long remainder) => F(
+        $"{month}: Jami {NumberText.Money(total)} · Avans {NumberText.Money(advance)} · Qoldiq {NumberText.Money(remainder)}",
+        $"{month}: начислено {NumberText.Money(total)} · аванс {NumberText.Money(advance)} · остаток {NumberText.Money(remainder)}");
+    public static string LegacyImportWarnings(int count) => F(
+        $"Ogohlantirishlar: {count} (serverda bor voqealar o'tkazildi va h.k. — Audit'da)",
+        $"Предупреждений: {count} (уже имевшиеся на сервере отметки пропущены и т. п. — в журнале)");
+    public static string LegacyImportMatches => L(
+        "✓ Eksport xulosasi bilan aynan mos: jadval sonlari va har oyning yig'indilari.",
+        "✓ Полностью совпадает с итогами экспорта: число строк в таблицах и суммы каждого месяца.");
+    public static string LegacyImportMismatch(string details) => F(
+        $"✗ Eksport xulosasi bilan FARQ: {details}. To'xtang — ma'lumot tekshirilmaguncha ishlatmang.",
+        $"✗ РАСХОЖДЕНИЕ с итогами экспорта: {details}. Остановитесь — не работайте, пока данные не проверены.");
+    public static string LegacyImportTableDiff(string table, int expected, int actual) => F(
+        $"{table}: eksportda {expected}, serverda {actual}", $"{table}: в экспорте {expected}, на сервере {actual}");
+    public static string LegacyImportNoSummary(string file) => F(
+        $"Xulosa fayli ({file}) topilmadi — natijani eski Oylik bilan qo'lda solishtiring.",
+        $"Файл итогов ({file}) не найден — сверьте результат со старым Oylik вручную.");
+    public static string LegacyImportFileInvalid(string error) => F(
+        $"Eksport fayli o'qilmadi: {error}", $"Не удалось прочитать файл экспорта: {error}");
+    public static string LegacyImportNotEmpty => L(
+        "Bu o'rnatmada allaqachon oylik ma'lumoti bor — eski baza faqat bo'sh o'rnatmaga ko'chiriladi.",
+        "В этой установке уже есть данные зарплаты — старая база переносится только в пустую установку.");
+
     public static string PhonesSection => L("Telefonlar", "Телефоны");
     public static string PhonesHint => L(
         "Qorovul telefonida Oylik ilovasini oching va QR'ni skanerlang (kod 10 daqiqa amal qiladi).",

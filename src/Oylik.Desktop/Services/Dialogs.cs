@@ -16,6 +16,9 @@ public interface IDialogs
     Task<int> ChooseAsync(string title, string message, params string[] options);
     Task<string?> PickOpenExcelAsync();
 
+    /// <summary>B4: eski baza eksport fayli (<c>Oylik.LegacyExport.exe</c> chiqishi, .json). Bekor — null.</summary>
+    Task<string?> PickOpenLegacyExportAsync();
+
     /// <summary>Yuz surati (JPEG/PNG) tanlash — terminalga yuklash uchun. Bekor — null.</summary>
     Task<string?> PickImageAsync();
     Task<string?> PickSaveExcelAsync(string suggestedName);
@@ -191,6 +194,17 @@ public sealed class Dialogs(Func<Window?> owner) : IDialogs
             Title = Strings.ImportTitle,
             AllowMultiple = false,
             FileTypeFilter = [new FilePickerFileType("Excel") { Patterns = ["*.xlsx", "*.xlsm"] }],
+        });
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+    }
+
+    public async Task<string?> PickOpenLegacyExportAsync()
+    {
+        var files = await Owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = Strings.LegacyImportSection,
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("JSON") { Patterns = ["*.json"] }],
         });
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }

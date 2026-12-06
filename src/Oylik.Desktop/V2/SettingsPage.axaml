@@ -230,6 +230,28 @@
         </StackPanel>
       </Border>
 
+      <!-- B4: eski bazadan ko'chirish (import-legacy, bir martalik) -->
+      <Border x:Name="LegacyImportCard" Classes="card" Padding="24">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{r:T LegacyImportSection}" Classes="section" />
+          <TextBlock Text="{r:T LegacyImportHint}" Classes="muted" TextWrapping="Wrap" />
+          <WrapPanel ItemSpacing="12" LineSpacing="8">
+            <Button x:Name="ImportLegacyButton" Content="{r:T LegacyImportButton}" Command="{Binding ImportLegacyCommand}" />
+            <TextBlock Text="{r:T LegacyImportRunning}" Classes="muted" VerticalAlignment="Center" IsVisible="{Binding IsImportingLegacy}" />
+          </WrapPanel>
+          <TextBlock x:Name="LegacyImportErrorText" Text="{Binding LegacyImportError}" Foreground="{DynamicResource NegativeBrush}"
+                     FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding LegacyImportError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock x:Name="LegacyImportOkText" Text="{Binding LegacyImportCheckText}" Foreground="{DynamicResource SuccessBrush}"
+                     FontWeight="SemiBold" TextWrapping="Wrap" IsVisible="{Binding LegacyImportMatches}" />
+          <Border Classes="warn" Padding="14,10" IsVisible="{Binding LegacyImportNeedsAttention}">
+            <TextBlock x:Name="LegacyImportWarnText" Text="{Binding LegacyImportCheckText}" FontWeight="SemiBold" TextWrapping="Wrap" />
+          </Border>
+          <SelectableTextBlock x:Name="LegacyImportResultText" Text="{Binding LegacyImportResult}" TextWrapping="Wrap"
+                               IsVisible="{Binding HasLegacyImportResult}" />
+        </StackPanel>
+      </Border>
+
       <!-- B2.8: ulanish kodi — agent va ikkinchi kompyuter uchun -->
       <Border x:Name="JoinCodeCard" Classes="card" Padding="24" IsVisible="{Binding HasKeyApi}">
         <StackPanel Spacing="10">

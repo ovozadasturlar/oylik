@@ -53,6 +53,8 @@ internal sealed class ScriptedDialogs : IDialogs
 
     public string? OpenExcel { get; set; }
     public Task<string?> PickOpenExcelAsync() => Task.FromResult(OpenExcel);
+    public string? OpenLegacyExport { get; set; }
+    public Task<string?> PickOpenLegacyExportAsync() => Task.FromResult(OpenLegacyExport);
     public Task<string?> PickImageAsync() => Task.FromResult(Image);
 
     public Task ShowImageAsync(string title, byte[] image)
