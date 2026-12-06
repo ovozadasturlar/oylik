@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v2="using:Oylik.Desktop.V2"
+             xmlns:r="using:Oylik.Desktop.Resources"
+             x:Class="Oylik.Desktop.V2.PeriodsPage"
+             x:DataType="v2:PeriodsPageViewModel">
+  <UserControl.Styles>
+    <!-- Manfiy qoldiq — qizil -->
+    <Style Selector="TextBlock.remainder.negative">
+      <Setter Property="Foreground" Value="{DynamicResource NegativeBrush}" />
+    </Style>
+  </UserControl.Styles>
+  <DockPanel Margin="24,20,24,16">
+    <!-- TZ 5.5: [Yangi oy] [Ochish] [Yopish] [Qayta ochish] -->
+    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,16" ItemSpacing="10" LineSpacing="10">
+      <TextBlock Text="{r:T NavPeriods}" Classes="h1" VerticalAlignment="Center" Margin="0,0,16,0" />
+      <Button Name="NewPeriodButton" Content="{Binding NewPeriodText}" Command="{Binding NewPeriodCommand}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+              ToolTip.Tip="{Binding NewPeriodTip}" ToolTip.ShowOnDisabled="True" IsVisible="{Binding CanEdit}" />
+      <Button Content="{r:T OpenPeriod}" Command="{Binding OpenCommand}" />
+      <Button Name="CloseButton" Content="{r:T ClosePeriod}" Command="{Binding CloseCommand}" IsVisible="{Binding CanCloseReopen}"
+              ToolTip.Tip="{Binding CloseTip}" ToolTip.ShowOnDisabled="True" />
+      <Button Content="{r:T ReopenPeriod}" Command="{Binding ReopenCommand}" IsVisible="{Binding CanCloseReopen}" />
+    </WrapPanel>
+
+    <Border DockPanel.Dock="Top" Classes="card" Padding="14,8" Margin="0,0,0,12"
+            IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Classes="link" Content="✕" Command="{Binding DismissErrorCommand}" />
+        <TextBlock Text="{Binding Error}" Foreground="{DynamicResource NegativeBrush}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+      </DockPanel>
+    </Border>
+
+    <!-- R5/R6/R8 izohi -->
+    <Border DockPanel.Dock="Bottom" Classes="warn" Margin="0,16,0,0">
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource WarnText}" LineHeight="20" Text="{r:T PeriodsHint}" />
+    </Border>
+
+    <Border Classes="card" ClipToBounds="True">
+      <DataGrid x:Name="Grid" Classes="periods" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" IsReadOnly="True"
+                AutoGenerateColumns="False" GridLinesVisibility="All" HeadersVisibility="Column" CanUserSortColumns="False"
+                SelectionMode="Single" RowHeight="44" DoubleTapped="OnDoubleTapped">
+        <DataGrid.Columns>
+          <DataGridTextColumn Header="{r:T ColMonth}" Binding="{Binding Month}" Width="*" MinWidth="150" x:DataType="v2:PeriodRowV2" />
+          <DataGridTemplateColumn Header="{r:T ColStatus}" Width="120">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="v2:PeriodRowV2">
+                <Panel Margin="12,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+                  <Border Classes="badge open" IsVisible="{Binding IsOpen}"><TextBlock Text="{Binding Status}" FontSize="12" /></Border>
+                  <Border Classes="badge closed" IsVisible="{Binding IsClosed}"><TextBlock Text="{Binding Status}" FontSize="12" /></Border>
+                </Panel>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="{r:T Employees}" Binding="{Binding Count}" CellStyleClasses="num" Width="124" x:DataType="v2:PeriodRowV2" />
+          <DataGridTextColumn Header="{r:T TotalSum}" Binding="{Binding Total}" CellStyleClasses="num" Width="150" x:DataType="v2:PeriodRowV2" />
+          <DataGridTextColumn Header="{r:T AdvanceSum}" Binding="{Binding Advance}" CellStyleClasses="num" Width="150" x:DataType="v2:PeriodRowV2" />
+          <DataGridTemplateColumn Header="{r:T RemainderSum}" Width="150">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="v2:PeriodRowV2">
+                <TextBlock Text="{Binding Remainder}" Classes="num remainder" Classes.negative="{Binding RemainderNegative}"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="{r:T ColClosedAt}" Binding="{Binding ClosedAt}" Width="160" x:DataType="v2:PeriodRowV2" />
+        </DataGrid.Columns>
+      </DataGrid>
+    </Border>
+  </DockPanel>
+</UserControl>

@@ -26,6 +26,9 @@
     <DataTemplate DataType="v2:AttendancePageViewModel">
       <v2:AttendancePage />
     </DataTemplate>
+    <DataTemplate DataType="v2:PeriodsPageViewModel">
+      <v2:PeriodsPage />
+    </DataTemplate>
     <DataTemplate DataType="v2:TodayPanelViewModel">
       <v2:TodayPage />
     </DataTemplate>

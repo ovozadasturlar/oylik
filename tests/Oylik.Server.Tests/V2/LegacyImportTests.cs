@@ -119,6 +119,9 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
                 .Should().BeEquivalentTo(local.Lines.Select(l => (l.EmployeeId, l.DaysWorked, l.Total, l.AdvanceTotal, l.Remainder)), $"{p.Month}-oy");
             var s = PeriodSummary.Of(local.Lines);
             page.Summary.Should().Match<PayrollSummaryDto>(x => x.TotalSalary == s.Total && x.TotalAdvance == s.AdvanceTotal && x.TotalRemainder == s.Remainder);
+            p.Summary.Should().Match<PayrollSummaryDto>(x => x.Employees == s.EmployeeCount && x.TotalSalary == s.Total && x.TotalAdvance == s.AdvanceTotal
+                                                              && x.TotalRemainder == s.Remainder, $"{p.Month}-oy: ro'yxatdagi xulosa (TZ 5.5)");
+            page.Period.Summary.Should().BeNull("xulosa faqat ro'yxatda");
         }
         var nov = (await admin.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(periods.Single(p => p.Month == 11).Id), Api.Json))!;
         nov.Lines.Should().Contain(l => l.DebtCarried > 0, "R6 qarzi ko'chgan");

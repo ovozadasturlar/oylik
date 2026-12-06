@@ -136,7 +136,7 @@ public static class PayrollEndpoints
 
     private static Task<IResult> ListPeriods(HttpContext http, PayrollWorkspace ws) => RunAsync(http, ws, write: false, _ =>
         Task.FromResult(Results.Ok(ws.Periods.OrderByDescending(p => p.Year).ThenByDescending(p => p.Month)
-            .Select(p => ToDto(ws.Db, p)).ToList())));
+            .Select(p => ToDto(ws.Db, p) with { Summary = SummaryOf(ws, p) }).ToList()))); // TZ 5.5: yopiq — muzlatilgan qatorlardan, ochiq — joriy
 
     /// <summary>R5: ochiq oy bo'lsa — 409 PERIOD_OPEN_EXISTS; qatorlar faol xodimlardan.</summary>
     private static Task<IResult> CreatePeriod(CreatePeriodRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>

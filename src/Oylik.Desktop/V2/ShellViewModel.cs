@@ -349,6 +349,14 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         CurrentPageKind = page;
     }
 
+    /// <summary>Oylar ekranidan [Ochish]: Oylik ekrani shu oy bilan ochiladi.</summary>
+    public void OpenPeriod(Guid periodId)
+    {
+        Navigate(V2Page.Payroll);
+        if (_pages.GetValueOrDefault(V2Page.Payroll) is PayrollPageViewModel payroll)
+            _ = payroll.LoadAsync(periodId);
+    }
+
     /// <summary>Bo'limlar tozalanadi; taymerli (Davomat, Bugun) — to'xtatiladi (chiqishdan keyin serverga so'rov ketmasin).</summary>
     private void DisposePages()
     {
@@ -372,6 +380,10 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
                 var employees = new EmployeesPageViewModel(_api, user.Role, () => Dialogs);
                 _firstLoads[page] = employees.LoadAsync();
                 return employees;
+            case V2Page.Periods when SignedInUser is { } user:
+                var periods = new PeriodsPageViewModel(_api, user.Role, () => Dialogs, OpenPeriod, Navigate);
+                _firstLoads[page] = periods.LoadAsync();
+                return periods;
             case V2Page.Attendance when SignedInUser is { } user:
                 var attendance = new AttendancePageViewModel(_api, user.Role, () => Dialogs);
                 _firstLoads[page] = attendance.LoadAsync();
@@ -396,6 +408,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             _ = employees.OnNudge(nudge);
         if (_pages.GetValueOrDefault(V2Page.Attendance) is AttendancePageViewModel attendance)
             _ = attendance.OnNudge(nudge);
+        if (_pages.GetValueOrDefault(V2Page.Periods) is PeriodsPageViewModel periods)
+            _ = periods.OnNudge(nudge);
         if (_pages.GetValueOrDefault(V2Page.Today) is TodayPanelViewModel today)
             _ = today.OnNudge(nudge);
     }
@@ -500,6 +514,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             p.RefreshTexts();
         foreach (var p in _pages.Values.OfType<TodayPanelViewModel>())
             p.Build();
+        foreach (var p in _pages.Values.OfType<PeriodsPageViewModel>())
+            p.RefreshTexts();
         if (SignedInUser is { } u)
             RoleText = Strings.RoleNameV2(u.Role);
         OnPropertyChanged(nameof(UpdateTitle));

@@ -115,6 +115,7 @@ public abstract class PayrollV2Scenarios : IAsyncLifetime
         page.Lines.Should().HaveCount(57);
         page.Summary.TotalSalary.Should().Be(preview.Rows.Sum(r => PayrollMath.Total(r.DaysWorked, r.DailyRate)));
         page.Summary.TotalAdvance.Should().Be(preview.Rows.Sum(r => r.Advance));
+        period.Summary.Should().Be(page.Summary, "ochiq oy ro'yxatda — joriy xulosa");
         page.Lines.Single(l => l.FullName == "Сардор").DailyRate.Should().Be(266_667);
         page.Lines.Single(l => l.FullName == "Тимур (бух)").Should().Match<PayrollLineDto>(l => l.MonthlySalary == 0 && l.DailyRate == 250_000);
 
