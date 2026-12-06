@@ -20,7 +20,15 @@ public sealed record EmployeeV2Dto(
     DateTimeOffset UpdatedAt,
     string RowVersion,
     /// <summary>R1: kunlik stavka qo'lda berilgan; PATCH DailyRate=0 → avtoga qaytadi.</summary>
-    bool DailyRateIsManual = false);
+    bool DailyRateIsManual = false,
+    /// <summary>H13.7: xodimning o'z ortiqcha ish siyosati; null — Sozlamalardagi umumiy siyosat.</summary>
+    EmployeeOvertimeDto? Overtime = null);
+
+/// <summary>
+/// H13.7: xodim bo'yicha ortiqcha ish. <see cref="OvertimeMode.Coefficient"/> — <paramref name="Coefficient"/> (0 &lt; k ≤ <see cref="ApiV2.MaxOvertimeCoefficient"/>);
+/// <see cref="OvertimeMode.HourlyRate"/> — <paramref name="HourlyRate"/> so'm/soat (0..<see cref="ApiV2.MaxMoney"/>); None — to'lanmaydi.
+/// </summary>
+public sealed record EmployeeOvertimeDto(OvertimeMode Mode, decimal? Coefficient = null, long? HourlyRate = null);
 
 public sealed record CreateEmployeeRequest(
     string FullName,
@@ -41,7 +49,11 @@ public sealed record UpdateEmployeeRequest(
     long? MonthlySalary = null,
     long? DailyRate = null,
     string? TabelNo = null,
-    string RowVersion = "");
+    string RowVersion = "",
+    /// <summary>H13.7: berilsa — xodimning o'z siyosati o'rnatiladi.</summary>
+    EmployeeOvertimeDto? Overtime = null,
+    /// <summary>true — xodim siyosati olib tashlanadi (Sozlamalardagi umumiyga qaytadi); <paramref name="Overtime"/> bilan birga berilmaydi.</summary>
+    bool ClearOvertime = false);
 
 public sealed record BranchDto(Guid Id, string Name, int SortOrder, string RowVersion);
 
@@ -92,7 +104,10 @@ public enum DayOverrideKind
     Excused = 2,
 }
 
-public sealed record DayOverrideRequest(DayOverrideKind Kind, bool Paid = false, string? Start = null, int? DurationMinutes = null, string? Note = null);
+/// <summary>
+/// <paramref name="BreakMinutes"/> (Shift) — o'sha kungi tanaffus; null — jadval shablonidagi tanaffus (TZ H13.3), 0 — tanaffussiz.
+/// </summary>
+public sealed record DayOverrideRequest(DayOverrideKind Kind, bool Paid = false, string? Start = null, int? DurationMinutes = null, string? Note = null, int? BreakMinutes = null);
 
 public enum OvertimeMode
 {

@@ -113,3 +113,30 @@ filtri), `logs\`. Sessiya tokeni faqat xotirada. Hech qanday baza/kesh yo'q; «S
   serverda (Core testlari o'zgarmaydi), telefon tokeni v2 ga kirolmaydi, protokol mos kelmasa 426.
 - Uchdan-uchgacha topologiya: 2 desktop + agent (soxta terminal ×2) + telefon → bitta TestServer; eski `oylik.db` →
   `import-legacy` → sonlar va yig'indilar.
+
+## 10. Mustaqil tekshiruvdan keyin (B4, 2026-12-07) — yuqoridagi jadvallardan ustun
+
+Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski klient buzilmaydi):
+
+- **Idempotentlik.** `CreateAdvanceRequest.Id`, `CreateManualEventRequest.Id` — klient Guid'i (dialog ochilganda bir marta;
+  qayta urinishda o'sha). Shu Id bor va maydonlar bir xil → o'sha yozuv qaytadi (yangisi yozilmaydi); farqli → `409 ID_CONFLICT`.
+  `ImportRequest.RequestId` — Excel import kaliti: bajarilgan bo'lsa avvalgi `ImportResponse` qaytadi.
+- **Chegaralar** (`ApiV2.MaxMoney` = 10 mlrd, `MaxOvertimeCoefficient` = 10, `MaxDaysWorked` = 31) — hamma pul/kun kiritishida,
+  **commit'dan oldin** `400 VALIDATION`. Avans sanasi — oy ichida.
+- **Excel import** mavjud xodim kartasini o'zgartirmaydi (oklad/stavka faqat oy qatoriga); kartani yangilash — faqat `employeesOnly`.
+- **Qator:** `DELETE …/lines/{employeeId}` — pul (Total, avans) yoki davomat bor bo'lsa `409 LINE_NOT_EMPTY` (jadvalli ham);
+  `POST …/lines/{employeeId}` — faol xodimni ochiq oyga qo'shish.
+- **Kun istisnosi:** `DayOverrideRequest.BreakMinutes` — null = shablon tanaffusi (H13.3), 0 = tanaffussiz.
+- **Xodim ortiqcha ish siyosati (H13.7):** `EmployeeV2Dto.Overtime`, `UpdateEmployeeRequest.Overtime` / `ClearOvertime`.
+- **Vaqt zonasi:** `LoginResponse.TimeZoneId` (IANA) — desktop hamma sana/vaqtni shu zonada ko'rsatadi va kiritadi.
+- **Jadvalli jami eskirmaydi:** voqea qabul qilinganda (telefon, terminal, qo'lda, void) server ochiq oy jadvalli qatorlarini qayta hisoblaydi
+  va `Payroll` nudge yuboradi; o'qish yo'llari (`GET period`, `/periods`, `sheet`, `export`) eskirgan jami qaytarmaydi.
+- **Mashina kalitlari:** `GET /api/v2/admin/keys` → `ApiKeyDto[]`, `POST /api/v2/admin/keys/{id}/revoke` (Admin; joriy kalit — 409).
+- **Join turi** kodni yaratuvchi belgilaydi: `CreateJoinCodeRequest(kind)`; JOIN'dagi `kind` farq qilsa 400.
+- **Desktop kaliti yolg'iz yozmaydi:** `LegacyDesktopSync` sukut `false`. Desktop kaliti bilan chaqiriladigan pairing-codes, join-codes,
+  devices (ro'yxat/uzish), yuz PUT, terminal buyruqlari — v2 sessiya + rol (Admin yoki Buxgalter) talab qiladi.
+- **import-legacy:** fayl `Settings.InstallationId` ≠ so'rov o'rnatmasi → `409 INSTALLATION_MISMATCH`
+  (`?allowInstallationMismatch=true` — ongli ravishda). Commit'dan keyin bazadan qayta o'qib solishtiriladi (`Tables`/`Sums` — bazadan,
+  `Expected` — fayldan); voqea boshqa o'rnatmaga tegishli, yetim yoki manbasi (DeviceId) yo'qolgan bo'lsa → `409 IMPORT_MISMATCH`, rollback.
+- **Tiklash** faqat server operatoridan (server konsoli/CLI, audit bilan); ro'yxat kaliti faqat YANGI o'rnatma yaratadi.
+  `POST /api/installations` — urinishlar cheklangan (429). Hisob qulfi: ketma-ket noto'g'ri parol → `429 ACCOUNT_LOCKED`.

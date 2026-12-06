@@ -18,6 +18,15 @@ public static class ApiV2
     public const int MaxTerminalNameLength = 40;
     public const int MinPasswordLength = 4;
 
+    /// <summary>Pul maydonlari (oklad, stavka, avans, soatlik stavka) yuqori chegarasi — 10 mlrd so'm; oshsa 400 VALIDATION (commit'dan oldin).</summary>
+    public const long MaxMoney = 10_000_000_000;
+    /// <summary>Ortiqcha ish koeffitsienti chegarasi (H7).</summary>
+    public const decimal MaxOvertimeCoefficient = 10m;
+    /// <summary>Kun ustuni chegarasi (kunbay): 0..31.</summary>
+    public const decimal MaxDaysWorked = 31m;
+    /// <summary>import-legacy: fayldagi InstallationId so'rov o'rnatmasidan farq qilsa 409 INSTALLATION_MISMATCH; shu query <c>=true</c> — ongli ravishda boshqa o'rnatmaga.</summary>
+    public const string AllowInstallationMismatchQuery = "allowInstallationMismatch";
+
     public static class Routes
     {
         // Kirish, hisoblar
@@ -34,6 +43,7 @@ public static class ApiV2
         public static string Period(Guid id) => $"{Periods}/{id}";
         public static string ClosePeriod(Guid id) => $"{Periods}/{id}/close";
         public static string ReopenPeriod(Guid id) => $"{Periods}/{id}/reopen";
+        /// <summary>PATCH — katak; DELETE — qator (pul/davomat bo'lsa 409 LINE_NOT_EMPTY); POST — faol xodimni ochiq oyga qo'shish (bo'lsa 409).</summary>
         public static string Line(Guid periodId, Guid employeeId) => $"{Periods}/{periodId}/lines/{employeeId}";
         public static string CopyAttendance(Guid periodId) => $"{Periods}/{periodId}/copy-attendance";
         public static string PeriodAdvances(Guid periodId) => $"{Periods}/{periodId}/advances";
@@ -76,6 +86,10 @@ public static class ApiV2
         /// <summary>POST (kalitsiz, ro'yxatdan o'tish kaliti bilan): mavjud o'rnatmada admin hisobi yo'q bo'lsa yaratadi, bo'lsa parolini tiklaydi.</summary>
         public const string AdminBootstrap = Prefix + "/admin/bootstrap";
         public const string AdminSummary = Prefix + "/admin/summary";
+        /// <summary>GET (Admin) — mashina kalitlari <see cref="ApiKeyDto"/>.</summary>
+        public const string AdminKeys = Prefix + "/admin/keys";
+        /// <summary>POST (Admin) — kalitni bekor qilish (qaytarib bo'lmaydi; o'sha mashinaning sessiyalari ham yopiladi). Joriy kalit — 409 VALIDATION.</summary>
+        public static string RevokeKey(Guid id) => $"{AdminKeys}/{id}/revoke";
     }
 }
 
@@ -96,6 +110,14 @@ public static class ProblemCodes
     public const string InstallationNotEmpty = "INSTALLATION_NOT_EMPTY";
     /// <summary>401: login yoki parol noto'g'ri (ikkalasi bir xil javob).</summary>
     public const string InvalidCredentials = "INVALID_CREDENTIALS";
+    /// <summary>429: hisob vaqtincha qulflangan (ketma-ket noto'g'ri parol). Detail — necha daqiqadan keyin.</summary>
+    public const string AccountLocked = "ACCOUNT_LOCKED";
+    /// <summary>409: klient bergan Id (idempotentlik kaliti) bilan boshqa maydonli yozuv allaqachon bor.</summary>
+    public const string IdConflict = "ID_CONFLICT";
+    /// <summary>409: import-legacy fayli boshqa o'rnatmadan (<see cref="ApiV2.AllowInstallationMismatchQuery"/>).</summary>
+    public const string InstallationMismatch = "INSTALLATION_MISMATCH";
+    /// <summary>409: import-legacy tekshiruvi — bazadan qayta o'qilgan son/summa fayldan farq qildi yoki voqea boshqa o'rnatmaga tegishli; import bekor qilindi.</summary>
+    public const string ImportMismatch = "IMPORT_MISMATCH";
 }
 
 /// <summary>Xato tanasi (RFC 7807 + <c>code</c>). <paramref name="Current"/> — 409 ROW_CONFLICT da joriy yozuv (JSON).</summary>

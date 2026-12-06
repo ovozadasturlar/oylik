@@ -68,8 +68,11 @@ public enum PendingKind
 /// <summary>Tasdiqlash kerak (A2–A3): juftsiz voqea; <paramref name="SuggestedAt"/> — jadval smenasidan taklif (ixtiyoriy).</summary>
 public sealed record PendingEventDto(EventV2Dto Event, Guid EmployeeId, string FullName, PendingKind Kind, DateTimeOffset? SuggestedAt);
 
-/// <summary>A11: qo'lda voqea (audit bilan). Yopiq oyga ham yoziladi (davomat), oylik hisobi H10 bo'yicha muzlagan.</summary>
-public sealed record CreateManualEventRequest(Guid EmployeeId, AttendanceType Type, DateTimeOffset OccurredAt, string? Note = null);
+/// <summary>
+/// A11: qo'lda voqea (audit bilan). Yopiq oyga ham yoziladi (davomat), oylik hisobi H10 bo'yicha muzlagan.
+/// <paramref name="Id"/> — klient idempotentlik kaliti (voqea Id'si bo'ladi): takror so'rov o'sha voqeani qaytaradi, farqli maydonlar → 409 ID_CONFLICT.
+/// </summary>
+public sealed record CreateManualEventRequest(Guid EmployeeId, AttendanceType Type, DateTimeOffset OccurredAt, string? Note = null, Guid? Id = null);
 
 public sealed record AuditEntryDto(long Id, DateTimeOffset At, string? UserLogin, string? Machine, string Action, Guid? EmployeeId, string? Target, string? OldValue, string? NewValue);
 

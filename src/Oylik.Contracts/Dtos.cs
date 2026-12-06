@@ -32,7 +32,13 @@ public sealed record PairingCodeResponse(string Code, DateTimeOffset ExpiresAt);
 /// Telefon bog'lash kodidan farqli (uni desktop ApiKey olishga ishlatib bo'lmaydi va aksincha).
 /// Ikkinchi zavod desktopi shu kod bilan o'sha o'rnatmaga ulanadi.
 /// </summary>
-public sealed record JoinCodeResponse(string Code, DateTimeOffset ExpiresAt);
+public sealed record JoinCodeResponse(string Code, DateTimeOffset ExpiresAt, ClientKind Kind = ClientKind.Desktop);
+
+/// <summary>
+/// POST join-codes tanasi (ixtiyoriy; yo'q — Desktop): kalit turi kodni YARATUVCHI tomonidan belgilanadi va kodga yoziladi.
+/// JOIN so'rovidagi <see cref="JoinInstallationRequest.Kind"/> kodnikidan farq qilsa — 400 (agent kodi bilan desktop kaliti olinmaydi).
+/// </summary>
+public sealed record CreateJoinCodeRequest(ClientKind Kind = ClientKind.Desktop);
 
 /// <summary>
 /// POST /api/installations/join (kalitsiz; kod bilan himoyalangan, urinishlar cheklangan). Ikkinchi mashina mavjud

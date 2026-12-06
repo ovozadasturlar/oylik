@@ -4,7 +4,11 @@ namespace Oylik.Contracts.V2;
 
 public sealed record LoginRequest(string Login, string Password, string? DeviceName = null);
 
-public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, UserDto User);
+/// <summary>
+/// <paramref name="TimeZoneId"/> — o'rnatma vaqt zonasi (IANA, masalan «Asia/Tashkent»): desktop hamma sana/vaqtni SHU zonada ko'rsatadi va
+/// kiritadi (kompyuter zonasi emas). null — eski server (+05:00 deb olinadi).
+/// </summary>
+public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, UserDto User, string? TimeZoneId = null);
 
 public sealed record UserDto(Guid Id, string Login, string Name, UserRole Role, bool IsActive, DateTimeOffset CreatedAt, string RowVersion);
 

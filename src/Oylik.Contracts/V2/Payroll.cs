@@ -76,7 +76,12 @@ public sealed record CopyAttendanceResponse(int Updated, IReadOnlyList<PayrollLi
 
 public sealed record AdvanceDto(Guid Id, Guid EmployeeId, DateOnly Date, long Amount, string? Note, bool IsDebtCarry, DateTimeOffset CreatedAt);
 
-public sealed record CreateAdvanceRequest(Guid EmployeeId, DateOnly Date, long Amount, string? Note = null);
+/// <summary>
+/// <paramref name="Id"/> — klient beradigan idempotentlik kaliti (dialog ochilganda bir marta yaratiladi, qayta urinishda o'sha).
+/// Server: shu Id li avans bor va maydonlari bir xil → o'shani qaytaradi (yangi yozmaydi); farqli → 409 ID_CONFLICT. null — eski klient.
+/// Chegara: 0 &lt; Amount ≤ <see cref="ApiV2.MaxMoney"/>, Date — oy ichida.
+/// </summary>
+public sealed record CreateAdvanceRequest(Guid EmployeeId, DateOnly Date, long Amount, string? Note = null, Guid? Id = null);
 
 // Hisob varaqasi / vedomost (TZ 5.11) — ma'lumot serverdan, PDF desktopda.
 
@@ -134,8 +139,13 @@ public sealed record ExportDto(PeriodDto Period, string CompanyName, IReadOnlyLi
 public sealed record ExportRowDto(string FullName, string? TabelNo, string? BranchName, long MonthlySalary, long DailyRate, decimal DaysWorked, long AdvanceTotal, string? Note,
     CalcMode CalcMode = CalcMode.Daily, long Total = 0, long Remainder = 0, int WorkedMinutes = 0, long? HourlyRate = null);
 
-/// <summary>TZ 5.7: <paramref name="EmployeesOnly"/> — faqat xodimlar (oklad/stavka/tarmoq) yangilanadi, oy/qator/avans yozilmaydi.</summary>
-public sealed record ImportRequest(int Year, int Month, IReadOnlyList<ImportRowDto> Rows, bool EmployeesOnly = false);
+/// <summary>
+/// TZ 5.7: <paramref name="EmployeesOnly"/> — faqat xodimlar (oklad/stavka/tarmoq) yangilanadi, oy/qator/avans yozilmaydi.
+/// Oddiy importda mavjud xodim KARTASI o'zgarmaydi (oklad/stavka faqat oy qatoriga yoziladi).
+/// <paramref name="RequestId"/> — idempotentlik kaliti (import dialogi bir marta yaratadi): shu kalit bilan import bajarilgan bo'lsa server
+/// avvalgi <see cref="ImportResponse"/> ni qaytaradi, qayta yozmaydi (javob yo'qolib qayta bosilsa avans ikki barobar bo'lmaydi).
+/// </summary>
+public sealed record ImportRequest(int Year, int Month, IReadOnlyList<ImportRowDto> Rows, bool EmployeesOnly = false, Guid? RequestId = null);
 
 public sealed record ImportRowDto(string FullName, long MonthlySalary, long DailyRate, decimal DaysWorked, long Advance = 0, string? TabelNo = null, string? BranchName = null, string? Note = null);
 

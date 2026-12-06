@@ -10,7 +10,12 @@ namespace Oylik.Contracts.V2;
 /// </summary>
 public sealed record LegacyExportDto(int SchemaVersion, DateTimeOffset ExportedAt, string SourcePath, IReadOnlyDictionary<string, JsonElement> Tables);
 
-public sealed record ImportLegacyResponse(IReadOnlyList<TableCountDto> Tables, IReadOnlyList<PeriodSumsDto> Sums, IReadOnlyList<string> Warnings);
+/// <summary>
+/// <paramref name="Tables"/> va <paramref name="Sums"/> — commit'dan KEYIN bazadan qayta o'qilgan (shu o'rnatma, fayldagi Id'lar bo'yicha);
+/// <paramref name="Expected"/> — fayldagi qatorlar soni. Farq bo'lsa (boshqa o'rnatmaga tegishli, yetim yoki manbasi yo'qolgan voqea ham)
+/// server import'ni bekor qiladi: 409 IMPORT_MISMATCH (Detail — ro'yxat). Muvaffaqiyatli javob = tekshirilgan.
+/// </summary>
+public sealed record ImportLegacyResponse(IReadOnlyList<TableCountDto> Tables, IReadOnlyList<PeriodSumsDto> Sums, IReadOnlyList<string> Warnings, IReadOnlyList<TableCountDto>? Expected = null);
 
 public sealed record TableCountDto(string Name, int Rows);
 
@@ -39,3 +44,9 @@ public sealed record AdminSummaryDto(
 public sealed record BootstrapAdminRequest(string RegistrationKey, Guid InstallationId);
 
 public sealed record BootstrapAdminResponse(string Login, string Password, bool Created);
+
+/// <summary>
+/// GET /api/v2/admin/keys (Admin) — o'rnatmaning mashina kalitlari (desktop va agent). Kalitning o'zi hech qachon qaytarilmaydi.
+/// <paramref name="IsCurrent"/> — so'rov shu kalit bilan kelgan.
+/// </summary>
+public sealed record ApiKeyDto(Guid Id, string Name, ClientKind Kind, DateTimeOffset CreatedAt, DateTimeOffset? LastSeenAt, bool IsRevoked, bool IsCurrent);
