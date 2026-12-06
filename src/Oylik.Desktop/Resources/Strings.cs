@@ -1134,6 +1134,13 @@ public static partial class Strings
     public static string FaceTip(bool has) => has
         ? L("Yuz bor — ko'rish, almashtirish yoki o'chirish", "Лицо есть — показать, заменить или удалить")
         : L("Yuz yo'q — rasm yuklash", "Лица нет — загрузить фото");
+
+    // B2.3: Davomat ekrani (server)
+    public static string PlanRange(string range) => F($"Reja: {range}", $"План: {range}");
+    public static string ExcusedShort => L("Sababli kun", "Уважительный день");
+    public static string CellHasManual => L("Qo'lda kiritilgan voqea bor", "Есть событие, внесённое вручную");
+    public static string CellHasVoided => L("Bekor qilingan voqea bor", "Есть отменённое событие");
+    public static string NoteRequired => L("Izoh majburiy.", "Комментарий обязателен.");
 }
 
 /// <summary>PDF izohidagi formula uchun qiymatlar (Strings.PdfScheduleExplanation).</summary>

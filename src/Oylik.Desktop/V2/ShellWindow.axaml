@@ -23,6 +23,12 @@
     <DataTemplate DataType="v2:EmployeesPageViewModel">
       <v2:EmployeesPage />
     </DataTemplate>
+    <DataTemplate DataType="v2:AttendancePageViewModel">
+      <v2:AttendancePage />
+    </DataTemplate>
+    <DataTemplate DataType="v2:TodayPanelViewModel">
+      <v2:TodayPage />
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Grid ColumnDefinitions="232,*">

@@ -12,7 +12,7 @@ namespace Oylik.Desktop.ViewModels;
 public static class TimeInput
 {
     public static bool TryParseTime(string? text, out TimeOnly time) =>
-        TimeOnly.TryParseExact((text ?? "").Trim(), ["H:mm", "HH:mm", "H.mm", "HH.mm", "H"], CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
+        TimeOnly.TryParseExact((text ?? "").Trim(), ["H:mm", "HH:mm", "H.mm", "HH.mm", "%H"], CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
 
     public static bool TryParseDuration(string? text, out int minutes)
     {

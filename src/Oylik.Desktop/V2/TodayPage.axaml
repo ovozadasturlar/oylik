@@ -1,0 +1,11 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v2="using:Oylik.Desktop.V2"
+             x:Class="Oylik.Desktop.V2.TodayPage"
+             x:DataType="v2:TodayPanelViewModel">
+  <!-- Qorovul: yagona ekran — «Bugun» paneli butun maydonda -->
+  <Border Margin="24,20,24,16" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}"
+          BorderThickness="1" CornerRadius="10" Padding="18,16" MaxWidth="900" HorizontalAlignment="Left" VerticalAlignment="Top">
+    <v2:TodayPanel />
+  </Border>
+</UserControl>

@@ -1,0 +1,80 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v2="using:Oylik.Desktop.V2"
+             xmlns:r="using:Oylik.Desktop.Resources"
+             x:Class="Oylik.Desktop.V2.TodayPanel"
+             x:DataType="v2:TodayPanelViewModel">
+  <!-- «Bugun» (TZ 8 s7, H12): Davomat ekranining chap paneli va Qorovulning yagona ekrani -->
+  <DockPanel>
+    <!-- Sarlavha va «har 60 s» — ikki qatorda (tor panelda yonma-yon sig'maydi) -->
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+      <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="Bold" TextWrapping="Wrap" />
+      <TextBlock Text="{r:T TodayRefresh}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+    </StackPanel>
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Error}" Foreground="{DynamicResource NegativeBrush}" TextWrapping="Wrap" Margin="0,0,0,8"
+               IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <!-- Plitka yozuvlari tor panelda kesilmaydi — faqat kerakli darajada kichrayadi (DownOnly) -->
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,*,*,*" ColumnSpacing="6" Margin="0,0,0,10">
+      <Border Background="{DynamicResource OkBg}" CornerRadius="8" Padding="8,6">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text=" " FontSize="11" />
+            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <TextBlock Text="{r:T Inside}" FontSize="11" Foreground="{DynamicResource OkText}" />
+            </Viewbox>
+          </Grid>
+          <TextBlock Text="{Binding InsideCount}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource OkText}" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="1" Background="{DynamicResource NeutralBg}" CornerRadius="8" Padding="8,6">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text=" " FontSize="11" />
+            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <TextBlock Text="{r:T Left}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" />
+            </Viewbox>
+          </Grid>
+          <TextBlock Text="{Binding LeftCount}" FontSize="22" FontWeight="Bold" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="2" Background="{DynamicResource WarnBg}" CornerRadius="8" Padding="8,6">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text=" " FontSize="11" />
+            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <TextBlock Text="{r:T LateTile}" FontSize="11" Foreground="{DynamicResource WarnTitle}" />
+            </Viewbox>
+          </Grid>
+          <TextBlock Text="{Binding LateCount}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource WarnTitle}" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="3" Background="{DynamicResource DangerBg}" CornerRadius="8" Padding="8,6">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text=" " FontSize="11" />
+            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <TextBlock Text="{r:T Absent}" FontSize="11" Foreground="{DynamicResource DangerText}" />
+            </Viewbox>
+          </Grid>
+          <TextBlock Text="{Binding AbsentCount}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource DangerText}" />
+        </StackPanel>
+      </Border>
+    </Grid>
+    <ScrollViewer>
+      <StackPanel Spacing="6" TextElement.FontSize="13">
+        <TextBlock TextWrapping="Wrap" IsVisible="{Binding InsideCount}">
+          <Run Text="{r:T Inside}" FontWeight="SemiBold" Foreground="{DynamicResource OkText}" /><Run Text=": " /><Run Text="{Binding InsideNames}" />
+        </TextBlock>
+        <TextBlock TextWrapping="Wrap" IsVisible="{Binding LeftCount}">
+          <Run Text="{r:T Left}" FontWeight="SemiBold" /><Run Text=": " /><Run Text="{Binding LeftNames}" />
+        </TextBlock>
+        <TextBlock TextWrapping="Wrap" IsVisible="{Binding LateCount}">
+          <Run Text="{r:T LateList}" FontWeight="SemiBold" Foreground="{DynamicResource WarnTitle}" /><Run Text=": " /><Run Text="{Binding LateNames}" />
+        </TextBlock>
+        <TextBlock TextWrapping="Wrap" IsVisible="{Binding AbsentCount}">
+          <Run Text="{r:T Absent}" FontWeight="SemiBold" Foreground="{DynamicResource DangerText}" /><Run Text=": " /><Run Text="{Binding AbsentNames}" />
+        </TextBlock>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

@@ -70,6 +70,26 @@ public sealed class DemoSeed(HttpClient http, string apiKey, string token)
                     await EventAsync(line.EmployeeId, AttendanceType.Out, day, new TimeOnly(18, rnd.Next(0, 30)));
                 }
         }
+
+        // B2.3 Davomat: bitta jadvalli xodim (H12 ranglari, «kech»), bitta tasdiqlanmagan Keldi, bugun ichkaridagilar
+        var lines = octPage.Lines.ToList();
+        var scheduled = lines[3];
+        var employees = await Send<List<EmployeeV2Dto>>(HttpMethod.Get, ApiV2.Routes.Employees);
+        var card = employees.First(e => e.Id == scheduled.EmployeeId);
+        card = await Send<EmployeeV2Dto>(HttpMethod.Patch, ApiV2.Routes.Employee(card.Id), new UpdateEmployeeRequest(CalcMode: Contracts.V2.CalcMode.Schedule, RowVersion: card.RowVersion));
+        var daytime = (await Send<List<ScheduleDto>>(HttpMethod.Get, ApiV2.Routes.Schedules)).First(x => x.Kind == Contracts.V2.ScheduleKind.Weekly);
+        await Send<EmployeeV2Dto>(HttpMethod.Put, ApiV2.Routes.EmployeeSchedule(card.Id), new AssignScheduleRequest(daytime.Id, new DateOnly(2026, 10, 1)));
+        foreach (var day in workDays.Take(7))
+        {
+            await EventAsync(card.Id, AttendanceType.In, day, new TimeOnly(8, day.Day % 3 == 0 ? 25 : 2));
+            await EventAsync(card.Id, AttendanceType.Out, day, new TimeOnly(day.Day == 6 ? 13 : 17, 5));
+        }
+        await EventAsync(lines[1].EmployeeId, AttendanceType.In, new DateOnly(2026, 10, 9), new TimeOnly(8, 4)); // Ketdi yo'q — «Tasdiqlash kerak»
+        var asOf = (await Send<TodayDto>(HttpMethod.Get, ApiV2.Routes.AttendanceToday)).AsOf.ToOffset(Zone); // server soati (--now)
+        var today = DateOnly.FromDateTime(asOf.DateTime);
+        if (today == new DateOnly(2026, 10, 13) && asOf.Hour >= 8)
+            foreach (var l in lines.Skip(5).Take(6))
+                await EventAsync(l.EmployeeId, AttendanceType.In, today, new TimeOnly(7, 40 + rnd.Next(0, 19)));
     }
 
     private async Task<PeriodDto> PeriodAsync(int year, int month)

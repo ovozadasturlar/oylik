@@ -327,7 +327,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
 
     private void BuildWorkspace(UserRole role)
     {
-        _pages.Clear();
+        DisposePages();
         _firstLoads.Clear();
         Nav.Clear();
         foreach (var page in V2Permissions.PagesFor(role))
@@ -349,6 +349,14 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         CurrentPageKind = page;
     }
 
+    /// <summary>Bo'limlar tozalanadi; taymerli (Davomat, Bugun) — to'xtatiladi (chiqishdan keyin serverga so'rov ketmasin).</summary>
+    private void DisposePages()
+    {
+        foreach (var p in _pages.Values.OfType<IDisposable>())
+            p.Dispose();
+        _pages.Clear();
+    }
+
     /// <summary>Dialoglar (oyna egasi — ShellWindow); testlarda soxtasi.</summary>
     public IDialogs? Dialogs { get; set; }
 
@@ -364,6 +372,14 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
                 var employees = new EmployeesPageViewModel(_api, user.Role, () => Dialogs);
                 _firstLoads[page] = employees.LoadAsync();
                 return employees;
+            case V2Page.Attendance when SignedInUser is { } user:
+                var attendance = new AttendancePageViewModel(_api, user.Role, () => Dialogs);
+                _firstLoads[page] = attendance.LoadAsync();
+                return attendance;
+            case V2Page.Today when SignedInUser is not null:
+                var today = new TodayPanelViewModel(_api);
+                _firstLoads[page] = today.LoadAsync();
+                return today;
             default:
                 return new PlaceholderPage(page);
         }
@@ -378,6 +394,10 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             _ = payroll.OnNudge(nudge);
         if (_pages.GetValueOrDefault(V2Page.Employees) is EmployeesPageViewModel employees)
             _ = employees.OnNudge(nudge);
+        if (_pages.GetValueOrDefault(V2Page.Attendance) is AttendancePageViewModel attendance)
+            _ = attendance.OnNudge(nudge);
+        if (_pages.GetValueOrDefault(V2Page.Today) is TodayPanelViewModel today)
+            _ = today.OnNudge(nudge);
     }
 
     [RelayCommand]
@@ -387,7 +407,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         SignedInUser = null;
         UserText = "";
         RoleText = "";
-        _pages.Clear();
+        DisposePages();
         _firstLoads.Clear();
         Nav.Clear();
         CurrentPage = null;
@@ -476,6 +496,10 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             p.RefreshTexts();
         foreach (var p in _pages.Values.OfType<EmployeesPageViewModel>())
             p.RefreshTexts();
+        foreach (var p in _pages.Values.OfType<AttendancePageViewModel>())
+            p.RefreshTexts();
+        foreach (var p in _pages.Values.OfType<TodayPanelViewModel>())
+            p.Build();
         if (SignedInUser is { } u)
             RoleText = Strings.RoleNameV2(u.Role);
         OnPropertyChanged(nameof(UpdateTitle));

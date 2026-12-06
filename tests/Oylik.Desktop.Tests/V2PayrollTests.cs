@@ -68,8 +68,24 @@ internal sealed class ScriptedDialogs : IDialogs
         return Task.CompletedTask;
     }
 
-    public Task<string[]?> PromptFieldsAsync(string title, string message, params (string Label, string Value, string? Watermark)[] fields) => Task.FromResult<string[]?>(null);
-    public Task<string?> PromptAsync(string title, string message, string? watermark = null) => Task.FromResult<string?>(null);
+    public Queue<string?> Prompts { get; } = new();
+    public Queue<Func<string[], string[]?>> Fields { get; } = new();
+    public List<string[]> FieldDefaults { get; } = [];
+
+    /// <summary>Navbatdagi javob; berilgan qiymatlar (standart) <see cref="FieldDefaults"/> ga yoziladi.</summary>
+    public Task<string[]?> PromptFieldsAsync(string title, string message, params (string Label, string Value, string? Watermark)[] fields)
+    {
+        Messages.Add(message);
+        var defaults = fields.Select(f => f.Value).ToArray();
+        FieldDefaults.Add(defaults);
+        return Task.FromResult(Fields.Count > 0 ? Fields.Dequeue()(defaults) : null);
+    }
+
+    public Task<string?> PromptAsync(string title, string message, string? watermark = null)
+    {
+        Messages.Add(message);
+        return Task.FromResult(Prompts.Count > 0 ? Prompts.Dequeue() : null);
+    }
 }
 
 /// <summary>B2.1: Oylik ekrani serverga qarshi (jarayon ichidagi TestServer, haqiqiy v2 API).</summary>

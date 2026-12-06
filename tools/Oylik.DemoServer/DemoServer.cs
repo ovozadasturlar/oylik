@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -13,8 +15,9 @@ namespace Oylik.DemoServer;
 /// Dasturchi vositasi (B2): Oylik.Server'ni jarayon ichida 127.0.0.1 da ishga tushiradi (vaqtinchalik SQLite, tasodifiy ro'yxat kaliti),
 /// o'rnatma ochadi va vaqtinchalik <c>OYLIK_HOME</c> ga <c>server.json</c> yozadi. Ma'lumot — faqat sintetik.
 ///
-///   dotnet run --project tools/Oylik.DemoServer -- [--seed docs/sample.xlsx] --snapshot &lt;papka&gt; [--lang ru] [--theme dark] [--exe &lt;Oylik.exe&gt;]
+///   dotnet run --project tools/Oylik.DemoServer -- [--seed docs/sample.xlsx] [--now &lt;vaqt&gt;] --snapshot &lt;papka&gt; [--lang ru] [--theme dark] [--exe &lt;Oylik.exe&gt;]
 ///       --seed: Iyul–Oktabr demo oylik v2 API orqali (<see cref="DemoSeed"/>).
+///       --now 2026-10-13T10:30+05:00: server soati shu paytdan yuradi (Oktabr — ochiq oy va davomat «bugun»i).
 ///       Oylik.exe ni v2 snapshot rejimida ishga tushiradi (parol muhit o'zgaruvchisida), tugagach chiqadi.
 ///   dotnet run --project tools/Oylik.DemoServer -- [--port 5099]
 ///       Server ishlab turadi (qo'lda/video): OYLIK_HOME va login/parol konsolga chiqadi; Enter — to'xtatish.
@@ -31,7 +34,11 @@ public static class DemoServerTool
 
         // Test loyihasi emas — WebApplicationFactory server papkasini o'zi topmaydi
         Environment.SetEnvironmentVariable("ASPNETCORE_TEST_CONTENTROOT_OYLIK_SERVER", Path.Combine(Repo(), "src", "Oylik.Server"));
-        await using var factory = new DemoFactory(Path.Combine(work, "server.db"), registrationKey);
+        // --now: server soati shu paytdan yuradi (namuna oylariga mos «bugun»; snapshot/video uchun)
+        TimeProvider clock = Arg(args, "--now") is { } now
+            ? new ShiftedClock(DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture))
+            : TimeProvider.System;
+        await using var factory = new DemoFactory(Path.Combine(work, "server.db"), registrationKey, clock);
         factory.UseKestrel(o => o.Listen(System.Net.IPAddress.Loopback, port));
         factory.StartServer();
         var url = $"http://127.0.0.1:{port}";
@@ -117,10 +124,22 @@ public static class DemoServerTool
     private static string Repo([System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
 
-    private sealed class DemoFactory(string database, string registrationKey) : WebApplicationFactory<Program>
+    /// <summary>Berilgan paytdan boshlab haqiqiy tezlikda yuradigan soat.</summary>
+    private sealed class ShiftedClock(DateTimeOffset start) : TimeProvider
+    {
+        private readonly TimeSpan _shift = start - DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + _shift;
+    }
+
+    private sealed class DemoFactory(string database, string registrationKey, TimeProvider clock) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(clock);
+            });
             builder.UseSetting("Oylik:Database", "sqlite");
             builder.UseSetting("ConnectionStrings:Oylik", $"Data Source={database};Pooling=False");
             builder.UseSetting("Oylik:RegistrationKey", registrationKey);
