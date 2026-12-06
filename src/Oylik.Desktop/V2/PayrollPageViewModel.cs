@@ -385,7 +385,7 @@ public sealed partial class PayrollPageViewModel : ObservableObject
         await WhenSavedAsync();
         var month = Strings.Month(new MonthKey(period.Year, period.Month));
         var debtors = _ordered.Count(r => r.Line.Remainder < 0);
-        if (!await dialogs.ConfirmAsync(Strings.ConfirmClose(month, debtors), Strings.ClosePeriod, Strings.Cancel))
+        if (!await dialogs.ConfirmAsync(Strings.ConfirmCloseV2(month, debtors), Strings.ClosePeriod, Strings.Cancel))
             return;
         if (!await RunAsync(async () =>
             {

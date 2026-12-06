@@ -1,0 +1,38 @@
+<v:DialogWindow xmlns="https://github.com/avaloniaui"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:v="using:Oylik.Desktop.Views"
+                xmlns:v2="using:Oylik.Desktop.V2"
+                xmlns:r="using:Oylik.Desktop.Resources"
+                x:Class="Oylik.Desktop.V2.V2NewUserWindow"
+                x:DataType="v2:V2NewUserViewModel"
+                Title="{r:T NewAccountTitle}"
+                Width="460" SizeToContent="Height" CanResize="False"
+                WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="24" Spacing="14">
+    <TextBlock Text="{r:T NewAccountTitle}" FontSize="18" FontWeight="Bold" />
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+      <StackPanel Spacing="4">
+        <TextBlock Text="{r:T V2LoginLabel}" Classes="muted" FontWeight="SemiBold" />
+        <TextBox x:Name="LoginBox" Text="{Binding Login}" MaxLength="50" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Spacing="4">
+        <TextBlock Text="{r:T FieldRole}" Classes="muted" FontWeight="SemiBold" />
+        <ComboBox ItemsSource="{Binding Roles}" SelectedItem="{Binding Role}" HorizontalAlignment="Stretch" />
+      </StackPanel>
+    </Grid>
+    <StackPanel Spacing="4">
+      <TextBlock Text="{r:T FieldPersonName}" Classes="muted" FontWeight="SemiBold" />
+      <TextBox Text="{Binding Name}" MaxLength="100" />
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock Text="{r:T V2PasswordLabel}" Classes="muted" FontWeight="SemiBold" />
+      <TextBox Text="{Binding Password}" PasswordChar="•" MaxLength="100" />
+    </StackPanel>
+    <TextBlock Text="{Binding Error}" Foreground="{DynamicResource NegativeBrush}" TextWrapping="Wrap"
+               IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button Content="{r:T Cancel}" Command="{Binding CancelCommand}" />
+      <Button Content="{r:T Save}" Command="{Binding SaveCommand}" IsDefault="True" Classes="Primary" Theme="{DynamicResource SolidButton}" />
+    </StackPanel>
+  </StackPanel>
+</v:DialogWindow>

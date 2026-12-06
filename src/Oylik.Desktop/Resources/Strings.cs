@@ -1141,6 +1141,72 @@ public static partial class Strings
     public static string CellHasManual => L("Qo'lda kiritilgan voqea bor", "Есть событие, внесённое вручную");
     public static string CellHasVoided => L("Bekor qilingan voqea bor", "Есть отменённое событие");
     public static string NoteRequired => L("Izoh majburiy.", "Комментарий обязателен.");
+    // B2.5: Sozlamalar (server)
+    public static string BranchesHintV2 => L(
+        "Korxona bitta, tarmoqlar bir nechta. Nomni shu yerda o'zgartiring (Enter), tartibni ↑ ↓ bilan. Hisob qoidalari tarmoqqa bog'liq emas.",
+        "Организация одна, филиалов несколько. Название меняется прямо здесь (Enter), порядок — кнопками ↑ ↓. Правила расчёта от филиала не зависят.");
+    public static string MoveUp => L("Yuqoriga", "Выше");
+    public static string MoveDown => L("Pastga", "Ниже");
+    public static string NewBranchTitle => L("Yangi tarmoq", "Новый филиал");
+    public static string NewBranchPrompt => L("Tarmoq nomi:", "Название филиала:");
+    public static string SettingsSaved => L("Saqlandi.", "Сохранено.");
+    public static string SettingsConflict => L(
+        "Sozlamalarni boshqa kompyuter o'zgartirgan — yangi qiymatlar yuklandi. Kerak bo'lsa qayta kiriting.",
+        "Настройки изменены на другом компьютере — загружены новые значения. При необходимости введите снова.");
+    public static string AccountsSection => L("Hisoblar", "Учётные записи");
+    public static string AccountsHint => L(
+        "Har kim o'z login va parol/PIN bilan kiradi. Parol o'zgarsa yoki hisob nofaol qilinsa — uning barcha sessiyalari yopiladi. Oxirgi faol Admin'ni o'zgartirib bo'lmaydi.",
+        "Каждый входит под своим логином и паролем/PIN. При смене пароля или отключении учётной записи все её сеансы закрываются. Последнего активного администратора изменить нельзя.");
+    public static string AddAccount => L("+ Yangi hisob", "+ Новая учётная запись");
+    public static string NewAccountTitle => L("Yangi hisob", "Новая учётная запись");
+    public static string FieldPersonName => L("Ism", "Имя");
+    public static string FieldRole => L("Rol", "Роль");
+    public static string AccountActive => L("Faol", "Активна");
+    public static string SetPasswordAction => L("Parol…", "Пароль…");
+    public static string CloseSessionsAction => L("Sessiyalarni yopish", "Закрыть сеансы");
+    public static string SessionsCount(int count) => F($"Sessiyalar: {count}", $"Сеансов: {count}");
+    public static string YouMark => L("(siz)", "(вы)");
+    public static string PasswordPrompt(string login) => F(
+        $"«{login}» uchun yangi parol yoki PIN (kamida {Contracts.V2.ApiV2.MinPasswordLength} belgi). Uning barcha sessiyalari yopiladi.",
+        $"Новый пароль или PIN для «{login}» (не короче {Contracts.V2.ApiV2.MinPasswordLength} символов). Все её сеансы будут закрыты.");
+    public static string PasswordChanged(string login) => F($"«{login}» paroli o'zgartirildi.", $"Пароль «{login}» изменён.");
+    public static string ConfirmCloseSessions(string login, int count) => F(
+        $"«{login}» ning {count} ta sessiyasi yopilsinmi? Qayta kirish kerak bo'ladi.",
+        $"Закрыть сеансы «{login}» ({count})? Потребуется войти заново.");
+    public static string TerminalsSectionV2 => L("Face ID terminallar", "Терминалы Face ID");
+    public static string TerminalsAgentHint => L(
+        "Terminal sozlamalari (nom, rejim, ulanish) — agentda: terminal yonidagi kompyuterda tray → «Sozlamalar…». Bu yerda faqat ko'rish.",
+        "Настройки терминалов (название, режим, подключение) — в агенте: на компьютере рядом с терминалом, трей → «Настройки…». Здесь только просмотр.");
+    public static string TerminalsNoneV2 => L("Hali hech bir agent terminal yozmagan.", "Ни один агент ещё не сообщил о терминалах.");
+    public static string TerminalSeen(DateTimeOffset at) => F($"oxirgi aloqa: {at:dd.MM HH:mm}", $"последняя связь: {at:dd.MM HH:mm}");
+    public static string TerminalDrift(int seconds) => F($"soat farqi: {seconds:+#;−#;0} s", $"расхождение часов: {seconds:+#;−#;0} с");
+    public static string TerminalDisabledMark => L("o'chirilgan", "отключён");
+    public static string TerminalAgent(string name) => F($"agent: {name}", $"агент: {name}");
+    public static string ServerSectionV2 => L("Server ulanishi", "Подключение к серверу");
+    public static string ServerStateLabel => L("Holat", "Состояние");
+    public static string ServerOnline => L("ulangan", "подключено");
+    public static string ServerUnavailable => L("aloqa yo'q", "нет связи");
+    public static string ServerChecking => L("tekshirilmoqda…", "проверка…");
+    public static string RealtimeOn => L("jonli yangilanish: bor", "живое обновление: есть");
+    public static string RealtimeOff => L("jonli yangilanish: yo'q (davriy so'rov)", "живое обновление: нет (периодический опрос)");
+    public static string DeviceNameLabel => L("Kompyuter nomi", "Имя компьютера");
+    public static string NotSet => L("ko'rsatilmagan", "не задан");
+    public static string ServerAddressesHintV2 => L(
+        "Manzillar o'rnatishda kiritilgan va shu kompyuterda saqlanadi. Avval lokal manzil, javob bo'lmasa — global.",
+        "Адреса заданы при установке и хранятся на этом компьютере. Сначала локальный адрес, при отсутствии ответа — глобальный.");
+
+    // B2.4 v2: server rejimida yopishda lokal backup yo'q — zaxira serverda jadval bo'yicha (eski qobiq matnlari o'zgarmaydi)
+    public static string ConfirmCloseV2(string month, int debtors) =>
+        F($"{month} yopilsinmi?\n\nOy faqat o'qish uchun bo'ladi (zaxira nusxa serverda jadval bo'yicha olinadi).",
+          $"Закрыть {month}?\n\nМесяц станет доступен только для чтения (резервная копия делается на сервере по расписанию).") +
+        (debtors > 0
+            ? F($"\nQoldig'i manfiy {debtors} ta xodimga keyingi oyda «qarz» avansi yoziladi.",
+                $"\nСотрудникам с отрицательным остатком ({debtors}) в следующем месяце будет записан аванс «долг».")
+            : "");
+    public static string PeriodsHintV2 => L(
+        "Oy yopilganda: qoldig'i manfiy xodimlarga keyingi oyda «qarz» avansi yoziladi, oy faqat o'qish uchun bo'ladi (zaxira nusxa serverda jadval bo'yicha olinadi). Qayta ochish — istalgan yopiq oy: undan keyingi yopiq oylar ham birga ochiladi, keyingi oylarga o'tgan «qarz» yozuvlari olib tashlanadi va qayta yopilganda yangidan hisoblanadi. Yangi oy — faqat barcha oylar yopiq bo'lsa.",
+        "При закрытии месяца: сотрудникам с отрицательным остатком в следующем месяце записывается аванс «долг», месяц становится доступен только для чтения (резервная копия делается на сервере по расписанию). Открыть заново можно любой закрытый месяц: следующие за ним закрытые месяцы открываются вместе с ним, перенесённые в следующие месяцы записи «долга» удаляются и при повторном закрытии рассчитываются заново. Новый месяц — только если все месяцы закрыты.");
+
     public static string ExcusedTip(bool paid) => paid
         ? L("Sababli kun — to'lanadi", "Уважительный день — оплачивается")
         : L("Sababli kun — to'lanmaydi", "Уважительный день — не оплачивается");

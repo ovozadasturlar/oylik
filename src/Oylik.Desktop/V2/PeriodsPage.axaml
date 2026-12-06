@@ -32,7 +32,7 @@
 
     <!-- R5/R6/R8 izohi -->
     <Border DockPanel.Dock="Bottom" Classes="warn" Margin="0,16,0,0">
-      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource WarnText}" LineHeight="20" Text="{r:T PeriodsHint}" />
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource WarnText}" LineHeight="20" Text="{r:T PeriodsHintV2}" />
     </Border>
 
     <Border Classes="card" ClipToBounds="True">

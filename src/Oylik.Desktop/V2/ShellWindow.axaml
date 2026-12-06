@@ -29,6 +29,9 @@
     <DataTemplate DataType="v2:PeriodsPageViewModel">
       <v2:PeriodsPage />
     </DataTemplate>
+    <DataTemplate DataType="v2:SettingsPageViewModel">
+      <v2:SettingsPage />
+    </DataTemplate>
     <DataTemplate DataType="v2:TodayPanelViewModel">
       <v2:TodayPage />
     </DataTemplate>

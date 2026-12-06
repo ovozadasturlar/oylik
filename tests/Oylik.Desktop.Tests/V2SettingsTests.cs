@@ -1,0 +1,470 @@
+using System.Net.Http.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http.Connections;
+using Oylik.Client;
+using Oylik.Client.Connection;
+using Oylik.Contracts;
+using Oylik.Contracts.V2;
+using Oylik.Desktop.Resources;
+using Oylik.Desktop.V2;
+using Oylik.Server.Tests;
+using Xunit;
+using UserRole = Oylik.Contracts.V2.UserRole;
+using RealtimeState = Oylik.Client.Connection.RealtimeState;
+using ServerClient = Oylik.Data.Sync.ServerClient;
+using ClientKind = Oylik.Contracts.ClientKind;
+using ScheduleKind = Oylik.Contracts.V2.ScheduleKind;
+
+namespace Oylik.Desktop.Tests;
+
+/// <summary>B2.5: Sozlamalar serverga qarshi — korxona/siyosat (RowVersion), tarmoqlar, jadvallar, hisoblar, terminallar (ko'rish), server.</summary>
+public sealed class V2SettingsTests : IAsyncLifetime
+{
+    private static readonly TimeZoneInfo Uz = TimeZoneInfo.CreateCustomTimeZone("UZ+5", TimeSpan.FromHours(5), "UZ+5", "UZ+5");
+    private readonly TestServer _server = new();
+    private readonly List<OylikApi> _apis = [];
+    private readonly List<SettingsPageViewModel> _pages = [];
+    private readonly ScriptedDialogs _dialogs = new();
+    private string _apiKey = "";
+    private string _password = "";
+    private Guid _installation;
+    private OylikApi _other = null!;
+    private UserDto _bux = null!;
+
+    public async Task InitializeAsync()
+    {
+        (_, _installation, _apiKey, _password) = await _server.RegisterV2Async();
+        _other = await ApiAsync("admin", _password, "other-pc");
+        _bux = await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "1234"));
+        await ApiAsync("buxgalter", "1234", "bux-pc");
+    }
+
+    public async Task DisposeAsync()
+    {
+        foreach (var p in _pages)
+            p.Dispose();
+        foreach (var a in _apis)
+            await a.DisposeAsync();
+        _server.Dispose();
+    }
+
+    private async Task<OylikApi> ApiAsync(string login, string password, string device)
+    {
+        var settings = ServerSettings.Create(null, "https://oylik.example", _apiKey, Guid.NewGuid(), deviceName: device);
+        var api = new OylikApi(settings, _server.Clock, _ => _server.CreateClient(), _ => _server.Server.CreateHandler(), HttpTransportType.LongPolling);
+        _apis.Add(api);
+        await api.LoginAsync(login, password);
+        return api;
+    }
+
+    private async Task<SettingsPageViewModel> PageAsync()
+    {
+        var api = await ApiAsync("admin", _password, "admin-pc");
+        var vm = new SettingsPageViewModel(api, () => _dialogs, server: api.Settings, selfUserId: api.Session!.User.Id, zone: Uz);
+        _pages.Add(vm);
+        await vm.LoadAsync();
+        vm.Error.Should().BeNull();
+        return vm;
+    }
+
+    private async Task<SettingsDto> ServerSettingsAsync() => await _other.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
+
+    [AvaloniaFact]
+    public async Task Company_and_policy_are_saved_with_row_version()
+    {
+        var vm = await PageAsync();
+        vm.IsDirty.Should().BeFalse();
+        vm.CompanyName = "Namuna MChJ";
+        vm.GraceMinutes = 7;
+        vm.OvertimeIndex = (int)OvertimeMode.Coefficient;
+        vm.OvertimeValue = 1.5m;
+        vm.GreenPercent = 90;
+        vm.YellowPercent = 60;
+        vm.IsDirty.Should().BeTrue();
+        await vm.SaveSettingsAsync();
+        vm.Error.Should().BeNull();
+        vm.Info.Should().Be(Strings.SettingsSaved);
+        vm.IsDirty.Should().BeFalse();
+
+        var s = await ServerSettingsAsync();
+        s.CompanyName.Should().Be("Namuna MChJ");
+        s.Policy.Should().Be(new SettingsPolicyDto(7, OvertimeMode.Coefficient, 1.5m, null, 90, 60));
+    }
+
+    [AvaloniaFact]
+    public async Task Conflict_reloads_server_values_and_dirty_fields_survive_nudges()
+    {
+        var vm = await PageAsync();
+        var s = await ServerSettingsAsync();
+        await _other.PutAsync<SettingsDto>(ApiV2.Routes.Settings, new UpdateSettingsRequest("Boshqa PC", s.DaysInMonth, s.HoursPerDay, s.QuickEntry, s.Policy, s.RowVersion));
+
+        vm.CompanyName = "Mening nomim";
+        await vm.OnNudge(new SyncNudge(SyncTopic.Settings));
+        vm.CompanyName.Should().Be("Mening nomim", "saqlanmagan kiritish turtki bilan o'chmaydi");
+
+        await vm.SaveSettingsAsync();
+        vm.Error.Should().Be(Strings.SettingsConflict);
+        vm.CompanyName.Should().Be("Boshqa PC");
+        vm.IsDirty.Should().BeFalse();
+        (await ServerSettingsAsync()).CompanyName.Should().Be("Boshqa PC");
+
+        await _other.PutAsync<SettingsDto>(ApiV2.Routes.Settings, (await ServerSettingsAsync()) is var c
+            ? new UpdateSettingsRequest("Uchinchi", c.DaysInMonth, c.HoursPerDay, c.QuickEntry, c.Policy, c.RowVersion) : null);
+        await vm.OnNudge(new SyncNudge(SyncTopic.Settings));
+        vm.CompanyName.Should().Be("Uchinchi", "o'zgarish yo'q bo'lsa — turtki yangilaydi");
+    }
+
+    [AvaloniaFact]
+    public async Task Invalid_percents_show_server_error()
+    {
+        var vm = await PageAsync();
+        vm.GreenPercent = 50;
+        vm.YellowPercent = 70;
+        await vm.SaveSettingsAsync();
+        vm.Error.Should().NotBeNullOrEmpty();
+        vm.Info.Should().BeNull();
+    }
+
+    [AvaloniaFact]
+    public async Task Branches_add_rename_and_reorder()
+    {
+        var vm = await PageAsync();
+        var names = vm.Branches.Select(b => b.NameText).ToList();
+        names.Should().NotBeEmpty();
+
+        _dialogs.Prompts.Enqueue("  Chilonzor ");
+        await vm.AddBranchAsync();
+        vm.Branches.Select(b => b.NameText).Should().Equal([.. names, "Chilonzor"]);
+        vm.Branches[0].CanMoveUp.Should().BeFalse();
+        vm.Branches[^1].CanMoveDown.Should().BeFalse();
+        vm.Branches[^2].CanMoveDown.Should().BeTrue();
+
+        var chilonzor = vm.Branches[^1];
+        chilonzor.NameText = "Yunusobod";
+        await chilonzor.CommitAsync();
+        vm.Error.Should().BeNull();
+        await chilonzor.MoveUpCommand.ExecuteAsync(null);
+        var expected = names.ToList();
+        expected.Insert(names.Count - 1, "Yunusobod");
+        vm.Branches.Select(b => b.NameText).Should().Equal(expected);
+
+        var server = await _other.GetAsync<List<BranchDto>>(ApiV2.Routes.Branches);
+        server.OrderBy(b => b.SortOrder).Select(b => b.Name).Should().Equal(expected);
+
+        var moved = vm.Branches.Single(b => b.NameText == "Yunusobod");
+        moved.NameText = "  ";
+        await moved.CommitAsync();
+        moved.NameText.Should().Be("Yunusobod", "bo'sh nom — eski nomga qaytadi");
+
+        // Band nom — server xatosi ko'rinadi, nom qaytadi
+        moved.NameText = names[0];
+        await moved.CommitAsync();
+        vm.Error.Should().NotBeNull();
+        vm.Branches.Single(b => b.Dto.Id == moved.Dto.Id).NameText.Should().Be("Yunusobod");
+    }
+
+    [AvaloniaFact]
+    public async Task Schedules_add_edit_copy_and_delete_only_unused()
+    {
+        var vm = await PageAsync();
+        var before = vm.Schedules.Count;
+        vm.ScheduleEditor = async e =>
+        {
+            e.Name = "Kechki smena";
+            e.StartText = "14:00";
+            e.DurationText = "8:00";
+            e.BreakMinutes = 30;
+            foreach (var d in e.Days)
+                d.IsChecked = d.Day is not DayOfWeek.Saturday;
+            await e.SaveAsync();
+            e.Error.Should().BeNull();
+        };
+        await vm.AddScheduleCommand.ExecuteAsync(null);
+        var added = vm.Schedules.Should().ContainSingle(s => s.Dto.Name == "Kechki smena").Subject;
+        (added.Dto.Kind, added.Dto.Start, added.Dto.DurationMinutes, added.Dto.BreakMinutes).Should().Be((ScheduleKind.Weekly, "14:00", 480, 30));
+        added.Dto.WeekDays.Should().Equal(1, 2, 3, 4, 5, 7);
+        vm.Schedules.Should().HaveCount(before + 1);
+
+        vm.ScheduleEditor = async e =>
+        {
+            e.IsCycle = true;
+            e.WorkDays = 2;
+            e.OffDays = 2;
+            await e.SaveAsync();
+        };
+        await added.EditCommand.ExecuteAsync(null);
+        var edited = vm.Schedules.Single(s => s.Dto.Id == added.Dto.Id);
+        (edited.Dto.Name, edited.Dto.Kind, edited.Dto.WorkDays, edited.Dto.OffDays).Should().Be(("Kechki smena", ScheduleKind.Cycle, 2, 2));
+
+        vm.ScheduleEditor = e => e.SaveAsync();
+        await edited.CopyCommand.ExecuteAsync(null);
+        vm.Schedules.Should().HaveCount(before + 2);
+        var copy = vm.Schedules.Single(s => s.Dto.Name == Strings.ScheduleCopyName("Kechki smena"));
+        copy.Dto.Id.Should().NotBe(edited.Dto.Id);
+
+        _dialogs.Confirm = true;
+        await copy.DeleteCommand.ExecuteAsync(null);
+        vm.Error.Should().BeNull();
+        vm.Schedules.Should().HaveCount(before + 1);
+
+        // Biriktirilgan jadval — ✕ yo'q
+        var employee = await _other.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Сардор"));
+        await _other.PutAsync<EmployeeV2Dto>(ApiV2.Routes.EmployeeSchedule(employee.Id),
+            new AssignScheduleRequest(edited.Dto.Id, new DateOnly(2026, 10, 1), new DateOnly(2026, 10, 1)));
+        await vm.OnNudge(new SyncNudge(SyncTopic.Schedules));
+        vm.Schedules.Single(s => s.Dto.Id == edited.Dto.Id).CanDelete.Should().BeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Sample_schedule_name_is_kept_when_not_changed()
+    {
+        Strings.SetLanguage(UiLanguage.Ru);
+        try
+        {
+            var vm = await PageAsync();
+            var row = vm.Schedules.Single(s => s.Dto.Id == Core.Domain.WorkSchedule.SampleDaytimeId);
+            row.Name.Should().NotBe(row.Dto.Name, "namuna nomi tarjimada");
+            vm.ScheduleEditor = async e =>
+            {
+                e.Name.Should().Be(row.Name);
+                e.StartText = "09:00";
+                await e.SaveAsync();
+                e.Error.Should().BeNull();
+            };
+            await row.EditCommand.ExecuteAsync(null);
+            var saved = vm.Schedules.Single(s => s.Dto.Id == row.Dto.Id).Dto;
+            (saved.Name, saved.Start).Should().Be((row.Dto.Name, "09:00"), "tarjima emas, asl nomi saqlanadi");
+        }
+        finally
+        {
+            Strings.SetLanguage(UiLanguage.UzLatn);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Accounts_create_role_active_password_and_sessions()
+    {
+        var vm = await PageAsync();
+        vm.Users.Select(u => u.Dto.Login).Should().Contain(["admin", "buxgalter"]);
+        var self = vm.Users.Single(u => u.Dto.Login == "admin");
+        self.IsSelf.Should().BeTrue();
+        self.Login.Should().Contain(Strings.YouMark);
+        var bux = vm.Users.Single(u => u.Dto.Id == _bux.Id);
+        bux.Sessions.Should().Be(1);
+        bux.CanCloseSessions.Should().BeTrue();
+
+        // Yangi hisob
+        vm.NewUserEditor = async e =>
+        {
+            e.Login = "qorovul";
+            e.Name = "Нодир";
+            e.Role = e.Roles.Single(r => r.Role == UserRole.Qorovul);
+            e.Password = "12";
+            await e.SaveAsync();
+            e.Error.Should().NotBeNull("parol qisqa");
+            e.Password = "5678";
+            await e.SaveAsync();
+            e.Error.Should().BeNull();
+        };
+        await vm.AddUserCommand.ExecuteAsync(null);
+        var guard = vm.Users.Single(u => u.Dto.Login == "qorovul");
+        guard.Role!.Role.Should().Be(UserRole.Qorovul);
+
+        // Rol
+        bux.Role = bux.Roles.Single(r => r.Role == UserRole.Rahbar);
+        await WaitAsync(() => vm.Users.Single(u => u.Dto.Id == _bux.Id).Dto.Role == UserRole.Rahbar);
+        (await _other.GetAsync<List<UserDto>>(ApiV2.Routes.Users)).Single(u => u.Id == _bux.Id).Role.Should().Be(UserRole.Rahbar);
+
+        // Oxirgi faol Admin — server rad etadi, qator qaytadi
+        self.Role = self.Roles.Single(r => r.Role == UserRole.Buxgalter);
+        await WaitAsync(() => vm.Error is not null);
+        await WaitAsync(() => vm.Users.Single(u => u.Dto.Login == "admin").Role!.Role == UserRole.Admin);
+        self.Role!.Role.Should().Be(UserRole.Admin);
+
+        // Sessiyalarni yopish
+        bux = vm.Users.Single(u => u.Dto.Id == _bux.Id);
+        _dialogs.Confirm = true;
+        await bux.CloseSessionsCommand.ExecuteAsync(null);
+        vm.Users.Single(u => u.Dto.Id == _bux.Id).Sessions.Should().Be(0);
+
+        // Parol
+        _dialogs.Prompts.Enqueue("9999");
+        await vm.Users.Single(u => u.Dto.Id == _bux.Id).SetPasswordCommand.ExecuteAsync(null);
+        vm.Info.Should().Be(Strings.PasswordChanged("buxgalter"));
+        await FluentActions.Awaiting(() => ApiAsync("buxgalter", "9999", "bux2")).Should().NotThrowAsync();
+
+        // Faollik: nofaol — sessiyalar yopiladi
+        vm.Users.Single(u => u.Dto.Id == _bux.Id).IsActive = false;
+        await WaitAsync(() => vm.Users.Single(u => u.Dto.Id == _bux.Id).Dto.IsActive == false);
+        vm.Users.Single(u => u.Dto.Id == _bux.Id).Sessions.Should().Be(0);
+    }
+
+    [AvaloniaFact]
+    public async Task Terminals_are_read_only_with_details_status_and_drift()
+    {
+        var vm = await PageAsync();
+        vm.HasNoTerminals.Should().BeTrue();
+
+        var desktop = new ServerClient("http://localhost", _apiKey, _server.CreateClient());
+        var code = (await desktop.CreateJoinCodeAsync(_installation)).Code;
+        var joined = await new ServerClient("http://localhost", null, _server.CreateClient()).JoinAsync(_installation, code, "Agent (1-zavod)", ClientKind.Agent);
+        var agent = _server.CreateClient();
+        agent.DefaultRequestHeaders.Add(Api.ApiKeyHeader, joined.ApiKey);
+        (await agent.PutAsJsonAsync(ApiV2.Routes.Terminals, new List<TerminalConfigDto>
+        {
+            new("SN-IN-0001", "Kirish", TerminalMode.In, true, "DS-K1T343MX", null, "192.0.2.10"),
+            new("SN-OUT-0002", "Chiqish", TerminalMode.Out, false),
+        }, Api.Json)).EnsureSuccessStatusCode();
+        var seen = new DateTimeOffset(2026, 10, 12, 7, 55, 0, TimeSpan.FromHours(5));
+        (await agent.PostAsJsonAsync(ApiV2.Routes.TerminalStatus, new List<TerminalStatusV2Dto>
+        {
+            new("SN-IN-0001", true, seen, null, 12, 9, 95, Guid.NewGuid()),
+            new("SN-OUT-0002", false, seen.AddHours(-2), "timeout", 3, 0, null, Guid.NewGuid()),
+        }, Api.Json)).EnsureSuccessStatusCode();
+
+        await vm.OnNudge(new SyncNudge(SyncTopic.Terminals));
+        vm.HasNoTerminals.Should().BeFalse();
+        vm.Terminals.Select(t => t.Title).Should().Equal("Chiqish", "Kirish");
+        var kirish = vm.Terminals.Single(t => t.Title == "Kirish");
+        kirish.Details.Should().Be("DS-K1T343MX · SN-IN-0001 · 192.0.2.10");
+        (kirish.IsOnline, kirish.StateText).Should().Be((true, Strings.TerminalOnline));
+        kirish.StatusText.Should().Contain(Strings.TerminalSeen(seen)).And.Contain(Strings.TerminalUsers(12, 9)).And.Contain("Agent (1-zavod)");
+        (kirish.DriftText, kirish.DriftWarn).Should().Be((Strings.TerminalDrift(95), true));
+        var chiqish = vm.Terminals.Single(t => t.Title == "Chiqish");
+        (chiqish.IsOnline, chiqish.HasDrift).Should().Be((false, false));
+        chiqish.StatusText.Should().Contain(Strings.TerminalDisabledMark);
+    }
+
+    [AvaloniaFact]
+    public async Task Server_section_shows_addresses_and_state()
+    {
+        var vm = await PageAsync();
+        vm.GlobalUrl.Should().Be("https://oylik.example");
+        vm.LocalUrl.Should().Be(Strings.NotSet);
+        vm.DeviceName.Should().Be("admin-pc");
+        vm.InstallationIdText.Should().NotBe("—");
+        vm.ServerStateText.Should().Be(Strings.ServerOnline);
+    }
+
+    private static async Task WaitAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            await Task.Delay(20);
+        }
+        condition().Should().BeTrue();
+    }
+}
+
+/// <summary>B2.5: Sozlamalar sahifasi 3 tilda — eng uzun matnlar kesilmaydi, gorizontal scroll yo'q.</summary>
+public sealed class V2SettingsLayoutTests : IDisposable
+{
+    private Window? _window;
+
+    public void Dispose()
+    {
+        _window?.Close();
+        Strings.SetLanguage(UiLanguage.UzLatn);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("uz-Latn")]
+    [InlineData("uz-Cyrl")]
+    [InlineData("ru")]
+    public async Task Longest_texts_fit(string lang)
+    {
+        Strings.SetLanguage(UiLanguages.Parse(lang));
+        var now = new DateTimeOffset(2026, 12, 31, 23, 59, 0, TimeSpan.FromHours(5));
+        var routes = new Dictionary<string, object>
+        {
+            [ApiV2.Routes.Settings] = new SettingsDto("Namuna ishlab chiqarish va savdo mas'uliyati cheklangan jamiyati", 26, 8, true,
+                new SettingsPolicyDto(15, OvertimeMode.HourlyRate, null, 99_999_999, 95, 75), "v"),
+            [ApiV2.Routes.Branches] = Enumerable.Range(1, 3).Select(i => new BranchDto(Guid.NewGuid(), $"{i}-tarmoq — Toshkent viloyati, Yangiyo'l tumani sanoat zonasi", i, "v")).ToList(),
+            [ApiV2.Routes.Schedules] = new List<ScheduleDto>
+            {
+                new(Core.Domain.WorkSchedule.SampleDailyId, "Sutkalik 08:00–08:00, kun ora", ScheduleKind.Cycle, "08:00", 1440, 120, [], 1, 1, true, "v"),
+                new(Guid.NewGuid(), "Kechki smena (ombor va yuklash-tushirish bo'limi uchun maxsus jadval)", ScheduleKind.Weekly, "23:45", 735, 105,
+                    [1, 2, 3, 4, 5, 6, 7], 0, 0, false, "v"),
+            },
+            [ApiV2.Routes.Users] = Enum.GetValues<UserRole>().Select((r, i) => new UserDto(i == 0 ? SelfId : Guid.NewGuid(),
+                $"login_juda_uzun_{i}_buxgalteriya", "Баходир ака Алишер ўғли Жамшидов-Бекзодов", r, i != 2, now, "v")).ToList(),
+            [ApiV2.Routes.Sessions] = Enumerable.Range(0, 12).Select(i => new SessionDto(Guid.NewGuid(), SelfId, "x", "pc", now, now, now)).ToList(),
+            [ApiV2.Routes.Terminals] = new List<TerminalViewDto>
+            {
+                new(new TerminalConfigDto("FX1234567890ABCDEF", "Asosiy kirish eshigi (ma'muriy bino, 1-qavat, qorovulxona yonida)", TerminalMode.Button, false,
+                        "DS-K1T343MX-ENGLISH-ULTRA", null, "192.0.2.254"),
+                    new TerminalStatusV2Dto("FX1234567890ABCDEF", false, now, "timeout", 99_999, 99_999, -3599, Guid.NewGuid()),
+                    Guid.NewGuid(), "Agent (ishlab chiqarish sexi, 2-zavod kompyuteri)", now),
+            },
+        };
+        var server = ServerSettings.Create("http://192.0.2.200:5000", "https://oylik.example.com", "k", Guid.NewGuid(),
+            deviceName: "BUXGALTERIYA-KOMPYUTERI-01");
+        var vm = new SettingsPageViewModel(new FakeApi(routes), () => null, server: server, selfUserId: SelfId,
+            zone: TimeZoneInfo.CreateCustomTimeZone("UZ+5", TimeSpan.FromHours(5), "UZ+5", "UZ+5"));
+        await vm.LoadAsync();
+        vm.Error.Should().BeNull();
+        vm.Users.Should().HaveCount(Enum.GetValues<UserRole>().Length);
+
+        var page = new SettingsPage { DataContext = vm };
+        _window = new Window { Content = new Border { Margin = new Thickness(232, 0, 0, 0), Child = page }, Width = 1366, Height = 768 };
+        _window.Show();
+        for (var i = 0; i < 3; i++)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            _window.UpdateLayout();
+        }
+
+        var scroller = page.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "Scroller");
+        scroller.Extent.Width.Should().BeLessThanOrEqualTo(scroller.Viewport.Width + 0.5, $"{lang}: gorizontal scroll yo'q");
+
+        var checkedBlocks = 0;
+        foreach (var tb in page.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text)))
+        {
+            if (tb.FindAncestorOfType<TextBox>() is not null)
+                continue;
+            if (tb.TextWrapping == Avalonia.Media.TextWrapping.NoWrap)
+                Measure.TextWidth(tb.Text!, tb.FontSize, tb.FontWeight)
+                    .Should().BeLessThanOrEqualTo(tb.Bounds.Width - tb.Padding.Left - tb.Padding.Right + 0.5, $"{lang}: «{tb.Text}»");
+            foreach (var parent in tb.GetVisualAncestors().OfType<Control>())
+            {
+                if (parent.ClipToBounds is false && parent is not (ComboBox or Button or Border { Classes.Count: > 0 }))
+                    continue;
+                var right = tb.TranslatePoint(new Point(tb.Bounds.Width, 0), parent)!.Value.X;
+                right.Should().BeLessThanOrEqualTo(parent.Bounds.Width + 0.5, $"{lang}: «{tb.Text}» {parent.GetType().Name} ichida");
+                if (parent is ScrollViewer)
+                    break;
+            }
+            checkedBlocks++;
+        }
+        checkedBlocks.Should().BeGreaterThan(60);
+    }
+
+    private static readonly Guid SelfId = Guid.NewGuid();
+
+    private sealed class FakeApi(Dictionary<string, object> routes) : IOylikApi
+    {
+        public UserSession? Session => null;
+        public ApiState State => ApiState.Online;
+        public event Action? SessionExpired { add { } remove { } }
+        public event Action<ApiState>? StateChanged { add { } remove { } }
+        public event Action<SyncNudge>? Nudged { add { } remove { } }
+        public event Action<RealtimeState>? RealtimeChanged { add { } remove { } }
+
+        public Task<T> GetAsync<T>(string path, CancellationToken ct = default) => Task.FromResult((T)routes[path]);
+        public Task<HealthResponse> CheckAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<UserSession> LoginAsync(string login, string password, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task LogoutAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<T> PostAsync<T>(string path, object? body, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task PostAsync(string path, object? body, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<T> PutAsync<T>(string path, object? body, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<T> PatchAsync<T>(string path, object? body, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task DeleteAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<byte[]?> GetBytesAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task PutBytesAsync(string path, byte[] content, string contentType, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+}

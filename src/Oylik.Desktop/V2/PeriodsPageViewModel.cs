@@ -193,7 +193,7 @@ public sealed partial class PeriodsPageViewModel : ObservableObject
         if (!await RunAsync(async () => page = await _api.GetAsync<PayrollPageDto>(ApiV2.Routes.Period(row.Dto.Id))))
             return;
         var debtors = page!.Lines.Count(l => l.Remainder < 0);
-        if (!await dialogs.ConfirmAsync(Strings.ConfirmClose(month, debtors), Strings.ClosePeriod, Strings.Cancel))
+        if (!await dialogs.ConfirmAsync(Strings.ConfirmCloseV2(month, debtors), Strings.ClosePeriod, Strings.Cancel))
             return;
         await RunAsync(async () =>
         {

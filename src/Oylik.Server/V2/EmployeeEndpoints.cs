@@ -426,6 +426,8 @@ public static class EmployeeEndpoints
                 return V2Results.Conflict(PayrollEndpoints.ToDto(ws.Db, branch));
             if (req.Name is not null && !ValidName(req.Name))
                 return V2Results.Validation("Nom noto'g'ri.");
+            if (req.Name is not null && ws.Branches.Any(b => b.Id != id && Domain.NameComparer.Instance.Equals(b.Name, req.Name.Trim())))
+                return V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.Validation, "Bu nom band.");
             var engine = ws.NewEngine();
             if (req.Name is not null)
                 engine.RenameBranch(branch, req.Name);

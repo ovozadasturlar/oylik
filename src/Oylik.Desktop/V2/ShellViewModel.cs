@@ -384,6 +384,10 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
                 var periods = new PeriodsPageViewModel(_api, user.Role, () => Dialogs, OpenPeriod, Navigate);
                 _firstLoads[page] = periods.LoadAsync();
                 return periods;
+            case V2Page.Settings when SignedInUser is { } user:
+                var settings = new SettingsPageViewModel(_api, () => Dialogs, this, Settings, user.Id, ui: _ui);
+                _firstLoads[page] = settings.LoadAsync();
+                return settings;
             case V2Page.Attendance when SignedInUser is { } user:
                 var attendance = new AttendancePageViewModel(_api, user.Role, () => Dialogs);
                 _firstLoads[page] = attendance.LoadAsync();
@@ -410,6 +414,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             _ = attendance.OnNudge(nudge);
         if (_pages.GetValueOrDefault(V2Page.Periods) is PeriodsPageViewModel periods)
             _ = periods.OnNudge(nudge);
+        if (_pages.GetValueOrDefault(V2Page.Settings) is SettingsPageViewModel settings)
+            _ = settings.OnNudge(nudge);
         if (_pages.GetValueOrDefault(V2Page.Today) is TodayPanelViewModel today)
             _ = today.OnNudge(nudge);
     }
@@ -460,9 +466,12 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void ToggleTheme()
+    private void ToggleTheme() => SetTheme(IsDarkActual ? Oylik.Core.Domain.UiTheme.Light : Oylik.Core.Domain.UiTheme.Dark);
+
+    /// <summary>Sozlamalar → Ko'rinish (Yorug' / Qorong'i / Tizim) va yon paneldagi tugma — ui.json ga yoziladi.</summary>
+    public void SetTheme(Oylik.Core.Domain.UiTheme theme)
     {
-        Theme = IsDarkActual ? Oylik.Core.Domain.UiTheme.Light : Oylik.Core.Domain.UiTheme.Dark;
+        Theme = theme;
         ApplyTheme?.Invoke(Theme);
         SaveUi(_uiSettings with { Theme = Theme });
     }
@@ -515,6 +524,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         foreach (var p in _pages.Values.OfType<TodayPanelViewModel>())
             p.Build();
         foreach (var p in _pages.Values.OfType<PeriodsPageViewModel>())
+            p.RefreshTexts();
+        foreach (var p in _pages.Values.OfType<SettingsPageViewModel>())
             p.RefreshTexts();
         if (SignedInUser is { } u)
             RoleText = Strings.RoleNameV2(u.Role);

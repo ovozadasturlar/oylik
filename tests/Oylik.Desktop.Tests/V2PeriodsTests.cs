@@ -100,7 +100,7 @@ public sealed class V2PeriodsTests : IAsyncLifetime
         _dialogs.Confirm = false;
         await vm.CloseAsync();
         vm.Items.Single().IsOpen.Should().BeTrue("tasdiqlanmadi");
-        _dialogs.Messages.Last().Should().Be(Strings.ConfirmClose(Strings.Month(new MonthKey(2026, 10)), 0));
+        _dialogs.Messages.Last().Should().Be(Strings.ConfirmCloseV2(Strings.Month(new MonthKey(2026, 10)), 0));
 
         _dialogs.Confirm = true;
         await vm.CloseAsync();
@@ -125,7 +125,7 @@ public sealed class V2PeriodsTests : IAsyncLifetime
         var (vm, _, _) = await PageAsync();
         vm.Items.Single().Should().Match<PeriodRowV2>(r => r.RemainderNegative == false && r.Remainder == NumberText.Money(900_000));
         await vm.CloseAsync();
-        _dialogs.Messages.Last().Should().Be(Strings.ConfirmClose(Strings.Month(new MonthKey(2026, 10)), 1), "qoldig'i manfiy 1 xodim");
+        _dialogs.Messages.Last().Should().Be(Strings.ConfirmCloseV2(Strings.Month(new MonthKey(2026, 10)), 1), "qoldig'i manfiy 1 xodim");
         vm.Error.Should().BeNull();
         // R6.2: qarzdor bor — keyingi oy o'zi ochiladi, qarz unda avans
         vm.Items.Select(i => (i.Dto.Month, i.IsOpen)).Should().Equal((11, true), (10, false));

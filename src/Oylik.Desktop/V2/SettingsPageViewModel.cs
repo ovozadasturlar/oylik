@@ -1,0 +1,635 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Oylik.Client;
+using Oylik.Client.Connection;
+using Oylik.Contracts;
+using Oylik.Contracts.V2;
+using Oylik.Desktop.Resources;
+using Oylik.Desktop.Services;
+using Oylik.Desktop.ViewModels;
+using UiTheme = Oylik.Core.Domain.UiTheme;
+
+namespace Oylik.Desktop.V2;
+
+/// <summary>Sozlamalar → Tarmoqlar: nom shu yerda (Enter / fokus chiqishi), tartib ↑ ↓.</summary>
+public sealed partial class BranchRowV2(SettingsPageViewModel parent, BranchDto dto) : ObservableObject
+{
+    public BranchDto Dto { get; set; } = dto;
+    [ObservableProperty] private string _nameText = dto.Name;
+    [ObservableProperty] private bool _canMoveUp;
+    [ObservableProperty] private bool _canMoveDown;
+
+    public Task CommitAsync() => parent.RenameBranchAsync(this);
+
+    [RelayCommand]
+    private Task MoveUp() => parent.MoveBranchAsync(this, -1);
+
+    [RelayCommand]
+    private Task MoveDown() => parent.MoveBranchAsync(this, +1);
+}
+
+/// <summary>Sozlamalar → Ish jadvallari: bitta shablon (biriktirilgani o'chirilmaydi).</summary>
+public sealed partial class ScheduleRowV2(SettingsPageViewModel parent, ScheduleDto dto) : ObservableObject
+{
+    public ScheduleDto Dto { get; } = dto;
+    public string Name => Strings.ScheduleName(V2Schedules.ToDomain(Dto));
+    public string Summary => Strings.ScheduleSummary(V2Schedules.ToDomain(Dto));
+    public bool CanDelete => !Dto.InUse;
+
+    [RelayCommand]
+    private Task Edit() => parent.EditScheduleAsync(Dto, null);
+
+    [RelayCommand]
+    private Task Copy() => parent.EditScheduleAsync(null, Dto);
+
+    [RelayCommand]
+    private Task Delete() => parent.DeleteScheduleAsync(this);
+}
+
+/// <summary>Sozlamalar → Hisoblar: rol va faollik shu yerda (darhol saqlanadi), parol va sessiyalar — tugmalar bilan.</summary>
+public sealed partial class UserRowV2 : ObservableObject
+{
+    private readonly SettingsPageViewModel _parent;
+    private bool _loading;
+
+    public UserRowV2(SettingsPageViewModel parent, UserDto dto, int sessions, bool isSelf)
+    {
+        _parent = parent;
+        IsSelf = isSelf;
+        Update(dto, sessions);
+    }
+
+    public UserDto Dto { get; private set; } = null!;
+    public bool IsSelf { get; }
+    public string Login => IsSelf ? $"{Dto.Login} {Strings.YouMark}" : Dto.Login;
+    public string Name => Dto.Name;
+    public int Sessions { get; private set; }
+    public string SessionsText => Strings.SessionsCount(Sessions);
+    public bool CanCloseSessions => Sessions > 0;
+    public IReadOnlyList<RoleOption> Roles => _parent.Roles;
+
+    [ObservableProperty] private RoleOption? _role;
+    [ObservableProperty] private bool _isActive;
+
+    public void Update(UserDto dto, int sessions)
+    {
+        _loading = true;
+        Dto = dto;
+        Sessions = sessions;
+        Role = _parent.Roles.First(r => r.Role == dto.Role);
+        IsActive = dto.IsActive;
+        _loading = false;
+        OnPropertyChanged(string.Empty);
+    }
+
+    /// <summary>Til almashdi — rol nomlari (ComboBox tanlovi qayta beriladi).</summary>
+    public void RefreshTexts()
+    {
+        _loading = true;
+        OnPropertyChanged(nameof(Roles));
+        Role = _parent.Roles.First(r => r.Role == Dto.Role);
+        _loading = false;
+        OnPropertyChanged(nameof(Login));
+        OnPropertyChanged(nameof(SessionsText));
+    }
+
+    partial void OnRoleChanged(RoleOption? value)
+    {
+        if (!_loading && value is not null && value.Role != Dto.Role)
+            _ = _parent.UpdateUserAsync(this, new UpdateUserRequest(Role: value.Role, RowVersion: Dto.RowVersion));
+    }
+
+    partial void OnIsActiveChanged(bool value)
+    {
+        if (!_loading && value != Dto.IsActive)
+            _ = _parent.UpdateUserAsync(this, new UpdateUserRequest(IsActive: value, RowVersion: Dto.RowVersion));
+    }
+
+    [RelayCommand]
+    private Task SetPassword() => _parent.SetPasswordAsync(this);
+
+    [RelayCommand]
+    private Task CloseSessions() => _parent.CloseSessionsAsync(this);
+}
+
+/// <summary>Sozlamalar → Face ID terminallar (faqat ko'rish): katta nom, model · seriya · IP, holat, soat farqi.</summary>
+public sealed class TerminalRowV2(TerminalViewDto view, TimeZoneInfo zone)
+{
+    public TerminalViewDto View { get; } = view;
+    public string Title => View.Config.Name;
+    public string Details => string.Join(" · ", new[] { View.Config.Model, View.Config.Serial, View.Config.LastIp }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    public bool IsOnline => View.Status?.Online == true;
+    public bool IsOffline => !IsOnline;
+    public string StateText => IsOnline ? Strings.TerminalOnline : Strings.TerminalOffline;
+    public string StatusText => string.Join(" · ", new[]
+    {
+        View.Status?.LastSeenAt is { } at ? Strings.TerminalSeen(TimeZoneInfo.ConvertTime(at, zone)) : null,
+        View.Status is { } s ? Strings.TerminalUsers(s.UsersCount, s.FacesCount) : null,
+        View.Config.Enabled ? null : Strings.TerminalDisabledMark,
+        View.OwnerAgentName is { Length: > 0 } agent ? Strings.TerminalAgent(agent) : null,
+    }.Where(t => t is not null));
+    public string? DriftText => View.Status?.ClockDriftSec is { } d && d != 0 ? Strings.TerminalDrift(d) : null;
+    public bool HasDrift => DriftText is not null;
+    /// <summary>A12: 60 s dan ortiq farq — ogohlantirish rangi.</summary>
+    public bool DriftWarn => View.Status?.ClockDriftSec is { } d && Math.Abs(d) > 60;
+}
+
+/// <summary>
+/// B2.5 Sozlamalar (TZ 5.6, faqat Admin): Ko'rinish (lokal), Korxona va siyosat (H5, H7, H12; PUT RowVersion bilan), Tarmoqlar,
+/// Ish jadvallari (H1 tahrir oynasi), Hisoblar (rol, faollik, parol, sessiyalar), Face ID terminallar (faqat ko'rish — sozlama agentda),
+/// Server ulanishi (6.1 manzillar, holat). Turtkilar: Settings, Schedules, Users, Terminals.
+/// </summary>
+public sealed partial class SettingsPageViewModel : ObservableObject, IDisposable
+{
+    private readonly IOylikApi _api;
+    private readonly Func<IDialogs?> _dialogs;
+    private readonly ShellViewModel? _shell;
+    private readonly ServerSettings? _server;
+    private readonly TimeZoneInfo _zone;
+    private readonly Action<Action> _ui;
+    private SettingsDto? _settings;
+    private bool _loadingSettings;
+    private int _version;
+
+    public SettingsPageViewModel(IOylikApi api, Func<IDialogs?> dialogs, ShellViewModel? shell = null, ServerSettings? server = null,
+        Guid? selfUserId = null, TimeZoneInfo? zone = null, Action<Action>? ui = null)
+    {
+        _ui = ui ?? (a => a());
+        _api = api;
+        _dialogs = dialogs;
+        _shell = shell;
+        _server = server;
+        SelfUserId = selfUserId;
+        _zone = zone ?? TimeZoneInfo.Local;
+        _api.StateChanged += OnApiState;
+        _api.RealtimeChanged += OnRealtime;
+        Realtime = (_api as OylikApi)?.RealtimeState ?? RealtimeState.Off;
+        RebuildOptions();
+    }
+
+    public Guid? SelfUserId { get; }
+
+    private void OnApiState(ApiState _) => _ui(() => OnPropertyChanged(nameof(ServerStateText)));
+    private void OnRealtime(RealtimeState state) => _ui(() => Realtime = state);
+
+    public void Dispose()
+    {
+        _api.StateChanged -= OnApiState;
+        _api.RealtimeChanged -= OnRealtime;
+    }
+
+    [ObservableProperty] private string? _error;
+    [ObservableProperty] private string? _info;
+
+    // ---------- Ko'rinish (lokal, ui.json) ----------
+
+    public IReadOnlyList<string> LanguageNames => Strings.LanguageNames;
+
+    public int LanguageIndex
+    {
+        get => _shell?.LanguageIndex ?? (int)Strings.Language;
+        set
+        {
+            if (_shell is not null)
+                _shell.LanguageIndex = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsLightTheme
+    {
+        get => _shell?.Theme == UiTheme.Light;
+        set { if (value) SetTheme(UiTheme.Light); }
+    }
+
+    public bool IsDarkTheme
+    {
+        get => _shell?.Theme == UiTheme.Dark;
+        set { if (value) SetTheme(UiTheme.Dark); }
+    }
+
+    public bool IsSystemTheme
+    {
+        get => _shell?.Theme == UiTheme.System;
+        set { if (value) SetTheme(UiTheme.System); }
+    }
+
+    private void SetTheme(UiTheme theme)
+    {
+        _shell?.SetTheme(theme);
+        OnPropertyChanged(nameof(IsLightTheme));
+        OnPropertyChanged(nameof(IsDarkTheme));
+        OnPropertyChanged(nameof(IsSystemTheme));
+    }
+
+    // ---------- Korxona va siyosat ----------
+
+    public IReadOnlyList<string> OvertimeOptions { get; private set; } = [];
+    public IReadOnlyList<RoleOption> Roles { get; private set; } = [];
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private string _companyName = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _daysInMonth;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _hoursPerDay;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private bool _quickEntry;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _graceMinutes;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty), nameof(HasOvertimeValue))] private int _overtimeIndex;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _overtimeValue;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _greenPercent;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _yellowPercent;
+
+    public bool HasOvertimeValue => OvertimeIndex > 0;
+
+    /// <summary>Kiritilgan, lekin saqlanmagan o'zgarish bor — turtki maydonlarni ustidan yozmaydi.</summary>
+    public bool IsDirty => _settings is { } s && !_loadingSettings && BuildRequest() is var r
+        && (r.CompanyName != s.CompanyName || r.DaysInMonth != s.DaysInMonth || r.HoursPerDay != s.HoursPerDay || r.QuickEntry != s.QuickEntry
+            || r.Policy != s.Policy);
+
+    private void ShowSettings(SettingsDto s)
+    {
+        _settings = s;
+        _loadingSettings = true;
+        CompanyName = s.CompanyName;
+        DaysInMonth = s.DaysInMonth;
+        HoursPerDay = s.HoursPerDay;
+        QuickEntry = s.QuickEntry;
+        GraceMinutes = s.Policy.GraceMinutes;
+        OvertimeIndex = (int)s.Policy.OvertimeMode;
+        OvertimeValue = s.Policy.OvertimeMode switch
+        {
+            OvertimeMode.Coefficient => s.Policy.OvertimeCoefficient ?? 1m,
+            OvertimeMode.HourlyRate => s.Policy.OvertimeHourlyRate ?? 0,
+            _ => null,
+        };
+        GreenPercent = s.Policy.GreenPercent ?? 95;
+        YellowPercent = s.Policy.YellowPercent ?? 75;
+        _loadingSettings = false;
+        OnPropertyChanged(nameof(IsDirty));
+    }
+
+    private UpdateSettingsRequest BuildRequest()
+    {
+        var mode = (OvertimeMode)Math.Clamp(OvertimeIndex, 0, 2);
+        var policy = new SettingsPolicyDto(
+            (int)(GraceMinutes ?? 0),
+            mode,
+            mode == OvertimeMode.Coefficient ? OvertimeValue ?? 1m : null,
+            mode == OvertimeMode.HourlyRate ? (long)(OvertimeValue ?? 0) : null,
+            (int)(GreenPercent ?? 95),
+            (int)(YellowPercent ?? 75));
+        return new UpdateSettingsRequest(CompanyName.Trim(), (int)(DaysInMonth ?? 0), (int)(HoursPerDay ?? 0), QuickEntry, policy, _settings?.RowVersion ?? "");
+    }
+
+    [RelayCommand]
+    public async Task SaveSettingsAsync()
+    {
+        Info = null;
+        try
+        {
+            ShowSettings(await _api.PutAsync<SettingsDto>(ApiV2.Routes.Settings, BuildRequest()));
+            Error = null;
+            Info = Strings.SettingsSaved;
+        }
+        catch (ServerUnavailableException)
+        {
+        }
+        catch (ApiException ex) when (ex.Code == ProblemCodes.RowConflict)
+        {
+            await LoadSettingsAsync(force: true);
+            Error = Strings.SettingsConflict;
+        }
+        catch (ApiException ex)
+        {
+            Error = V2Errors.Text(ex);
+        }
+    }
+
+    [RelayCommand]
+    private Task RevertSettings() => LoadSettingsAsync(force: true);
+
+    private async Task LoadSettingsAsync(bool force)
+    {
+        if (!force && IsDirty)
+            return;
+        await RunAsync(async () =>
+        {
+            var s = await _api.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
+            if (force || !IsDirty)
+                ShowSettings(s);
+        });
+    }
+
+    // ---------- Tarmoqlar ----------
+
+    public ObservableCollection<BranchRowV2> Branches { get; } = [];
+
+    private void ShowBranches(IEnumerable<BranchDto> branches)
+    {
+        var ordered = branches.OrderBy(b => b.SortOrder).ThenBy(b => b.Name, Core.Domain.NameComparer.Instance).ToList();
+        var byId = Branches.ToDictionary(b => b.Dto.Id);
+        Branches.Clear();
+        foreach (var b in ordered)
+        {
+            if (byId.TryGetValue(b.Id, out var row))
+            {
+                row.Dto = b;
+                row.NameText = b.Name;
+            }
+            else
+                row = new BranchRowV2(this, b);
+            Branches.Add(row);
+        }
+        for (var i = 0; i < Branches.Count; i++)
+        {
+            Branches[i].CanMoveUp = i > 0;
+            Branches[i].CanMoveDown = i < Branches.Count - 1;
+        }
+    }
+
+    private Task ReloadBranchesAsync() => RunAsync(async () => ShowBranches(await _api.GetAsync<List<BranchDto>>(ApiV2.Routes.Branches)));
+
+    [RelayCommand]
+    public async Task AddBranchAsync()
+    {
+        if (_dialogs() is not { } dialogs || await dialogs.PromptAsync(Strings.NewBranchTitle, Strings.NewBranchPrompt) is not { } name
+            || string.IsNullOrWhiteSpace(name))
+            return;
+        if (await RunAsync(() => _api.PostAsync<BranchDto>(ApiV2.Routes.Branches, new CreateBranchRequest(name.Trim()))))
+            await ReloadBranchesAsync();
+    }
+
+    internal async Task RenameBranchAsync(BranchRowV2 row)
+    {
+        var name = row.NameText.Trim();
+        if (name == row.Dto.Name)
+            return;
+        if (name.Length == 0)
+        {
+            row.NameText = row.Dto.Name;
+            return;
+        }
+        var ok = await RunAsync(() => _api.PatchAsync<BranchDto>(ApiV2.Routes.Branch(row.Dto.Id), new UpdateBranchRequest(Name: name, RowVersion: row.Dto.RowVersion)));
+        if (!ok)
+            row.NameText = row.Dto.Name;
+        await KeepErrorAsync(ok, ReloadBranchesAsync);
+    }
+
+    /// <summary>Qo'shni bilan SortOrder almashadi (ikki PATCH); teng tartib bo'lsa — indeks bo'yicha qayta raqamlanadi.</summary>
+    internal async Task MoveBranchAsync(BranchRowV2 row, int delta)
+    {
+        var i = Branches.IndexOf(row);
+        var j = i + delta;
+        if (i < 0 || j < 0 || j >= Branches.Count)
+            return;
+        var other = Branches[j];
+        var (a, b) = row.Dto.SortOrder != other.Dto.SortOrder ? (other.Dto.SortOrder, row.Dto.SortOrder) : (j + 1, i + 1);
+        var ok = await RunAsync(async () =>
+        {
+            await _api.PatchAsync<BranchDto>(ApiV2.Routes.Branch(row.Dto.Id), new UpdateBranchRequest(SortOrder: a, RowVersion: row.Dto.RowVersion));
+            await _api.PatchAsync<BranchDto>(ApiV2.Routes.Branch(other.Dto.Id), new UpdateBranchRequest(SortOrder: b, RowVersion: other.Dto.RowVersion));
+        });
+        await KeepErrorAsync(ok, ReloadBranchesAsync);
+    }
+
+    // ---------- Ish jadvallari ----------
+
+    public ObservableCollection<ScheduleRowV2> Schedules { get; } = [];
+
+    private void ShowSchedules(IEnumerable<ScheduleDto> schedules)
+    {
+        Schedules.Clear();
+        foreach (var s in schedules)
+            Schedules.Add(new ScheduleRowV2(this, s));
+    }
+
+    private Task ReloadSchedulesAsync() => RunAsync(async () => ShowSchedules(await _api.GetAsync<List<ScheduleDto>>(ApiV2.Routes.Schedules)));
+
+    [RelayCommand]
+    private Task AddSchedule() => EditScheduleAsync(null, null);
+
+    /// <summary>Oyna (testda — <see cref="ScheduleEditor"/> orqali almashtiriladi).</summary>
+    internal async Task EditScheduleAsync(ScheduleDto? original, ScheduleDto? template)
+    {
+        var vm = new V2ScheduleEditViewModel(_api, original, template);
+        if (ScheduleEditor is not null)
+            await ScheduleEditor(vm);
+        else if (_dialogs() is { } dialogs)
+            await dialogs.ShowDialogAsync(new V2ScheduleEditWindow { DataContext = vm });
+        if (vm.Saved is not null)
+            await ReloadSchedulesAsync();
+    }
+
+    /// <summary>Testlar uchun: oyna o'rniga shu funksiya chaqiriladi.</summary>
+    public Func<V2ScheduleEditViewModel, Task>? ScheduleEditor { get; set; }
+
+    internal async Task DeleteScheduleAsync(ScheduleRowV2 row)
+    {
+        if (!row.CanDelete || _dialogs() is not { } dialogs || !await dialogs.ConfirmAsync(Strings.ConfirmDeleteSchedule(row.Name), defaultNo: true))
+            return;
+        if (await RunAsync(() => _api.DeleteAsync(ApiV2.Routes.Schedule(row.Dto.Id))))
+            await ReloadSchedulesAsync();
+    }
+
+    // ---------- Hisoblar ----------
+
+    public ObservableCollection<UserRowV2> Users { get; } = [];
+    private List<SessionDto> _sessions = [];
+
+    private void ShowUsers(IEnumerable<UserDto> users, List<SessionDto> sessions)
+    {
+        _sessions = sessions;
+        var byId = Users.ToDictionary(u => u.Dto.Id);
+        Users.Clear();
+        foreach (var u in users.OrderByDescending(u => u.IsActive).ThenBy(u => u.Role).ThenBy(u => u.Login, StringComparer.OrdinalIgnoreCase))
+        {
+            var count = sessions.Count(s => s.UserId == u.Id);
+            if (byId.TryGetValue(u.Id, out var row))
+                row.Update(u, count);
+            else
+                row = new UserRowV2(this, u, count, u.Id == SelfUserId);
+            Users.Add(row);
+        }
+    }
+
+    private Task ReloadUsersAsync() => RunAsync(async () =>
+    {
+        var users = _api.GetAsync<List<UserDto>>(ApiV2.Routes.Users);
+        var sessions = _api.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions);
+        await Task.WhenAll(users, sessions);
+        ShowUsers(users.Result, sessions.Result);
+    });
+
+    /// <summary>Testlar uchun: «Yangi hisob» oynasi o'rniga.</summary>
+    public Func<V2NewUserViewModel, Task>? NewUserEditor { get; set; }
+
+    [RelayCommand]
+    public async Task AddUserAsync()
+    {
+        var vm = new V2NewUserViewModel(_api);
+        if (NewUserEditor is not null)
+            await NewUserEditor(vm);
+        else if (_dialogs() is { } dialogs)
+            await dialogs.ShowDialogAsync(new V2NewUserWindow { DataContext = vm });
+        if (vm.Created is not null)
+            await ReloadUsersAsync();
+    }
+
+    /// <summary>Rol yoki faollik: xato bo'lsa (masalan, oxirgi Admin) — qator serverdagi holatga qaytadi.</summary>
+    internal async Task UpdateUserAsync(UserRowV2 row, UpdateUserRequest request)
+    {
+        var ok = await RunAsync(() => _api.PatchAsync<UserDto>(ApiV2.Routes.User(row.Dto.Id), request));
+        await KeepErrorAsync(ok, ReloadUsersAsync);
+        if (Users.FirstOrDefault(u => u.Dto.Id == row.Dto.Id) is { } fresh && !ReferenceEquals(fresh, row))
+            row.Update(fresh.Dto, fresh.Sessions);
+    }
+
+    internal async Task SetPasswordAsync(UserRowV2 row)
+    {
+        if (_dialogs() is not { } dialogs || await dialogs.PromptAsync(Strings.SetPasswordAction, Strings.PasswordPrompt(row.Dto.Login)) is not { } password
+            || password.Length == 0)
+            return;
+        var ok = await RunAsync(() => _api.PostAsync(ApiV2.Routes.UserPassword(row.Dto.Id), new SetPasswordRequest(password)));
+        if (ok)
+            Info = Strings.PasswordChanged(row.Dto.Login);
+        await KeepErrorAsync(ok, ReloadUsersAsync);
+    }
+
+    internal async Task CloseSessionsAsync(UserRowV2 row)
+    {
+        var sessions = _sessions.Where(s => s.UserId == row.Dto.Id).ToList();
+        if (sessions.Count == 0 || _dialogs() is not { } dialogs
+            || !await dialogs.ConfirmAsync(Strings.ConfirmCloseSessions(row.Dto.Login, sessions.Count), defaultNo: true))
+            return;
+        var ok = await RunAsync(async () =>
+        {
+            foreach (var s in sessions)
+                await _api.DeleteAsync(ApiV2.Routes.Session(s.Id));
+        });
+        await KeepErrorAsync(ok, ReloadUsersAsync);
+    }
+
+    // ---------- Terminallar (faqat ko'rish) ----------
+
+    public ObservableCollection<TerminalRowV2> Terminals { get; } = [];
+    [ObservableProperty] private bool _hasNoTerminals;
+
+    private void ShowTerminals(IEnumerable<TerminalViewDto> terminals)
+    {
+        Terminals.Clear();
+        foreach (var t in terminals.OrderBy(t => t.Config.Name, StringComparer.CurrentCultureIgnoreCase))
+            Terminals.Add(new TerminalRowV2(t, _zone));
+        HasNoTerminals = Terminals.Count == 0;
+    }
+
+    private Task ReloadTerminalsAsync() => RunAsync(async () => ShowTerminals(await _api.GetAsync<List<TerminalViewDto>>(ApiV2.Routes.Terminals)));
+
+    // ---------- Server ulanishi (6.1) ----------
+
+    public string LocalUrl => _server?.LocalUrl is { Length: > 0 } u ? u : Strings.NotSet;
+    public string GlobalUrl => _server?.GlobalUrl is { Length: > 0 } u ? u : Strings.NotSet;
+    public string InstallationIdText => _server?.InstallationId.ToString() ?? "—";
+    public string DeviceName => _server?.DeviceName is { Length: > 0 } d ? d : Environment.MachineName;
+
+    public string ServerStateText => _api.State switch
+    {
+        ApiState.Online => Strings.ServerOnline,
+        ApiState.Unavailable => Strings.ServerUnavailable,
+        _ => Strings.ServerChecking,
+    };
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(RealtimeText))] private RealtimeState _realtime;
+    public string RealtimeText => Realtime == RealtimeState.Connected ? Strings.RealtimeOn : Strings.RealtimeOff;
+
+    // ---------- Yuklash va turtkilar ----------
+
+    public async Task LoadAsync()
+    {
+        var version = ++_version;
+        await RunAsync(async () =>
+        {
+            var settings = _api.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
+            var branches = _api.GetAsync<List<BranchDto>>(ApiV2.Routes.Branches);
+            var schedules = _api.GetAsync<List<ScheduleDto>>(ApiV2.Routes.Schedules);
+            var users = _api.GetAsync<List<UserDto>>(ApiV2.Routes.Users);
+            var sessions = _api.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions);
+            var terminals = _api.GetAsync<List<TerminalViewDto>>(ApiV2.Routes.Terminals);
+            await Task.WhenAll(settings, branches, schedules, users, sessions, terminals);
+            if (version != _version)
+                return;
+            ShowSettings(settings.Result);
+            ShowBranches(branches.Result);
+            ShowSchedules(schedules.Result);
+            ShowUsers(users.Result, sessions.Result);
+            ShowTerminals(terminals.Result);
+        });
+    }
+
+    public Task OnNudge(SyncNudge nudge) => nudge.Topic switch
+    {
+        SyncTopic.Settings => Task.WhenAll(LoadSettingsAsync(force: false), ReloadBranchesAsync()),
+        SyncTopic.Schedules => ReloadSchedulesAsync(),
+        SyncTopic.Users => ReloadUsersAsync(),
+        SyncTopic.Terminals or SyncTopic.Terminal or SyncTopic.Devices => ReloadTerminalsAsync(),
+        SyncTopic.All => LoadAsync(),
+        _ => Task.CompletedTask,
+    };
+
+    /// <summary>Til almashdi.</summary>
+    public void RefreshTexts()
+    {
+        var index = OvertimeIndex;
+        RebuildOptions();
+        _loadingSettings = true;
+        OvertimeIndex = -1;
+        OvertimeIndex = index;
+        _loadingSettings = false;
+        foreach (var u in Users)
+            u.RefreshTexts();
+        ShowSchedules(Schedules.Select(s => s.Dto).ToList());
+        ShowTerminals(Terminals.Select(t => t.View).ToList());
+        OnPropertyChanged(nameof(LanguageIndex));
+        OnPropertyChanged(nameof(ServerStateText));
+        OnPropertyChanged(nameof(RealtimeText));
+        OnPropertyChanged(nameof(LocalUrl));
+        OnPropertyChanged(nameof(GlobalUrl));
+    }
+
+    private void RebuildOptions()
+    {
+        OvertimeOptions = [Strings.OvertimeNone, Strings.OvertimeMultiplier, Strings.OvertimeFixed];
+        Roles = Enum.GetValues<UserRole>().Select(r => new RoleOption(r)).ToList();
+        OnPropertyChanged(nameof(OvertimeOptions));
+        OnPropertyChanged(nameof(Roles));
+    }
+
+    /// <summary>Amaldan keyin ro'yxat qayta o'qiladi; amal xatosi (masalan, oxirgi Admin) muvaffaqiyatli o'qish bilan o'chmasin.</summary>
+    private async Task KeepErrorAsync(bool ok, Func<Task> reload)
+    {
+        var error = Error;
+        await reload();
+        if (!ok && Error is null)
+            Error = error;
+    }
+
+    private async Task<bool> RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+            Error = null;
+            return true;
+        }
+        catch (ServerUnavailableException)
+        {
+            return false; // qobiq qatlami
+        }
+        catch (ApiException ex)
+        {
+            Error = V2Errors.Text(ex);
+            return false;
+        }
+    }
+
+    [RelayCommand]
+    private void DismissError() => Error = null;
+}
