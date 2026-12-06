@@ -6,6 +6,7 @@ using Oylik.Client;
 using Oylik.Contracts;
 using Oylik.Contracts.V2;
 using Oylik.Desktop.Resources;
+using Oylik.Desktop.Services;
 
 namespace Oylik.Desktop.V2;
 
@@ -113,6 +114,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         _ui = ui ?? (a => Dispatcher.UIThread.Post(a));
         _api.StateChanged += state => _ui(() => OnApiState(state));
         _api.SessionExpired += () => _ui(OnSessionExpired);
+        _api.Nudged += nudge => _ui(() => OnNudged(nudge));
         Strings.LanguageChanged += RefreshTexts;
     }
 
@@ -337,9 +339,34 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         foreach (var n in Nav)
             n.IsActive = ReferenceEquals(n, item);
         if (!_pages.TryGetValue(page, out var vm))
-            _pages[page] = vm = new PlaceholderPage(page);
+            _pages[page] = vm = CreatePage(page);
         CurrentPage = vm;
         CurrentPageKind = page;
+    }
+
+    /// <summary>Dialoglar (oyna egasi — ShellWindow); testlarda soxtasi.</summary>
+    public IDialogs? Dialogs { get; set; }
+
+    private object CreatePage(V2Page page)
+    {
+        switch (page)
+        {
+            case V2Page.Payroll when SignedInUser is { } user:
+                var payroll = new PayrollPageViewModel(_api, user.Role, () => Dialogs, Navigate);
+                _ = payroll.LoadAsync();
+                return payroll;
+            default:
+                return new PlaceholderPage(page);
+        }
+    }
+
+    /// <summary>Server turtkisi — faqat ochilgan bo'limlar o'zini qayta o'qiydi (qatlam ostidagilar ham).</summary>
+    private void OnNudged(SyncNudge nudge)
+    {
+        if (_disposed || SignedInUser is null)
+            return;
+        if (_pages.GetValueOrDefault(V2Page.Payroll) is PayrollPageViewModel payroll)
+            _ = payroll.OnNudge(nudge);
     }
 
     [RelayCommand]
@@ -432,6 +459,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         foreach (var n in Nav)
             n.RefreshTexts();
         foreach (var p in _pages.Values.OfType<PlaceholderPage>())
+            p.RefreshTexts();
+        foreach (var p in _pages.Values.OfType<PayrollPageViewModel>())
             p.RefreshTexts();
         if (SignedInUser is { } u)
             RoleText = Strings.RoleNameV2(u.Role);

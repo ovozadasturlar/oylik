@@ -13,7 +13,8 @@ namespace Oylik.DemoServer;
 /// Dasturchi vositasi (B2): Oylik.Server'ni jarayon ichida 127.0.0.1 da ishga tushiradi (vaqtinchalik SQLite, tasodifiy ro'yxat kaliti),
 /// o'rnatma ochadi va vaqtinchalik <c>OYLIK_HOME</c> ga <c>server.json</c> yozadi. Ma'lumot — faqat sintetik.
 ///
-///   dotnet run --project tools/Oylik.DemoServer -- --snapshot &lt;papka&gt; [--lang ru] [--theme dark] [--exe &lt;Oylik.exe&gt;]
+///   dotnet run --project tools/Oylik.DemoServer -- [--seed docs/sample.xlsx] --snapshot &lt;papka&gt; [--lang ru] [--theme dark] [--exe &lt;Oylik.exe&gt;]
+///       --seed: Iyul–Oktabr demo oylik v2 API orqali (<see cref="DemoSeed"/>).
 ///       Oylik.exe ni v2 snapshot rejimida ishga tushiradi (parol muhit o'zgaruvchisida), tugagach chiqadi.
 ///   dotnet run --project tools/Oylik.DemoServer -- [--port 5099]
 ///       Server ishlab turadi (qo'lda/video): OYLIK_HOME va login/parol konsolga chiqadi; Enter — to'xtatish.
@@ -44,7 +45,9 @@ public static class DemoServerTool
             var health = (await http.GetFromJsonAsync<HealthResponse>(Api.Routes.Health, Api.Json))!;
             home.EnsureCreated();
             ServerSettings.Create(null, url, body.ApiKey, body.InstallationId, health.ServerId, "Demo-PC").Write(home);
-            await CreateDemoUsersAsync(http, body.ApiKey, body.AdminPassword!);
+            var token = await CreateDemoUsersAsync(http, body.ApiKey, body.AdminPassword!);
+            if (Arg(args, "--seed") is { } xlsx)
+                await new DemoSeed(http, body.ApiKey, token).RunAsync(Path.GetFullPath(xlsx));
 
             if (Arg(args, "--snapshot") is { } outDir)
                 return await SnapshotAsync(args, home, Path.GetFullPath(outDir), body.AdminPassword!);
@@ -63,7 +66,7 @@ public static class DemoServerTool
         }
     }
 
-    private static async Task CreateDemoUsersAsync(HttpClient http, string apiKey, string adminPassword)
+    private static async Task<string> CreateDemoUsersAsync(HttpClient http, string apiKey, string adminPassword)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, ApiV2.Routes.Login) { Content = JsonContent.Create(new LoginRequest("admin", adminPassword, "demo"), options: Api.Json) };
         req.Headers.Add(Api.ApiKeyHeader, apiKey);
@@ -77,6 +80,7 @@ public static class DemoServerTool
             create.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
             (await http.SendAsync(create)).EnsureSuccessStatusCode();
         }
+        return token;
     }
 
     private static async Task<int> SnapshotAsync(string[] args, ClientHome home, string outDir, string password)

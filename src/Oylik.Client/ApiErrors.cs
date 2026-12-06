@@ -10,6 +10,9 @@ public class ApiException(HttpStatusCode status, string? code, string message, E
 {
     public HttpStatusCode Status { get; } = status;
     public string? Code { get; } = code;
+
+    /// <summary>ProblemDto.detail — masalan Core <c>DomainError</c> nomi (klient matnni o'z tilida beradi).</summary>
+    public string? Detail => (InnerException as Connection.ServerException)?.Detail;
 }
 
 /// <summary>409 ROW_CONFLICT: yozuvni boshqa foydalanuvchi o'zgartirgan; <see cref="Current"/> — serverdagi joriy holat.</summary>

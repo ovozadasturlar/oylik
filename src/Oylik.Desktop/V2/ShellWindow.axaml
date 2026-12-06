@@ -17,6 +17,9 @@
         <TextBlock Text="{Binding Hint}" Classes="muted" />
       </StackPanel>
     </DataTemplate>
+    <DataTemplate DataType="v2:PayrollPageViewModel">
+      <v2:PayrollPage />
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Grid ColumnDefinitions="232,*">

@@ -4,8 +4,8 @@ using Oylik.Contracts;
 
 namespace Oylik.Client.Connection;
 
-public sealed class ServerException(HttpStatusCode status, string message, string? code = null, System.Text.Json.JsonElement? current = null)
-    : Exception(message)
+public sealed class ServerException(HttpStatusCode status, string message, string? code = null, System.Text.Json.JsonElement? current = null,
+    string? detail = null) : Exception(message)
 {
     public HttpStatusCode Status { get; } = status;
 
@@ -14,6 +14,9 @@ public sealed class ServerException(HttpStatusCode status, string message, strin
 
     /// <summary>409 ROW_CONFLICT: serverdagi joriy yozuv (JSON).</summary>
     public System.Text.Json.JsonElement? Current { get; } = current;
+
+    /// <summary>ProblemDto.detail (masalan, Core DomainError nomi — klient o'z tilida matn tanlaydi).</summary>
+    public string? Detail { get; } = detail;
 }
 
 /// <summary>TZ 6 endpointlari (desktop tomoni). DTO'lar faqat Oylik.Contracts dan.</summary>
@@ -81,22 +84,22 @@ public sealed class ServerClient
     {
         if (res.IsSuccessStatusCode)
             return;
-        string? title = null, code = null;
+        string? title = null, code = null, detail = null;
         System.Text.Json.JsonElement? current = null;
         try
         {
             var problem = await res.Content.ReadFromJsonAsync<ProblemBody>(Api.Json, ct);
-            (title, code, current) = (problem?.Title, problem?.Code, problem?.Current);
+            (title, code, current, detail) = (problem?.Title, problem?.Code, problem?.Current, problem?.Detail);
         }
         catch (Exception)
         {
             // matn JSON emas
         }
         throw new ServerException(res.StatusCode, title ?? $"{(int)res.StatusCode} {res.ReasonPhrase}", code,
-            current is { ValueKind: not System.Text.Json.JsonValueKind.Undefined and not System.Text.Json.JsonValueKind.Null } ? current : null);
+            current is { ValueKind: not System.Text.Json.JsonValueKind.Undefined and not System.Text.Json.JsonValueKind.Null } ? current : null, detail);
     }
 
-    private sealed record ProblemBody(string? Title, string? Code, System.Text.Json.JsonElement? Current);
+    private sealed record ProblemBody(string? Title, string? Code, System.Text.Json.JsonElement? Current, string? Detail);
 
     /// <summary>
     /// Umumiy chaqiruv (agent v2 yo'llari uchun): X-Api-Key, tana va javob — <see cref="Api.Json"/>; xato — <see cref="ServerException"/>

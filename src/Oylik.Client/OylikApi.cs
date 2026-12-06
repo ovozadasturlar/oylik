@@ -197,9 +197,13 @@ public sealed class OylikApi : IOylikApi, IAsyncDisposable
             case ProblemCodes.ProtocolMismatch:
                 SetState(ApiState.ProtocolMismatch);
                 return new ProtocolMismatchException(null);
-            case ProblemCodes.SessionExpired when _session is not null:
-                _session = null;
-                SessionExpired?.Invoke();
+            case ProblemCodes.SessionExpired:
+                // Hodisa bir marta (sessiya bor edi); parallel so'rovlar ham SessionExpiredException oladi
+                if (_session is not null)
+                {
+                    _session = null;
+                    SessionExpired?.Invoke();
+                }
                 return new SessionExpiredException(ex.Message, ex);
             default:
                 return new ApiException(ex.Status, ex.Code, ex.Message, ex);

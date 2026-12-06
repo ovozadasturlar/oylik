@@ -1105,6 +1105,16 @@ public static partial class Strings
     public static string ProtocolDetail(int server, int app) => F($"Protokol: server {server}, dastur {app}", $"Протокол: сервер {server}, программа {app}");
     public static string V2PageSoon => L("Bu bo'lim keyingi yangilanishda.", "Этот раздел — в следующем обновлении.");
     public static string NavToday => L("Bugun", "Сегодня");
+
+    // B2.1: Oylik ekrani (server) — to'qnashuv (409), saqlash xatosi
+    public static string ConflictTitle => L("Yozuv o'zgargan", "Запись изменена");
+    public static string ConflictMessage(string name, string current) => F(
+        $"«{name}» qatorini hozirgina boshqa foydalanuvchi o'zgartirdi. Hozirgi qiymat: {current}. Sizning o'zgarishingiz hali yozilmadi.",
+        $"Строку «{name}» только что изменил другой пользователь. Текущее значение: {current}. Ваше изменение ещё не записано.");
+    public static string ConflictKeepTheirs => L("Hozirgisi qolsin", "Оставить текущее");
+    public static string ConflictApplyMine => L("Meniki yozilsin", "Записать моё");
+    public static string LineValues(string salary, string daily, string days) => $"{ColSalary} {salary}, {ColDaily} {daily}, {ColDays} {days}";
+    public static string SaveFailed(string reason) => F($"Saqlanmadi: {reason}", $"Не сохранено: {reason}");
 }
 
 /// <summary>PDF izohidagi formula uchun qiymatlar (Strings.PdfScheduleExplanation).</summary>

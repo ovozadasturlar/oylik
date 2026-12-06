@@ -38,6 +38,7 @@ public partial class App
             shell.IsDarkActual = ActualThemeVariant == ThemeVariant.Dark;
         };
         var window = new ShellWindow { DataContext = shell };
+        shell.Dialogs = new Services.Dialogs(() => window);
         desktop.MainWindow = window;
         desktop.Exit += (_, _) =>
         {

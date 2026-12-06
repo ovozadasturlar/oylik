@@ -103,6 +103,9 @@ public sealed class OylikApiTests : IAsyncLifetime
         await FluentActions.Awaiting(() => api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<SessionExpiredException>();
         expired.Should().Be(1);
         api.Session.Should().BeNull();
+        // Parallel/keyingi so'rov (masalan, ekranning fon yuklashi) ham shu turdagi xato — hodisa takrorlanmaydi
+        await FluentActions.Awaiting(() => api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<SessionExpiredException>();
+        expired.Should().Be(1);
 
         await api.LoginAsync("admin", _password);
         (await api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().BeEmpty();
