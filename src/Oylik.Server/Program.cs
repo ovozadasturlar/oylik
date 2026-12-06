@@ -124,6 +124,8 @@ using (var scope = app.Services.CreateScope())
 
 app.Logger.LogInformation("Ishonchli proksilar (X-Forwarded-For): {Proxies}",
     trustedProxies.Count == 0 ? "yo'q — sarlavha e'tiborsiz" : string.Join(", ", trustedProxies));
+foreach (var warning in TrustedProxies.Warnings(trustedProxies))
+    app.Logger.LogWarning("Oylik:TrustedProxies xavfli: {Warning}", warning);
 var registrationKey = app.Configuration["Oylik:RegistrationKey"] ?? "";
 if (registrationKey.Length == 0)
     app.Logger.LogWarning("Oylik:RegistrationKey berilmagan — yangi o'rnatmalar ro'yxatdan o'ta olmaydi.");

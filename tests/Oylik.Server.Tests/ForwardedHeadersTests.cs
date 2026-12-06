@@ -91,6 +91,23 @@ public sealed class ForwardedHeadersTests
     public void Trusted_proxies_list_is_parsed(string? value, int count) =>
         TrustedProxies.Parse(value).Should().HaveCount(count);
 
+    /// <summary>Docker shlyuzi va keng diapazonlar — ogohlantiriladi (LAN xostlari ham shlyuz IP'sidan ko'rinadi); aniq konteyner IP'si — yo'q.</summary>
+    [Theory]
+    [InlineData("172.18.0.1", true)]
+    [InlineData("172.17.0.1", true)]
+    [InlineData("192.168.65.1", true)]
+    [InlineData("172.16.0.0/12", true)]
+    [InlineData("172.18.0.0/16", true)]
+    [InlineData("10.0.0.0/8", true)]
+    [InlineData("0.0.0.0/0", true)]
+    [InlineData("::/0", true)]
+    [InlineData("172.18.0.5", false)]
+    [InlineData("192.0.2.10", false)]
+    [InlineData("10.9.0.0/24", false)]
+    [InlineData("2001:db8::10", false)]
+    public void Docker_gateway_and_wide_ranges_are_warned_about(string value, bool warned) =>
+        TrustedProxies.Warnings(TrustedProxies.Parse(value)).Any().Should().Be(warned);
+
     [Fact]
     public void Invalid_trusted_proxy_entry_fails_at_startup()
     {

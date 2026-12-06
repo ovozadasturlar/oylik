@@ -29,6 +29,33 @@ public static class TrustedProxies
         return networks;
     }
 
+    /// <summary>
+    /// Xavfli yozuvlar (ishga tushishda logga): Docker shlyuziga o'xshash manzil (172.16/12 ichida oxiri .1, Docker Desktop 192.168.65.x)
+    /// yoki keng diapazon (IPv4 /16 dan keng, IPv6 /64 dan keng) — LAN'dagi har xost XFF'ni soxtalashtira oladi.
+    /// </summary>
+    public static IEnumerable<string> Warnings(IReadOnlyList<System.Net.IPNetwork> networks)
+    {
+        foreach (var n in networks)
+        {
+            var ipv4 = n.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
+            if (n.PrefixLength < (ipv4 ? 16 : 64))
+                yield return $"{n}: keng diapazon — undagi har qanday xost X-Forwarded-For'ni soxtalashtira oladi; faqat proksi konteynerining aniq IP'sini yozing.";
+            else if (ipv4 && IsDockerGatewayLike(n))
+                yield return $"{n}: Docker shlyuziga o'xshaydi — published portga LAN'dan kelgan ulanishlar ham shu IP'dan ko'rinadi (XFF soxtalashtiriladi). Bo'sh qoldiring yoki proksi konteynerining aniq IP'sini yozing.";
+        }
+    }
+
+    private static readonly System.Net.IPNetwork DockerBridges = System.Net.IPNetwork.Parse("172.16.0.0/12");
+    private static readonly System.Net.IPNetwork DockerDesktop = System.Net.IPNetwork.Parse("192.168.65.0/24");
+
+    private static bool IsDockerGatewayLike(System.Net.IPNetwork n)
+    {
+        if (n.PrefixLength < 32)
+            return DockerBridges.Contains(n.BaseAddress) || DockerDesktop.Contains(n.BaseAddress); // shlyuzni o'z ichiga olgan tarmoq
+        var bytes = n.BaseAddress.GetAddressBytes();
+        return (DockerBridges.Contains(n.BaseAddress) && bytes[3] == 1) || DockerDesktop.Contains(n.BaseAddress);
+    }
+
     public static void Configure(ForwardedHeadersOptions options, IReadOnlyList<System.Net.IPNetwork> networks)
     {
         options.KnownIPNetworks.Clear();
