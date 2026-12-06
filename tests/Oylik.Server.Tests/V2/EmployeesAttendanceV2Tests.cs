@@ -173,7 +173,7 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
             "10 soatlik smenada 8 soat (9 rejadan 89 %) — sariq");
         days.Single(d => d.Date.Day == 13).Status.Should().Be(DayStatus.Excused);
         days.Single(d => d.Date.Day == 14).Status.Should().Be(DayStatus.Off);
-        days.Single(d => d.Date.Day == 15).Status.Should().Be(DayStatus.None, "kelajak — boshlanmagan");
+        days.Single(d => d.Date.Day == 15).Status.Should().Be(DayStatus.NotStarted, "kelajak — boshlanmagan");
         days.Single(d => d.Date.Day == 11).Status.Should().Be(DayStatus.Off, "yakshanba");
         (await _bux.DeleteAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 14)))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "izohsiz");
         (await _bux.DeleteAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 14)) + "?note=xato")).StatusCode.Should().Be(HttpStatusCode.NoContent);
@@ -194,6 +194,9 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
         await ManualAsync(sardor.Id, AttendanceType.In, At(10, 8));             // 10-okt: ketdi yo'q → tasdiqlash kerak
         var orphan = await ManualAsync(nodir.Id, AttendanceType.Out, At(11, 18), "eshik"); // yetim Out
 
+        var month = (await _rahbar.GetFromJsonAsync<AttendanceMonthDto>(ApiV2.Routes.Attendance + "?year=2026&month=10", Api.Json))!;
+        month.Employees.Single(e => e.EmployeeId == olim.Id).Days.Single(d => d.Date.Day == 12).Status.Should().Be(DayStatus.Inside);
+        month.Employees.Single(e => e.EmployeeId == sanjar.Id).Days.Single(d => d.Date.Day == 12).Status.Should().Be(DayStatus.Partial, "5,5 soat");
         var today = (await _qorovul.GetFromJsonAsync<TodayDto>(ApiV2.Routes.AttendanceToday, Api.Json))!;
         today.Inside.Should().ContainSingle(x => x.EmployeeId == olim.Id && x.Since == At(12, 8));
         today.Left.Should().ContainSingle(x => x.EmployeeId == sanjar.Id && x.Minutes == 330);
@@ -258,7 +261,7 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
             seen.AddRange(page.Items);
             next = page.Next;
         } while (next is not null);
-        seen.Select(a => a.Id).Should().OnlyHaveUniqueItems();
+        seen.Select(a => a.Id).Should().OnlyHaveUniqueItems().And.BeInDescendingOrder();
         seen.Select(a => a.At).Should().BeInDescendingOrder();
         seen.Should().Contain(a => a.Action == "Settings.DaysInMonth" && a.OldValue == "30" && a.NewValue == "26" && a.UserLogin == "admin");
         seen.Should().Contain(a => a.Action == "Branch.Name" && a.NewValue == "Sex 3");

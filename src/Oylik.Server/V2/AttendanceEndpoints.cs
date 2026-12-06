@@ -62,8 +62,8 @@ public static class AttendanceEndpoints
     // ---------- Oy jadvali (TZ 8) ----------
 
     /// <summary>
-    /// Kun holati: kunbay — ≥ HoursPerDay Full, ≥ yarmi Partial, kamroq Missing, ichkarida Partial, juftsiz voqea OpenNoOut;
-    /// jadvalli — H12 (Off, NotStarted → None, Late/Present/DoneYellow → Partial, Absent/DoneRed → Missing, DoneGreen → Full, Excused).
+    /// Kun holati: kunbay — ≥ HoursPerDay Full, ≥ yarmi Partial, kamroq Missing, ichkarida Inside, juftsiz voqea OpenNoOut;
+    /// jadvalli — H12 (Off, NotStarted, Late, Present → Inside, DoneYellow → Partial, Absent/DoneRed → Missing, DoneGreen → Full, Excused).
     /// </summary>
     private static Task<IResult> Month(int year, int month, Guid? employeeId, HttpContext http, PayrollWorkspace ws) => RunAsync(http, ws, async caller =>
     {
@@ -109,8 +109,10 @@ public static class AttendanceEndpoints
                     var state = status.State switch
                     {
                         Domain.ShiftState.Off => minutes > 0 ? DayStatus.Full : DayStatus.Off,
-                        Domain.ShiftState.NotStarted => DayStatus.None,
-                        Domain.ShiftState.Late or Domain.ShiftState.Present or Domain.ShiftState.DoneYellow => DayStatus.Partial,
+                        Domain.ShiftState.NotStarted => DayStatus.NotStarted,
+                        Domain.ShiftState.Late => DayStatus.Late,
+                        Domain.ShiftState.Present => DayStatus.Inside,
+                        Domain.ShiftState.DoneYellow => DayStatus.Partial,
                         Domain.ShiftState.Absent or Domain.ShiftState.DoneRed => DayStatus.Missing,
                         Domain.ShiftState.DoneGreen => DayStatus.Full,
                         _ => DayStatus.Excused,
@@ -127,7 +129,7 @@ public static class AttendanceEndpoints
                     continue;
                 }
                 var hours = day.Hours;
-                var kind = day.Pairs.Any(p => p.Status == Domain.PairStatus.Inside) ? DayStatus.Partial
+                var kind = day.Pairs.Any(p => p.Status == Domain.PairStatus.Inside) ? DayStatus.Inside
                     : hours >= ws.Settings.HoursPerDay ? DayStatus.Full
                     : hours >= ws.Settings.HoursPerDay / 2m ? DayStatus.Partial
                     : DayStatus.Missing;
