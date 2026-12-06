@@ -994,6 +994,9 @@ public static partial class Strings
     public static string PdfColRemainder => L("Qoldiq", "Остаток");
     public static string PdfPage(int page, int total) => F($"{page} / {total}", $"{page} / {total}");
     public static string PdfSheetMeasure(PayrollLine line) => line.IsSchedule ? F($"{HoursMinutes(line.WorkedMinutes)} s", $"{HoursMinutes(line.WorkedMinutes)} ч") : F($"{NumberText.Days(line.DaysWorked)} kun", $"{NumberText.Days(line.DaysWorked)} дн.");
+    public static string PdfSheetMeasureV2(Contracts.V2.PaySheetRowDto row) => row.CalcMode == Contracts.V2.CalcMode.Schedule
+        ? F($"{HoursMinutes(row.WorkedMinutes)} s", $"{HoursMinutes(row.WorkedMinutes)} ч")
+        : F($"{NumberText.Days(row.DaysWorked)} kun", $"{NumberText.Days(row.DaysWorked)} дн.");
     public static string PdfFileName(MonthKey month, string name, int tabelNo) => $"OY-{month.Year:0000}-{month.Month:00}-{tabelNo:0000} {name}.pdf";
     public static string PdfSheetFileName(MonthKey month, string? branch) => branch is null
         ? F($"Vedomost {month.Year:0000}-{month.Month:00}.pdf", $"Ведомость {month.Year:0000}-{month.Month:00}.pdf")

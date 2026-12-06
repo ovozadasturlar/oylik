@@ -214,6 +214,14 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
         days = (await _rahbar.GetFromJsonAsync<AttendanceMonthDto>(ApiV2.Routes.Attendance + "?year=2026&month=10", Api.Json))!.Employees.Single().Days;
         days.Single(d => d.Date.Day == 13).ExcusedPaid.Should().BeFalse("to'lanmaydigan sababli kun");
         days.Single(d => d.Date.Day == 14).Should().Match<AttendanceDayDto>(d => d.Status != DayStatus.Off && !d.HasOverride, "istisno olib tashlandi");
+
+        // B2.6 (c): vedomost qatorida PDF «Shartlar» — jadval nomi, reja, asosiy/ortiqcha, aniq stavka; sababli kun to'lanmaydi
+        var row = (await _rahbar.GetFromJsonAsync<PaySheetDto>(ApiV2.Routes.Sheet(period.Id), Api.Json))!.Rows.Single();
+        row.Should().Match<PaySheetRowDto>(r => r.ScheduleName == "Du–Ju 09:00" && r.PlannedDays == 22 && r.PlannedMinutes == 22 * 9 * 60
+                                                && r.BasePay + r.OvertimePay == r.Total && r.BasePay > 0
+                                                && r.HourlyRateExact == 8_000_000m / (22 * 9 * 60) * 60);
+        row.Days.Single(d => d.Date.Day == 13).Should().Match<PaySheetDayDto>(d => d.Excused && d.ExcusedPaid == false);
+        row.Days.Single(d => d.Date.Day == 12).ExcusedPaid.Should().BeNull();
     }
 
     [Fact]

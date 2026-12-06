@@ -5,7 +5,7 @@ using Oylik.Core.Domain;
 namespace Oylik.Client.Excel;
 
 /// <summary>
-/// TZ 5.8 (v2): <c>Oylik_2026-10.xlsx</c>, Лист1, aynan 8 ustun, real formulalar (F = E×D, H = F−G, JAMI — SUM), <c>#,##0</c>.
+/// TZ 5.8 (v2): <c>Oylik_2026-10.xlsx</c>, Лист1, aynan 8 ustun, real formulalar (F = ROUND(E×D; 0) — R2, H = F−G, JAMI — SUM), <c>#,##0</c>.
 /// Ma'lumot — server <see cref="ExportDto"/>; fayl desktopda yoziladi. Eski qobiq uchun Oylik.Data dagi nusxa B2.8 gacha qoladi.
 /// </summary>
 public static class ExcelExporter
@@ -46,7 +46,7 @@ public static class ExcelExporter
             {
                 ws.Cell(r, 4).Value = line.DailyRate;
                 ws.Cell(r, 5).Value = line.DaysWorked;
-                ws.Cell(r, 6).FormulaA1 = $"=E{r}*D{r}";
+                ws.Cell(r, 6).FormulaA1 = $"=ROUND(E{r}*D{r},0)"; // R2: so'mgacha, 0,5 yuqoriga — dastur bilan bir xil
             }
             ws.Cell(r, 7).Value = line.AdvanceTotal;
             ws.Cell(r, 8).FormulaA1 = $"=F{r}-G{r}";

@@ -52,6 +52,7 @@
       <StackPanel Orientation="Horizontal" Spacing="8">
         <Button x:Name="ImportButton" Content="{r:T ImportExcel}" Command="{Binding ImportExcelCommand}" Height="40" IsVisible="{Binding CanEdit}" />
         <Button x:Name="ExportButton" Content="{r:T ExportExcel}" Command="{Binding ExportExcelCommand}" Height="40" IsVisible="{Binding HasPeriod}" />
+        <Button x:Name="SheetButton" Content="{r:T SheetButton}" Command="{Binding ShowSheetCommand}" Height="40" IsVisible="{Binding HasPeriod}" ToolTip.Tip="{r:T SheetTip}" />
         <Button Content="{r:T CopyAll}" Command="{Binding CopyAllAttendanceCommand}" Height="40">
           <Button.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="HasAttendance" /><Binding Path="CanEditOpen" /></MultiBinding></Button.IsVisible>
         </Button>
@@ -120,7 +121,7 @@
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource FooterBg}" Height="40">
           <!-- Ustun kengliklari DataGrid ustunlariga bog'lanadi (SyncFooter) -->
-          <Grid x:Name="Footer" ColumnDefinitions="50,96,*,96,68,0,96,118,104" TextElement.Foreground="{DynamicResource FooterText}" TextElement.FontWeight="SemiBold">
+          <Grid x:Name="Footer" ColumnDefinitions="50,96,*,96,68,0,96,118,104,40" TextElement.Foreground="{DynamicResource FooterText}" TextElement.FontWeight="SemiBold">
             <TextBlock Grid.Column="0" Grid.ColumnSpan="3" Text="{r:T Total}" LetterSpacing="1" Margin="16,0" VerticalAlignment="Center" />
             <TextBlock Grid.Column="4" Text="{Binding SumDays}" Classes="num" Margin="0,0,10,0" />
             <TextBlock Grid.Column="6" Text="{Binding SumTotal}" Classes="num" Margin="0,0,10,0" />
@@ -180,6 +181,18 @@
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <DataGridTextColumn Header="{r:T ColRemainder}" Binding="{Binding RemainderText}" IsReadOnly="True" Width="104" CellStyleClasses="num computed remainder" />
+            <!-- 5.11: shu xodimning hisob varaqasi (PDF) -->
+            <DataGridTemplateColumn Width="40" IsReadOnly="True">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="v2:PayrollLineRow">
+                  <Button Classes="link payslip" Padding="4" HorizontalAlignment="Center" ToolTip.Tip="{r:T Payslip}"
+                          Command="{Binding $parent[DataGrid].((v2:PayrollPageViewModel)DataContext).ShowPayslipCommand}" CommandParameter="{Binding}">
+                    <PathIcon Width="14" Height="14" Foreground="{DynamicResource SubtleTextBrush}"
+                              Data="M13,9H18.5L13,3.5V9M6,2H14L20,8V20A2,2 0 0,1 18,22H6C4.89,22 4,21.1 4,20V4C4,2.89 4.89,2 6,2M15,18V16H6V18H15M18,14V12H6V14H18Z" />
+                  </Button>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
           </DataGrid.Columns>
         </DataGrid>
       </DockPanel>

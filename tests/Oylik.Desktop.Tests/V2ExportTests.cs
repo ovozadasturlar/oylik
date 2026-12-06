@@ -87,7 +87,7 @@ public sealed class V2ExportTests : IAsyncLifetime
         Enumerable.Range(1, 8).Select(c => ws.Cell(1, c).GetString()).Should().Equal(ClientExcel.ExcelExporter.Headers);
         Enumerable.Range(2, 3).Select(r => ws.Cell(r, 3).GetString()).Should().Equal("Олим ака", "Санжар", "Сардор");
 
-        ws.Cell("F2").FormulaA1.Should().Be("E2*D2");
+        ws.Cell("F2").FormulaA1.Should().Be("ROUND(E2*D2,0)");
         ws.Cell("H2").FormulaA1.Should().Be("F2-G2");
         ws.Cell("F2").Value.GetNumber().Should().Be(2_000_000);
         ws.Cell("H2").Value.GetNumber().Should().Be(1_500_000);
@@ -105,9 +105,10 @@ public sealed class V2ExportTests : IAsyncLifetime
 
         ws.Cell("C5").GetString().Should().Be("JAMI");
         ws.Cell("F5").FormulaA1.Should().Be("SUM(F2:F4)");
-        // Real formula: E×D yaxlitlanmaydi (2,5 × 173 333 = 433 332,5; dastur 433 333) — eski eksport kabi, «#,##0» ko'rinishda bir xil
-        ws.Cell("F5").Value.GetNumber().Should().Be(lines.Sum(l => l.Total) - 0.5);
-        ws.Cell("H5").Value.GetNumber().Should().Be(lines.Sum(l => l.Remainder) - 0.5);
+        // R2: ROUND(E×D; 0) — Excel JAMI dastur bilan aynan bir xil
+        ws.Cell("F3").Value.GetNumber().Should().Be(433_333, "2,5 × 173 333 = 433 332,5 → 433 333");
+        ws.Cell("F5").Value.GetNumber().Should().Be(lines.Sum(l => l.Total));
+        ws.Cell("H5").Value.GetNumber().Should().Be(lines.Sum(l => l.Remainder));
         ws.SheetView.SplitRow.Should().Be(1);
     }
 
@@ -123,7 +124,7 @@ public sealed class V2ExportTests : IAsyncLifetime
         var ws = book.Worksheet(1);
         ws.Cell("C2").GetString().Should().Be("Санжар");
         ws.Cell("C3").GetString().Should().Be("JAMI");
-        ws.Cell("F3").Value.GetNumber().Should().Be(433_332.5, "real formula 2,5 × 173 333 (eski eksport kabi, yaxlitlanmaydi)");
+        ws.Cell("F3").Value.GetNumber().Should().Be(433_333, "ROUND(2,5 × 173 333; 0)");
     }
 
     [AvaloniaFact]

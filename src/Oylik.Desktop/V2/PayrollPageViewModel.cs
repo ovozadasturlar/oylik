@@ -7,6 +7,8 @@ using Oylik.Contracts.V2;
 using Oylik.Core.Domain;
 using Oylik.Desktop.Resources;
 using Oylik.Desktop.Services;
+using Oylik.Desktop.Services.Payslips;
+using Oylik.Desktop.Views;
 using UserRole = Oylik.Contracts.V2.UserRole;
 using CalcMode = Oylik.Contracts.V2.CalcMode;
 using PeriodStatus = Oylik.Contracts.V2.PeriodStatus;
@@ -39,6 +41,7 @@ public sealed partial class PayrollPageViewModel : ObservableObject
     private List<PeriodDto> _periods = [];
     private PayrollPageDto? _page;
     private bool _settingsLoaded;
+    private int _daysInMonth = 30;
     private int _loadVersion;
 
     public PayrollPageViewModel(IOylikApi api, UserRole role, Func<IDialogs?> dialogs, Action<V2Page>? navigate = null, Func<DateOnly>? today = null)
@@ -120,6 +123,7 @@ public sealed partial class PayrollPageViewModel : ObservableObject
             {
                 var settings = await _api.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
                 ShortInputEnabled = settings.QuickEntry;
+                _daysInMonth = settings.DaysInMonth;
                 _settingsLoaded = true;
             }
             var periods = await _api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods);
@@ -487,6 +491,50 @@ public sealed partial class PayrollPageViewModel : ObservableObject
 
     private static string SafeFileName(string text) =>
         string.Concat(text.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+
+    /// <summary>Testlar uchun: PDF oldindan ko'rish oynasi o'rniga (sarlavha, varaqalar, vedomost, fayl nomi).</summary>
+    public Func<string, IReadOnlyList<PayslipModel>, PayrollSheetModel?, string, Task>? PdfViewer { get; set; }
+
+    /// <summary>TZ 5.11 (hamma o'quvchi rol): bitta xodimning hisob varaqasi — serverdan (<c>sheet?employeeId=</c>), PDF desktopda.</summary>
+    [RelayCommand]
+    public async Task ShowPayslipAsync(PayrollLineRow? row)
+    {
+        row ??= SelectedRow;
+        if (Period is not { } period || row is null)
+            return;
+        PaySheetDto? sheet = null;
+        if (!await RunAsync(async () => sheet = await _api.GetAsync<PaySheetDto>($"{ApiV2.Routes.Sheet(period.Id)}?employeeId={row.EmployeeId}"))
+            || sheet!.Rows.FirstOrDefault(r => r.EmployeeId == row.EmployeeId) is not { } line)
+            return;
+        var model = V2Payslips.Payslip(sheet, line, _daysInMonth, DateTimeOffset.Now);
+        await ShowPdfAsync($"{Strings.Payslip} · {line.FullName}", [model], null, Strings.PdfFileName(model.Month, line.FullName, model.TabelNo));
+    }
+
+    /// <summary>TZ 5.11: umumiy vedomost (imzo ustuni) — joriy tarmoq filtri bo'yicha, server tartibida.</summary>
+    [RelayCommand]
+    public async Task ShowSheetAsync()
+    {
+        if (Period is not { } period)
+            return;
+        PaySheetDto? sheet = null;
+        if (!await RunAsync(async () => sheet = await _api.GetAsync<PaySheetDto>(ApiV2.Routes.Sheet(period.Id))))
+            return;
+        var branch = Branch is { Id: not null } b ? b.Name : null;
+        var rows = sheet!.Rows.Where(r => branch is null || r.BranchName == branch).ToList();
+        if (rows.Count == 0)
+            return;
+        var label = branch is null ? null : Strings.BranchName(branch);
+        var model = V2Payslips.Sheet(sheet, rows, label, DateTimeOffset.Now);
+        await ShowPdfAsync(Strings.PayrollSheet, [], model, Strings.PdfSheetFileName(model.Month, label is null ? null : SafeFileName(label)));
+    }
+
+    private async Task ShowPdfAsync(string title, IReadOnlyList<PayslipModel> slips, PayrollSheetModel? sheet, string fileName)
+    {
+        if (PdfViewer is { } viewer)
+            await viewer(title, slips, sheet, fileName);
+        else if (_dialogs() is { } dialogs)
+            await dialogs.ShowDialogAsync(new PayslipPreviewWindow(title, slips, sheet, new MonthKey(Period!.Year, Period.Month), fileName));
+    }
 
     /// <summary>Testlar uchun: «Excel'dan import» oynasi o'rniga.</summary>
     public Func<V2ImportViewModel, Task>? ImportEditor { get; set; }

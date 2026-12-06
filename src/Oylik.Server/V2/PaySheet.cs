@@ -25,6 +25,8 @@ public static class PaySheet
         var first = period.Key.FirstDay;
         var last = first.AddMonths(1).AddDays(-1);
         var days = new List<PaySheetDayDto>();
+        var plannedDays = 0;
+        string? scheduleName = null;
 
         DateTimeOffset Local(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone);
 
@@ -59,6 +61,9 @@ public static class PaySheet
         else
         {
             var result = ws.CalculateSchedule(period, line);
+            plannedDays = result.Days.Count(d => d.Shift is not null);
+            // PDF «Shartlar»: oyning oxirgi kunidagi jadval (eski qobiq kabi)
+            scheduleName = ws.ContextFor(employee.Id).AssignmentOn(last)?.ScheduleId is { } sid && ws.Schedules.TryGetValue(sid, out var schedule) ? schedule.Name : null;
             var pays = Domain.ScheduleCalculator.DistributeBasePay(line.MonthlySalary, line.PlannedMinutes,
                 result.Days.Select(d => d.WorkedMinutes).ToList(), line.BasePay);
             var index = 0;
@@ -70,7 +75,8 @@ public static class PaySheet
                 var plan = d.Shift is { } w ? $"{Local(w.Start):HH:mm}–{Local(w.End):HH:mm}" : null;
                 var att = attendance?.Day(d.Date);
                 days.Add(new PaySheetDayDto(d.Date, plan, d.FirstIn, d.LastOut, att?.Entries ?? 0, att?.OutsideMinutes ?? 0, d.WorkedMinutes,
-                    d.LateMinutes, d.EarlyLeaveMinutes, d.OvertimeMinutes, note, pays[index++], d.Excused is not null, manual));
+                    d.LateMinutes, d.EarlyLeaveMinutes, d.OvertimeMinutes, note, pays[index++], d.Excused is not null, manual,
+                    d.Excused is { } k ? k.Kind == Domain.ExcusedKind.Paid : null));
             }
         }
 
@@ -90,6 +96,12 @@ public static class PaySheet
             line.Advances.Where(a => a.Kind == Domain.AdvanceKind.CarryOverDebt).Sum(a => a.Amount),
             line.Remainder,
             line.Advances.OrderBy(a => a.Date).ThenBy(a => a.CreatedAt).Select(a => PayrollEndpoints.ToDto(a, employee.Id)).ToList(),
-            days);
+            days,
+            scheduleName,
+            plannedDays,
+            line.IsSchedule ? line.PlannedMinutes : 0,
+            line.IsSchedule ? line.BasePay : 0,
+            line.IsSchedule ? line.OvertimePay : 0,
+            line.IsSchedule ? line.HourlyRate : null);
     }
 }
