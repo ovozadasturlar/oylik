@@ -323,6 +323,13 @@ public sealed class AgentBridge(
 
         // 2. Buyruqlar navbati (terminal ulanmagan bo'lsa ham o'qiladi — desktop 60 s kutmasin).
         var commands = new List<TerminalCommandDto>();
+        // §6: agent oynasidan berilgan lokal buyruqlar (baza navbati) — serversiz ham bajariladi, natija bazaga.
+        var localIds = new HashSet<Guid>();
+        foreach (var c in await store.GetPendingLocalCommandsAsync(ct))
+        {
+            localIds.Add(c.Id);
+            commands.Add(new TerminalCommandDto(c.Id, c.Type, c.EmployeeId, TerminalCommandStatus.Running, c.ReceivedAt));
+        }
         if (server is not null && serverError is null && (_commandsDue || now >= _nextCommandsAt))
         {
             try
@@ -380,12 +387,12 @@ public sealed class AgentBridge(
                     // Tiklashda terminalda allaqachon yuzi bor xodimlar — birinchi yozuvda serverdagi yuz ustiga yozilmaydi.
                     var terminalFaced = initial ? FacedTabels(await client.ListUsersAsync(ct)).ToHashSet() : null;
 
-                    // 3a. Buyruqlar — o'sha ulanishda.
+                    // 3a. Buyruqlar — o'sha ulanishda (lokal buyruqlar serversiz ham).
                     foreach (var cmd in commands.ToList())
                     {
-                        if (server is null)
+                        if (server is null && !localIds.Contains(cmd.Id))
                             break;
-                        var ok = await RunCommandAsync(server, client, cmd, employees, ct);
+                        var ok = await RunCommandAsync(server, client, cmd, employees, localIds.Contains(cmd.Id), ct);
                         commands.Remove(cmd);
                         commandsRun++;
                         if (ok && cmd.Type is TerminalCommandType.PushAll or TerminalCommandType.WipeUsers or TerminalCommandType.DeleteUser)
@@ -501,16 +508,20 @@ public sealed class AgentBridge(
         else if (terminal is not null)
             terminalError = $"Terminal paroli kiritilmagan ({terminal.Name})";
 
-        // 3e. Terminal bo'lmagani uchun bajarilmagan buyruqlar — darhol xato bilan qaytariladi.
-        if (server is not null && commands.Count > 0)
+        // 3e. Terminal bo'lmagani uchun bajarilmagan buyruqlar — darhol xato bilan qaytariladi (lokal — faqat bazaga).
+        if (commands.Count > 0)
         {
             var reason = terminal is not null ? $"Terminal ulanmagan: {terminalError}" : "Terminal o'chiq (agent sozlamasi)";
             foreach (var cmd in commands)
             {
+                var local = localIds.Contains(cmd.Id);
+                if (!local && server is null)
+                    continue;
                 try
                 {
-                    await server.PostCommandResultAsync(cmd.Id, new TerminalCommandResultRequest(reason), ct);
-                    await store.LogCommandAsync(new AgentCommandLog { Id = cmd.Id, Type = cmd.Type, EmployeeId = cmd.EmployeeId, ReceivedAt = now, FinishedAt = now, Done = false, Error = reason }, ct);
+                    if (!local)
+                        await server!.PostCommandResultAsync(cmd.Id, new TerminalCommandResultRequest(reason), ct);
+                    await store.LogCommandAsync(new AgentCommandLog { Id = cmd.Id, Type = cmd.Type, EmployeeId = cmd.EmployeeId, ReceivedAt = now, FinishedAt = now, Done = false, Error = reason, Local = local }, ct);
                     commandsRun++;
                 }
                 catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
@@ -814,11 +825,13 @@ public sealed class AgentBridge(
         return toCreate.Count > 0 || existing > 0 || skipped > 0 ? new AgentImportSummary(toCreate.Count, existing, skipped) : null;
     }
 
-    /// <summary>Bitta buyruq: bajaradi, natijani serverga yozadi, jurnalga. true — Done.</summary>
-    private async Task<bool> RunCommandAsync(IAgentServer server, HikTerminalClient client, TerminalCommandDto cmd, List<AgentEmployee> employees, CancellationToken ct)
+    /// <summary>Bitta buyruq: bajaradi, natijani serverga (lokal — faqat bazaga) yozadi, jurnalga. true — Done.</summary>
+    /// <param name="local">§6: agent oynasidan — serverga natija yo'q; yuz olishda rasm serverga ham qo'yiladi (desktop/boshqa terminallar uchun).</param>
+    private async Task<bool> RunCommandAsync(IAgentServer? server, HikTerminalClient client, TerminalCommandDto cmd, List<AgentEmployee> employees, bool local, CancellationToken ct)
     {
         var now = _clock.GetUtcNow();
-        await store.LogCommandAsync(new AgentCommandLog { Id = cmd.Id, Type = cmd.Type, EmployeeId = cmd.EmployeeId, ReceivedAt = now }, ct);
+        if (!local)
+            await store.LogCommandAsync(new AgentCommandLog { Id = cmd.Id, Type = cmd.Type, EmployeeId = cmd.EmployeeId, ReceivedAt = now }, ct);
         string? error = null;
         string? result = null;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -826,6 +839,8 @@ public sealed class AgentBridge(
         try
         {
             result = await ExecuteAsync(server, client, cmd, employees, cts.Token);
+            if (local && cmd.Type == TerminalCommandType.CaptureFace && result is not null && cmd.EmployeeId is { } employeeId && server is not null)
+                await server.PutFaceAsync(employeeId, Convert.FromBase64String(result), cts.Token); // oynadan olingan yuz serverga ham
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -836,13 +851,18 @@ public sealed class AgentBridge(
             error = ex is OperationCanceledException ? "Vaqt tugadi" : ex.Message;
         }
         var finished = _clock.GetUtcNow();
-        await server.PostCommandResultAsync(cmd.Id, new TerminalCommandResultRequest(error, result), ct);
-        await store.LogCommandAsync(new AgentCommandLog { Id = cmd.Id, Type = cmd.Type, EmployeeId = cmd.EmployeeId, ReceivedAt = now, FinishedAt = finished, Done = error is null, Error = error }, ct);
-        _log(error is null ? $"Buyruq bajarildi: {cmd.Type}" : $"Buyruq xato: {cmd.Type} — {error}");
+        if (!local)
+            await server!.PostCommandResultAsync(cmd.Id, new TerminalCommandResultRequest(error, result), ct);
+        await store.LogCommandAsync(new AgentCommandLog
+        {
+            Id = cmd.Id, Type = cmd.Type, EmployeeId = cmd.EmployeeId, ReceivedAt = local ? cmd.CreatedAt : now, FinishedAt = finished, Done = error is null, Error = error,
+            Local = local, ResultBase64 = local && cmd.Type == TerminalCommandType.CaptureFace ? result : null,
+        }, ct);
+        _log(error is null ? $"Buyruq bajarildi: {cmd.Type}{(local ? " (oynadan)" : "")}" : $"Buyruq xato: {cmd.Type} — {error}");
         return error is null;
     }
 
-    private async Task<string?> ExecuteAsync(IAgentServer server, HikTerminalClient client, TerminalCommandDto cmd, List<AgentEmployee> employees, CancellationToken ct)
+    private async Task<string?> ExecuteAsync(IAgentServer? server, HikTerminalClient client, TerminalCommandDto cmd, List<AgentEmployee> employees, CancellationToken ct)
     {
         AgentEmployee Employee()
         {

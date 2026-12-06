@@ -1,4 +1,5 @@
 using Oylik.Contracts;
+using Oylik.Contracts.V2;
 using Oylik.Core.Domain;
 using Oylik.Data.Sync;
 
@@ -40,6 +41,17 @@ public interface IAgentServer
 
     /// <summary>Real-time hub uchun: oxirgi ishlagan manzil.</summary>
     string HubBaseUrl { get; }
+
+    // ---------- Bosqich 8 (API v2 §6): terminallar nusxasi, holat, xom tanishlar ----------
+
+    /// <summary>PUT /api/v2/terminals — agent.json ro'yxati (faqat seriyasi ma'lumlar); boshqa agent egalik qilsa 409 TERMINAL_OWNED.</summary>
+    Task<IReadOnlyList<TerminalViewDto>> PutTerminalsAsync(IReadOnlyList<TerminalConfigDto> terminals, CancellationToken ct);
+
+    /// <summary>POST /api/v2/terminals/status — har terminal holati (DeviceId agentdan). Ro'yxatda yo'q seriya → 400 (avval PUT).</summary>
+    Task PostTerminalStatusAsync(IReadOnlyList<TerminalStatusV2Dto> statuses, CancellationToken ct);
+
+    /// <summary>POST /api/v2/terminal/taps — xom tanishlar → server qarori. Holati yuborilmagan terminal → 400 («avval status»).</summary>
+    Task<PostTapsResponse> PostTapsAsync(IReadOnlyList<TapDto> taps, CancellationToken ct);
 }
 
 /// <summary>Haqiqiy server: <see cref="ServerConnection"/> (lokal → global yo'l tanlovi) + <see cref="ServerClient"/>.</summary>
@@ -79,6 +91,18 @@ public sealed class HttpAgentServer(ServerConnection connection) : IAgentServer
 
     public Task<EmployeeFaceDto> PutFaceAsync(Guid employeeId, byte[] jpeg, CancellationToken ct) =>
         connection.RunAsync(c => c.PutFaceAsync(employeeId, jpeg, ct), ct);
+
+    // ---------- API v2 §6 (Bosqich 8) — ServerClient.SendAsync (umumiy) orqali; yo'l tanlovi (lokal → global) ServerConnection'da ----------
+
+    public async Task<IReadOnlyList<TerminalViewDto>> PutTerminalsAsync(IReadOnlyList<TerminalConfigDto> terminals, CancellationToken ct) =>
+        await connection.RunAsync(async c => (IReadOnlyList<TerminalViewDto>)(await c.SendAsync<List<TerminalViewDto>>(HttpMethod.Put, ApiV2.Routes.Terminals, terminals.ToList(), ct) ?? []), ct);
+
+    public Task PostTerminalStatusAsync(IReadOnlyList<TerminalStatusV2Dto> statuses, CancellationToken ct) =>
+        connection.RunAsync(c => c.SendAsync(HttpMethod.Post, ApiV2.Routes.TerminalStatus, statuses.ToList(), ct), ct);
+
+    public async Task<PostTapsResponse> PostTapsAsync(IReadOnlyList<TapDto> taps, CancellationToken ct) =>
+        await connection.RunAsync(async c => await c.SendAsync<PostTapsResponse>(HttpMethod.Post, ApiV2.Routes.TerminalTaps, taps.ToList(), ct)
+            ?? new PostTapsResponse([], [], [], []), ct);
 
     /// <summary>
     /// Bosqich 5: mavjud o'rnatmaga Agent kaliti bilan ulanish (kalitsiz; kod bilan). Avval lokal, ulanish o'rnatilmasa — global.

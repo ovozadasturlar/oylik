@@ -120,6 +120,16 @@ Parametrlar:
   `--uninstall-service` — xizmatni o'rnatish/o'chirish (Admin). Argumentsiz: xizmat ishlayotgan bo'lsa faqat tray, aks holda worker + tray.
 - `--snapshot <papka>` — «Sozlamalar» oynasini 3 tilda (Server/Terminal varaqlari) PNG ga chizadi va chiqadi (UI tekshiruvi; `--home` scratch papka bilan).
 
+## «Sozlamalar» oynasi (Bosqich 8 §6)
+
+Tray → «Sozlamalar…» — desktop uslubida (Semi + AppStyles), chapda bo'limlar: **Server** (manzillar, ulanish holati, Kompyuter ID va
+kod, xodimsiz o'rnatma «Davom et»), **Terminallar** (kartalar: nom, rejim, faol/kutilmoqda/o'chiq, manzil/seriya; qo'shish/tahrirlash,
+Tekshirish; «Dastlabki import: N kun»), **Terminal amallari** (Yuz olish — xodim tanlab; Xodimlarni qayta yozish; Terminalni tozalash —
+tasdiq bilan; buyruq `agent.db` navbatiga yoziladi, agent sikli bajaradi — xizmat alohida jarayonda bo'lsa ham; natija va olingan yuz
+oynada), **Jurnal** (agent.json xatosi, oxirgi buyruqlar, log faylining so'nggi qatorlari), **Til** (tray/oyna tili — uz-Latn/uz-Cyrl/ru,
+`agent.db`da). Hamma sozlama `agent.json`/`agent.secrets` ga yoziladi. `--snapshot <papka>` har bo'limni 3 tilda PNG qiladi
+(`agent-settings-{server|terminals|actions|journal|language}-{til}.png`).
+
 ## Sozlama fayli — `agent.json` (Bosqich 8, TZ 6.3)
 
 Agentning **yagona sozlama manbai** — `OYLIK_HOMEgent.json` (yoki `%LOCALAPPDATA%\Oylikgent.json`). Odam ham, AI ham

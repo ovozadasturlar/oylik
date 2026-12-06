@@ -69,7 +69,12 @@ public sealed partial class AgentStringsTests : IDisposable
             yield return ($"ModeName.{mode}", AgentStrings.AgentTerminalModeName(mode));
             yield return ($"ModeShort.{mode}", AgentStrings.AgentTerminalModeShort(mode));
         }
+        foreach (var command in Enum.GetValues<Oylik.Contracts.TerminalCommandType>())
+            yield return ($"CommandName.{command}", AgentStrings.AgentCommandName(command));
     }
+
+    /// <summary>Til nomlari har tilda o'z yozuvida — lotin/kirill tekshiruvidan chiqariladi.</summary>
+    private static bool IsLanguageName(string key) => key.StartsWith("AgentLanguageName", StringComparison.Ordinal);
 
     private static object? Sample(Type type) =>
         type == typeof(string) ? "Олим" :
@@ -77,6 +82,8 @@ public sealed partial class AgentStringsTests : IDisposable
         type == typeof(DateTimeOffset) ? At :
         type == typeof(AgentStatus) ? Ok :
         type == typeof(TerminalMode) ? TerminalMode.Button :
+        type == typeof(AgentLanguage) ? AgentLanguage.UzLatn :
+        type == typeof(Oylik.Contracts.TerminalCommandType) ? Oylik.Contracts.TerminalCommandType.CaptureFace :
         throw new NotSupportedException($"AgentStrings testiga namunaviy {type} qo'shing");
 
     [Theory]
@@ -96,6 +103,7 @@ public sealed partial class AgentStringsTests : IDisposable
     {
         AgentStrings.SetLanguage(language);
         var leftovers = AllTexts()
+            .Where(t => !IsLanguageName(t.Key))
             .Select(t => (t.Key, Remaining: AllowedLatin().Replace(t.Text ?? "", "")))
             .Where(t => AnyLatin().IsMatch(t.Remaining))
             .Select(t => $"{t.Key}: {t.Remaining}");
@@ -107,8 +115,8 @@ public sealed partial class AgentStringsTests : IDisposable
     {
         AgentStrings.SetLanguage(AgentLanguage.UzLatn);
         var leftovers = AllTexts()
-            .Where(t => !t.Key.StartsWith("Agent", StringComparison.Ordinal) || !t.Key.Contains('(')) // argument «Олим» atayin kirill
-            .Select(t => (t.Key, Remaining: (t.Text ?? "").Replace("Олим", "")))
+            .Where(t => !IsLanguageName(t.Key))
+            .Select(t => (t.Key, Remaining: (t.Text ?? "").Replace("Олим", ""))) // argument «Олим» atayin kirill
             .Where(t => AnyCyrillic().IsMatch(t.Remaining))
             .Select(t => $"{t.Key}: {t.Remaining}");
         leftovers.Should().BeEmpty();

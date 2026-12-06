@@ -15,10 +15,12 @@ public sealed class AgentState
 {
     /// <summary>
     /// 2 — 6.1: <see cref="ServerId"/>; 3 — §0: <see cref="InitialLookBackDays"/>, <see cref="ImportConfirmed"/>; 4 — Bosqich 8 §1:
-    /// sozlama agent.json/agent.secrets ga ko'chdi (<see cref="AgentStore.MigrateSettingsAsync"/>), kursorlar TerminalCursors jadvalida.
+    /// sozlama agent.json/agent.secrets ga ko'chdi (<see cref="AgentStore.MigrateSettingsAsync"/>), kursorlar TerminalCursors jadvalida;
+    /// 5 — Bosqich 8 §2–3: xom tanishlar outbox'i (<see cref="AgentTap"/>, eski jo'natilmagan voqealar ko'chadi), har terminal uchun
+    /// yozuv/yuz belgilari (<see cref="TerminalEmployee"/>), kursor Epoch, lokal buyruqda terminal kaliti.
     /// Hammasi ALTER TABLE/CREATE TABLE bilan — kesh va kursorlar tozalanmaydi.
     /// </summary>
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     /// <summary>«Dastlabki import: N kun» standart qiymati va chegarasi (Sozlamalar → Terminal).</summary>
     public const int DefaultInitialLookBackDays = 30;
@@ -81,7 +83,55 @@ public sealed class TerminalCursor
     public string Key { get; set; } = "";
     /// <summary>Terminaldan o'qilgan oxirgi voqea SerialNo.</summary>
     public long LastSerialNo { get; set; }
+    /// <summary>§2.6: terminal tarixi tozalanib SerialNo qaytadan boshlansa — Epoch++ va kursor 0 (log uchun; kalitda OccurredAt bor — to'qnashuv yo'q).</summary>
+    public int Epoch { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// Bosqich 8 §3: xodimning MA'LUM terminalga yozilgan holati — imzo (tabel|ism|faol) va yuz versiyasi. Har terminal alohida: yangi
+/// terminal qo'shilsa unga hamma xodim/yuz to'liq yoziladi, boshqalariga tegilmaydi. (v4 gacha <see cref="AgentEmployee"/> ustunlarida
+/// edi — v5 ga o'tishda faol terminal kalitiga ko'chadi.)
+/// </summary>
+public sealed class TerminalEmployee
+{
+    public string TerminalKey { get; set; } = "";
+    public Guid EmployeeId { get; set; }
+    public string? WrittenSignature { get; set; }
+    public DateTimeOffset? FaceWrittenAt { get; set; }
+}
+
+/// <summary>Server javobi (PostTapsResponse) bo'yicha tanish natijasi.</summary>
+public enum TapOutcome
+{
+    Pending = 0,
+    Accepted = 1,
+    Duplicate = 2,
+    /// <summary>Serverda yo'q tabel — xodim importidan keyin qayta yuboriladi (outbox'da qoladi).</summary>
+    Unknown = 3,
+    /// <summary>A10 takror / yuz tasdiqlanmagan — yozilmadi, lekin yetkazilgan.</summary>
+    Skipped = 4,
+}
+
+/// <summary>
+/// Bosqich 8 §2: xom tanish outbox'i — agent Keldi/Ketdi QARORINI CHIQARMAYDI, terminal voqeasini <c>TapDto</c> qilib serverga yuboradi.
+/// Kalit (seriya, SerialNo, OccurredAt) — serverdagi idempotentlik bilan bir xil. <see cref="SentAt"/> null — hali yetkazilmagan
+/// (<see cref="Outcome"/> Unknown bo'lsa xodim kelgach qayta).
+/// </summary>
+public sealed class AgentTap
+{
+    public string TerminalSerial { get; set; } = "";
+    public long SerialNo { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
+    /// <summary>Terminaldagi xodim raqami (tabel) — matn, server xodimni topadi.</summary>
+    public string EmployeeNo { get; set; } = "";
+    /// <summary>Hikvision attendanceStatus (checkIn/checkOut/…); yo'q — null.</summary>
+    public string? ButtonStatus { get; set; }
+    public bool FaceOk { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? SentAt { get; set; }
+    public TapOutcome Outcome { get; set; }
+    public int Attempts { get; set; }
 }
 
 /// <summary>Serverdan olingan xodim keshi (terminalga yozish uchun). Pul yo'q.</summary>
@@ -123,7 +173,11 @@ public sealed class AgentEvent
     public DateTimeOffset? SentAt { get; set; }
 }
 
-/// <summary>Bajarilgan/bajarilayotgan buyruqlar jurnali (diagnostika; takror bajarilmasin).</summary>
+/// <summary>
+/// Bajarilgan/bajarilayotgan buyruqlar jurnali (diagnostika; takror bajarilmasin). Bosqich 8 §6: <see cref="Local"/> — agent oynasidan
+/// berilgan buyruq (serverga natija yuborilmaydi): oyna qatorni yozadi, sikl keyingi tick'da bajaradi (tray alohida jarayonda bo'lsa ham —
+/// baza orqali), natija shu qatorda (<see cref="ResultBase64"/> — yuz olishda rasm).
+/// </summary>
 public sealed class AgentCommandLog
 {
     public Guid Id { get; set; }
@@ -133,12 +187,18 @@ public sealed class AgentCommandLog
     public DateTimeOffset? FinishedAt { get; set; }
     public bool Done { get; set; }
     public string? Error { get; set; }
+    public bool Local { get; set; }
+    public string? ResultBase64 { get; set; }
+    /// <summary>§6: lokal buyruq qaysi terminalga (<see cref="TerminalConfig.Key"/>); null — faol/hammasi (UploadFace — hammasiga).</summary>
+    public string? TerminalKey { get; set; }
 }
 
 public sealed class AgentDbContext(DbContextOptions<AgentDbContext> options) : DbContext(options)
 {
     public DbSet<AgentState> State => Set<AgentState>();
     public DbSet<TerminalCursor> Cursors => Set<TerminalCursor>();
+    public DbSet<TerminalEmployee> TerminalEmployees => Set<TerminalEmployee>();
+    public DbSet<AgentTap> Taps => Set<AgentTap>();
     public DbSet<AgentEmployee> Employees => Set<AgentEmployee>();
     public DbSet<AgentEvent> Events => Set<AgentEvent>();
     public DbSet<AgentCommandLog> Commands => Set<AgentCommandLog>();
@@ -165,6 +225,17 @@ public sealed class AgentDbContext(DbContextOptions<AgentDbContext> options) : D
         {
             e.ToTable("TerminalCursors");
             e.HasKey(x => x.Key);
+        });
+        b.Entity<TerminalEmployee>(e =>
+        {
+            e.ToTable("TerminalEmployees");
+            e.HasKey(x => new { x.TerminalKey, x.EmployeeId });
+        });
+        b.Entity<AgentTap>(e =>
+        {
+            e.ToTable("Taps");
+            e.HasKey(x => new { x.TerminalSerial, x.SerialNo, x.OccurredAt });
+            e.HasIndex(x => x.SentAt);
         });
         b.Entity<AgentEmployee>(e =>
         {
@@ -260,6 +331,7 @@ public sealed class AgentStore : IDisposable
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
             await EnsureSchemaAdditionsAsync(db, ct);
             var state = await db.State.FirstOrDefaultAsync(ct);
+            var upgradedFrom = state?.SchemaVersion ?? AgentState.CurrentSchemaVersion;
             if (state is null)
             {
                 state = new AgentState();
@@ -268,7 +340,7 @@ public sealed class AgentStore : IDisposable
             }
             else if (state.SchemaVersion is >= 1 and < AgentState.CurrentSchemaVersion)
             {
-                // 1 → 2 → 3 → 4: faqat ustun/jadval qo'shildi (yuqorida, standart qiymat bilan) — kesh va kursorlar qoladi.
+                // 1 → … → 5: faqat ustun/jadval qo'shildi (yuqorida, standart qiymat bilan) — kesh va kursorlar qoladi.
                 state.SchemaVersion = AgentState.CurrentSchemaVersion;
                 await db.SaveChangesAsync(ct);
             }
@@ -293,10 +365,54 @@ public sealed class AgentStore : IDisposable
             Volatile.Write(ref _state, Clone(state));
 
             await LoadConfigAsync(db, state, ct);
+            if (upgradedFrom is >= 1 and <= 4)
+                await MigrateToV5Async(db, ct);
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// v4 → v5: (a) xodimning yozuv/yuz belgilari (AgentEmployee ustunlari) faol terminal kalitiga (<see cref="TerminalEmployee"/>)
+    /// ko'chadi — mavjud terminal qayta yozilmaydi; (b) outbox'dagi jo'natilmagan voqealar (<see cref="AgentEvent"/>) xom tanishga
+    /// (<see cref="AgentTap"/>) aylanadi — tugma holati agent qaroridan (In → checkIn, Out → checkOut; serverda rejim hal qiladi,
+    /// o'tish davri takrori server tomonida). Eski ustunlar/jadval qoladi, o'qilmaydi.
+    /// </summary>
+    private async Task MigrateToV5Async(AgentDbContext db, CancellationToken ct)
+    {
+        var active = ConfigFile.Current.ActiveTerminal;
+        var marked = await db.Employees.Where(e => e.WrittenSignature != null || e.FaceWrittenAt != null).ToListAsync(ct);
+        var moved = 0;
+        if (active is not null && marked.Count > 0 && !await db.TerminalEmployees.AnyAsync(t => t.TerminalKey == active.Key, ct))
+        {
+            foreach (var e in marked)
+                db.TerminalEmployees.Add(new TerminalEmployee { TerminalKey = active.Key, EmployeeId = e.Id, WrittenSignature = e.WrittenSignature, FaceWrittenAt = e.FaceWrittenAt });
+            moved = marked.Count;
+        }
+        var unsent = await db.Events.Where(e => e.SentAt == null).OrderBy(e => e.TerminalSerialNo).ToListAsync(ct);
+        var taps = 0;
+        foreach (var e in unsent)
+        {
+            var serial = e.TerminalSerial is { Length: > 0 } own ? own : active?.Serial ?? "";
+            if (serial.Length == 0)
+                continue; // qaysi terminaldan ekani noma'lum — yuborib bo'lmaydi (log quyida)
+            if (await db.Taps.FindAsync([serial, e.TerminalSerialNo, e.OccurredAt], ct) is not null)
+                continue;
+            db.Taps.Add(new AgentTap
+            {
+                TerminalSerial = serial, SerialNo = e.TerminalSerialNo, OccurredAt = e.OccurredAt,
+                EmployeeNo = e.TabelNo.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ButtonStatus = e.Type == AttendanceType.In ? "checkIn" : "checkOut", FaceOk = true, CreatedAt = e.CreatedAt,
+            });
+            e.SentAt = e.CreatedAt; // eski outbox yopildi — endi tap outbox'ida
+            taps++;
+        }
+        if (moved > 0 || taps > 0 || unsent.Count > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            _log($"agent.db v5: {moved} xodim belgisi faol terminalga ko'chdi, {taps} jo'natilmagan voqea xom tanishga aylandi{(unsent.Count > taps ? $", {unsent.Count - taps} ta terminalsiz voqea tashlandi" : "")}");
         }
     }
 
@@ -473,6 +589,26 @@ public sealed class AgentStore : IDisposable
     public Task SetCursorAsync(string key, long lastSerialNo, CancellationToken ct = default) =>
         RunAsync(db => UpsertCursorAsync(db, key, lastSerialNo, force: true, ct), ct);
 
+    public Task<TerminalCursor?> GetCursorRowAsync(string key, CancellationToken ct = default) =>
+        RunAsync(db => db.Cursors.AsNoTracking().FirstOrDefaultAsync(c => c.Key == key, ct), ct);
+
+    /// <summary>§2.6: terminal tarixi tozalangan (SerialNo kamaydi) — Epoch++, kursor 0. Qaytaradi yangi Epoch.</summary>
+    public Task<int> ResetCursorEpochAsync(string key, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            var row = await db.Cursors.FindAsync([key], ct);
+            if (row is null)
+            {
+                row = new TerminalCursor { Key = key };
+                db.Cursors.Add(row);
+            }
+            row.Epoch++;
+            row.LastSerialNo = 0;
+            row.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return row.Epoch;
+        }, ct);
+
     /// <summary>Seriya bilingach: manzil kaliti ostidagi kursor seriya kalitiga ko'chadi (seriyada kursor bor bo'lsa kattasi qoladi).</summary>
     public Task RenameCursorAsync(string oldKey, string newKey, CancellationToken ct = default) =>
         RunAsync(async db =>
@@ -568,7 +704,116 @@ public sealed class AgentStore : IDisposable
     /// xodimlari «takroriy tabel» bo'lib qolmasin. Voqealar va terminal kursori tegilmaydi. Qaytaradi: o'chirilgan qatorlar.
     /// </summary>
     public Task<int> ClearEmployeesAsync(CancellationToken ct = default) =>
-        RunAsync(db => db.Employees.ExecuteDeleteAsync(ct), ct);
+        RunAsync(async db =>
+        {
+            await db.TerminalEmployees.ExecuteDeleteAsync(ct);
+            return await db.Employees.ExecuteDeleteAsync(ct);
+        }, ct);
+
+    // ---------- Bosqich 8 §3: har terminal uchun yozuv/yuz belgilari ----------
+
+    /// <summary>Terminalning belgilari: xodim Id → (imzo, yuz versiyasi).</summary>
+    public Task<Dictionary<Guid, TerminalEmployee>> GetTerminalMarksAsync(string terminalKey, CancellationToken ct = default) =>
+        RunAsync(async db => (await db.TerminalEmployees.AsNoTracking().Where(t => t.TerminalKey == terminalKey).ToListAsync(ct)).ToDictionary(t => t.EmployeeId), ct);
+
+    public Task MarkTerminalWrittenAsync(string terminalKey, Guid employeeId, string signature, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            var row = await db.TerminalEmployees.FindAsync([terminalKey, employeeId], ct);
+            if (row is null)
+                db.TerminalEmployees.Add(new TerminalEmployee { TerminalKey = terminalKey, EmployeeId = employeeId, WrittenSignature = signature });
+            else
+                row.WrittenSignature = signature;
+            await db.SaveChangesAsync(ct);
+        }, ct);
+
+    /// <param name="version">null — yuz belgisi tozalanadi (terminaldan o'chirildi).</param>
+    public Task MarkTerminalFaceAsync(string terminalKey, Guid employeeId, DateTimeOffset? version, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            var row = await db.TerminalEmployees.FindAsync([terminalKey, employeeId], ct);
+            if (row is null)
+                db.TerminalEmployees.Add(new TerminalEmployee { TerminalKey = terminalKey, EmployeeId = employeeId, FaceWrittenAt = version });
+            else
+                row.FaceWrittenAt = version;
+            await db.SaveChangesAsync(ct);
+        }, ct);
+
+    /// <summary>Terminal qayta yoziladi (PushAll / WipeUsers / qurilma almashdi): shu terminal belgilarining hammasi o'chadi.</summary>
+    public Task ResetTerminalMarksAsync(string terminalKey, CancellationToken ct = default) =>
+        RunAsync(db => db.TerminalEmployees.Where(t => t.TerminalKey == terminalKey).ExecuteDeleteAsync(ct), ct);
+
+    /// <summary>Terminal ro'yxatdan o'chirildi — belgilari ham.</summary>
+    public Task RemoveTerminalMarksAsync(string terminalKey, CancellationToken ct = default) => ResetTerminalMarksAsync(terminalKey, ct);
+
+    /// <summary>Seriya bilingach: manzil kalitidagi belgilar seriya kalitiga.</summary>
+    public Task RenameTerminalMarksAsync(string oldKey, string newKey, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            if (oldKey == newKey)
+                return;
+            var rows = await db.TerminalEmployees.Where(t => t.TerminalKey == oldKey).ToListAsync(ct);
+            if (rows.Count == 0)
+                return;
+            var existing = await db.TerminalEmployees.Where(t => t.TerminalKey == newKey).Select(t => t.EmployeeId).ToListAsync(ct);
+            db.TerminalEmployees.RemoveRange(rows);
+            foreach (var r in rows.Where(r => !existing.Contains(r.EmployeeId)))
+                db.TerminalEmployees.Add(new TerminalEmployee { TerminalKey = newKey, EmployeeId = r.EmployeeId, WrittenSignature = r.WrittenSignature, FaceWrittenAt = r.FaceWrittenAt });
+            await db.SaveChangesAsync(ct);
+        }, ct);
+
+    // ---------- Bosqich 8 §2: xom tanishlar outbox'i ----------
+
+    /// <summary>Tanishlarni outbox'ga (takror kalit o'tkaziladi) va terminal kursorini oldinga suradi.</summary>
+    public Task<int> AddTapsAsync(IReadOnlyList<AgentTap> taps, string cursorKey, long lastSerial, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            var added = 0;
+            foreach (var t in taps)
+                if (await db.Taps.FindAsync([t.TerminalSerial, t.SerialNo, t.OccurredAt], ct) is null)
+                {
+                    db.Taps.Add(t);
+                    added++;
+                }
+            await db.SaveChangesAsync(ct);
+            await UpsertCursorAsync(db, cursorKey, lastSerial, force: false, ct);
+            return added;
+        }, ct);
+
+    /// <summary>Jo'natilmaganlar (Unknown'lar ham) — vaqt tartibida.</summary>
+    public Task<List<AgentTap>> GetUnsentTapsAsync(int limit, CancellationToken ct = default) =>
+        RunAsync(db => db.Taps.AsNoTracking().Where(t => t.SentAt == null).OrderBy(t => t.OccurredAt).ThenBy(t => t.SerialNo).Take(limit).ToListAsync(ct), ct);
+
+    /// <summary>Server javobi: Accepted/Duplicate/Skipped — yetkazildi (SentAt); Unknown — outbox'da qoladi, urinish sanaladi.</summary>
+    public Task MarkTapsAsync(IEnumerable<(AgentTap Tap, TapOutcome Outcome)> results, DateTimeOffset at, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            foreach (var (tap, outcome) in results)
+            {
+                var row = await db.Taps.FindAsync([tap.TerminalSerial, tap.SerialNo, tap.OccurredAt], ct);
+                if (row is null)
+                    continue;
+                row.Outcome = outcome;
+                row.Attempts++;
+                if (outcome != TapOutcome.Unknown && outcome != TapOutcome.Pending)
+                    row.SentAt = at;
+            }
+            await db.SaveChangesAsync(ct);
+        }, ct);
+
+    /// <summary>Bugun qabul qilingan tanishlar (tray: «Bugun: N ta voqea»).</summary>
+    public Task<int> CountAcceptedTapsSinceAsync(DateTimeOffset since, CancellationToken ct = default) =>
+        RunAsync(db => db.Taps.CountAsync(t => t.OccurredAt >= since && t.Outcome == TapOutcome.Accepted, ct), ct);
+
+    /// <summary>Yetkazilgan eski tanishlar tozalanadi; Unknown'lar <paramref name="unknownOlderThan"/> dan eski bo'lsa ham (xodim hech kelmadi).</summary>
+    public Task<int> PruneTapsAsync(DateTimeOffset olderThan, DateTimeOffset unknownOlderThan, CancellationToken ct = default) =>
+        RunAsync(async db =>
+            await db.Taps.Where(t => t.SentAt != null && t.OccurredAt < olderThan).ExecuteDeleteAsync(ct)
+            + await db.Taps.Where(t => t.SentAt == null && t.Outcome == TapOutcome.Unknown && t.OccurredAt < unknownOlderThan).ExecuteDeleteAsync(ct), ct);
+
+    /// <summary>§0.1: boshqa o'rnatmaga ulanishda jo'natilmagan tanishlar ham tashlanadi (tabel — boshqa odam bo'lishi mumkin).</summary>
+    public Task<int> DiscardUnsentTapsAsync(CancellationToken ct = default) =>
+        RunAsync(db => db.Taps.Where(t => t.SentAt == null).ExecuteDeleteAsync(ct), ct);
 
     /// <summary>
     /// Bosqich 8 §0.1: boshqa o'rnatmaga ulanganda outbox'dagi JO'NATILMAGAN voqealar (eski o'rnatma xodim Id'lari bilan — yangi
@@ -637,12 +882,34 @@ public sealed class AgentStore : IDisposable
                 row.FinishedAt = entry.FinishedAt;
                 row.Done = entry.Done;
                 row.Error = entry.Error;
+                row.ResultBase64 = entry.ResultBase64 ?? row.ResultBase64;
             }
             await db.SaveChangesAsync(ct);
         }, ct);
 
     public Task<List<AgentCommandLog>> GetCommandLogAsync(int limit, CancellationToken ct = default) =>
         RunAsync(db => db.Commands.AsNoTracking().OrderByDescending(c => c.ReceivedAt).Take(limit).ToListAsync(ct), ct);
+
+    public Task<AgentCommandLog?> GetCommandAsync(Guid id, CancellationToken ct = default) =>
+        RunAsync(db => db.Commands.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct), ct);
+
+    /// <summary>§6: oynadan buyruq — navbatga (baza), sikl uyg'onadi (<see cref="StateChanged"/>). Qaytaradi buyruq Id.</summary>
+    /// <param name="terminalKey">Qaysi terminalga; null — faol terminal.</param>
+    public async Task<Guid> EnqueueLocalCommandAsync(TerminalCommandType type, Guid? employeeId, DateTimeOffset now, CancellationToken ct = default, string? terminalKey = null)
+    {
+        var id = Guid.NewGuid();
+        await RunAsync(async db =>
+        {
+            db.Commands.Add(new AgentCommandLog { Id = id, Type = type, EmployeeId = employeeId, ReceivedAt = now, Local = true, TerminalKey = terminalKey });
+            await db.SaveChangesAsync(ct);
+        }, ct);
+        StateChanged?.Invoke();
+        return id;
+    }
+
+    /// <summary>Hali bajarilmagan lokal buyruqlar (tartibda).</summary>
+    public Task<List<AgentCommandLog>> GetPendingLocalCommandsAsync(CancellationToken ct = default) =>
+        RunAsync(db => db.Commands.AsNoTracking().Where(c => c.Local && c.FinishedAt == null).OrderBy(c => c.ReceivedAt).ToListAsync(ct), ct);
 
     private static AgentState Clone(AgentState s) => s.Clone();
 
@@ -653,12 +920,19 @@ public sealed class AgentStore : IDisposable
         ("State", "InitialLookBackDays", "ALTER TABLE \"State\" ADD COLUMN \"InitialLookBackDays\" INTEGER NOT NULL DEFAULT 30;"),
         ("State", "ImportConfirmed", "ALTER TABLE \"State\" ADD COLUMN \"ImportConfirmed\" INTEGER NOT NULL DEFAULT 0;"),
         ("Events", "TerminalSerial", "ALTER TABLE \"Events\" ADD COLUMN \"TerminalSerial\" TEXT NULL;"),
+        ("Commands", "Local", "ALTER TABLE \"Commands\" ADD COLUMN \"Local\" INTEGER NOT NULL DEFAULT 0;"),
+        ("Commands", "ResultBase64", "ALTER TABLE \"Commands\" ADD COLUMN \"ResultBase64\" TEXT NULL;"),
+        ("Commands", "TerminalKey", "ALTER TABLE \"Commands\" ADD COLUMN \"TerminalKey\" TEXT NULL;"),
+        ("TerminalCursors", "Epoch", "ALTER TABLE \"TerminalCursors\" ADD COLUMN \"Epoch\" INTEGER NOT NULL DEFAULT 0;"),
     ];
 
     /// <summary>Keyin qo'shilgan jadvallar — eski bazada CREATE TABLE IF NOT EXISTS (EF modeli bilan bir xil ustunlar).</summary>
     private static readonly string[] TablesAdded =
     [
         "CREATE TABLE IF NOT EXISTS \"TerminalCursors\" (\"Key\" TEXT NOT NULL CONSTRAINT \"PK_TerminalCursors\" PRIMARY KEY, \"LastSerialNo\" INTEGER NOT NULL, \"UpdatedAt\" INTEGER NULL);",
+        "CREATE TABLE IF NOT EXISTS \"TerminalEmployees\" (\"TerminalKey\" TEXT NOT NULL, \"EmployeeId\" TEXT NOT NULL, \"WrittenSignature\" TEXT NULL, \"FaceWrittenAt\" INTEGER NULL, CONSTRAINT \"PK_TerminalEmployees\" PRIMARY KEY (\"TerminalKey\", \"EmployeeId\"));",
+        "CREATE TABLE IF NOT EXISTS \"Taps\" (\"TerminalSerial\" TEXT NOT NULL, \"SerialNo\" INTEGER NOT NULL, \"OccurredAt\" INTEGER NOT NULL, \"EmployeeNo\" TEXT NOT NULL, \"ButtonStatus\" TEXT NULL, \"FaceOk\" INTEGER NOT NULL, \"CreatedAt\" INTEGER NOT NULL, \"SentAt\" INTEGER NULL, \"Outcome\" INTEGER NOT NULL, \"Attempts\" INTEGER NOT NULL, CONSTRAINT \"PK_Taps\" PRIMARY KEY (\"TerminalSerial\", \"SerialNo\", \"OccurredAt\"));",
+        "CREATE INDEX IF NOT EXISTS \"IX_Taps_SentAt\" ON \"Taps\" (\"SentAt\");",
     ];
 
     /// <summary>agent.db migratsiyasiz: yangi ustun/jadvallar yo'q bo'lsa qo'shiladi (eski baza o'qilaveradi, kesh saqlanadi).</summary>

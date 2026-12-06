@@ -46,7 +46,7 @@ internal static class Program
             if (AgentArgs.SnapshotOf(args) is not null)
             {
                 using var snapshotStore = new AgentStore(paths, m => Log.Information("{Message}", m));
-                RunTray(new TrayApp(paths, snapshotStore, new AgentStatusFeed(), host: null, remote: false), args);
+                RunTray(() => new TrayApp(paths, snapshotStore, new AgentStatusFeed(), host: null, remote: false), args);
                 return 0;
             }
 
@@ -78,7 +78,7 @@ internal static class Program
                 }
                 using var remoteFeed = new AgentPipeFeed(pipeName, feed);
                 remoteFeed.Start();
-                RunTray(new TrayApp(paths, store, feed, host: null, remote: true), args);
+                RunTray(() => new TrayApp(paths, store, feed, host: null, remote: true), args);
                 Log.Information("Tray yopildi (xizmat ishlayveradi)");
                 return 0;
             }
@@ -110,7 +110,7 @@ internal static class Program
         host.Start();
         try
         {
-            RunTray(new TrayApp(paths, store, feed, host.Services.GetRequiredService<IHostApplicationLifetime>(), remote: false), args);
+            RunTray(() => new TrayApp(paths, store, feed, host.Services.GetRequiredService<IHostApplicationLifetime>(), remote: false), args);
         }
         catch (Exception ex)
         {
@@ -122,8 +122,9 @@ internal static class Program
         host.StopAsync().GetAwaiter().GetResult();
     }
 
-    private static void RunTray(TrayApp app, string[] args) =>
-        AppBuilder.Configure(() => app)
+    /// <summary>Application faqat AppBuilder ichida yaratiladi — platforma (Win32 dispatcher) undan oldin sozlanadi; aks holda MainLoop PlatformNotSupported.</summary>
+    private static void RunTray(Func<TrayApp> app, string[] args) =>
+        AppBuilder.Configure(app)
             .UsePlatformDetect()
             .LogToTrace()
             .StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);

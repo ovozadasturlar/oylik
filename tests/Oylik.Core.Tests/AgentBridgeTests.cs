@@ -638,6 +638,45 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _terminal.Faces["1"].Should().Equal(newerJpeg);
     }
 
+    // ---------- Bosqich 8 §6: oynadan lokal buyruqlar (baza navbati) ----------
+
+    [Fact]
+    public async Task Local_commands_from_the_window_run_on_the_terminal_without_server_results()
+    {
+        using var bridge = Bridge();
+        _clock.Now = At(10);
+        await bridge.TickAsync(); // xodimlar terminalga
+        _terminal.CaptureJpeg = [0xFF, 0xD8, 9, 9];
+        var model = new AgentSettingsModel(_store, _clock);
+        var capture = await model.EnqueueCommandAsync(TerminalCommandType.CaptureFace, Olim);
+        var push = await model.EnqueueCommandAsync(TerminalCommandType.PushAll);
+        (await model.GetCommandAsync(capture))!.FinishedAt.Should().BeNull("hali navbatda");
+
+        _clock.Now += TimeSpan.FromSeconds(10);
+        var tick = await bridge.TickAsync();
+        tick.CommandsRun.Should().Be(2);
+        var done = (await model.GetCommandAsync(capture))!;
+        done.Done.Should().BeTrue(done.Error);
+        done.Local.Should().BeTrue();
+        Convert.FromBase64String(done.ResultBase64!).Should().Equal(_terminal.CaptureJpeg, "olingan yuz natijada — oyna ko'rsatadi");
+        _terminal.Faces["1"].Should().Equal(_terminal.CaptureJpeg, "terminalga yozildi");
+        _server.FacePuts.Should().Contain(Olim, "oynadan olingan yuz serverga ham");
+        (await model.GetCommandAsync(push))!.Done.Should().BeTrue();
+        _server.Results.Should().BeEmpty("lokal buyruq natijasi serverga yuborilmaydi");
+        (await model.RecentCommandsAsync()).Should().HaveCount(2);
+
+        // Terminal o'chib qolsa — lokal buyruq xato bilan tugaydi (bazada), server so'ralmaydi.
+        _terminal.Online = false;
+        var wipe = await model.EnqueueCommandAsync(TerminalCommandType.WipeUsers);
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await bridge.TickAsync();
+        var failed = (await model.GetCommandAsync(wipe))!;
+        failed.FinishedAt.Should().NotBeNull();
+        failed.Done.Should().BeFalse();
+        failed.Error.Should().Contain("Terminal ulanmagan");
+        _server.Results.Should().BeEmpty();
+    }
+
     // ---------- agent.db ----------
 
     [Fact]
@@ -887,6 +926,83 @@ public sealed class AgentBridgeTests : IAsyncLifetime
             if (!Faces.TryGetValue(employeeId, out var face))
                 Faces[employeeId] = face = new EmployeeFaceDto(employeeId, Convert.ToBase64String(jpeg), Clock.GetUtcNow());
             return Task.FromResult(face);
+        }
+
+        // ---------- API v2 §6 (Bosqich 8): terminallar nusxasi, holat, xom tanishlar — server qarori soddalashtirilgan ----------
+
+        /// <summary>Oxirgi PUT ro'yxati (seriya bo'yicha).</summary>
+        public Dictionary<string, Oylik.Contracts.V2.TerminalConfigDto> Terminals { get; } = [];
+        public int TerminalPuts { get; private set; }
+        /// <summary>Holati yuborilgan seriyalar (taps uchun shart) va oxirgi holatlar.</summary>
+        public Dictionary<string, Oylik.Contracts.V2.TerminalStatusV2Dto> TerminalStatuses { get; } = [];
+        public List<Oylik.Contracts.V2.TapDto> Taps { get; } = [];
+        /// <summary>Server tomonida «takror» hisoblanadigan kalitlar (seriya, SerialNo, vaqt).</summary>
+        public HashSet<(string, long, long)> SeenTaps { get; } = [];
+        /// <summary>Testda: serverga yetib borgan tanishlar soni (xodim topilmaganlar Unknown).</summary>
+        public List<Oylik.Contracts.V2.PostTapsResponse> TapResponses { get; } = [];
+
+        public Task<IReadOnlyList<Oylik.Contracts.V2.TerminalViewDto>> PutTerminalsAsync(IReadOnlyList<Oylik.Contracts.V2.TerminalConfigDto> terminals, CancellationToken ct)
+        {
+            Check();
+            TerminalPuts++;
+            Terminals.Clear();
+            foreach (var t in terminals)
+            {
+                if (string.IsNullOrWhiteSpace(t.Serial))
+                    throw new ServerException(HttpStatusCode.BadRequest, "Terminal seriyasi noto'g'ri.");
+                Terminals[t.Serial] = t;
+            }
+            foreach (var gone in TerminalStatuses.Keys.Where(k => !Terminals.ContainsKey(k)).ToList())
+                TerminalStatuses.Remove(gone);
+            return Task.FromResult<IReadOnlyList<Oylik.Contracts.V2.TerminalViewDto>>(Terminals.Values
+                .Select(t => new Oylik.Contracts.V2.TerminalViewDto(t, TerminalStatuses.GetValueOrDefault(t.Serial), AgentId, "agent", Clock.GetUtcNow())).ToList());
+        }
+
+        public Task PostTerminalStatusAsync(IReadOnlyList<Oylik.Contracts.V2.TerminalStatusV2Dto> statuses, CancellationToken ct)
+        {
+            Check();
+            foreach (var s in statuses)
+            {
+                if (!Terminals.ContainsKey(s.Serial))
+                    throw new ServerException(HttpStatusCode.BadRequest, $"Terminal ro'yxatda yo'q (avval PUT terminals): {s.Serial}");
+                TerminalStatuses[s.Serial] = s;
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task<Oylik.Contracts.V2.PostTapsResponse> PostTapsAsync(IReadOnlyList<Oylik.Contracts.V2.TapDto> taps, CancellationToken ct)
+        {
+            Check();
+            var accepted = new List<long>();
+            var duplicate = new List<long>();
+            var unknown = new List<long>();
+            var skipped = new List<long>();
+            foreach (var t in taps)
+            {
+                if (!TerminalStatuses.ContainsKey(t.TerminalSerial))
+                    throw new ServerException(HttpStatusCode.BadRequest, $"Terminal holati (DeviceId) hali yuborilmagan: {t.TerminalSerial}");
+                if (!SeenTaps.Add((t.TerminalSerial, t.SerialNo, t.OccurredAt.UtcTicks)))
+                {
+                    duplicate.Add(t.SerialNo);
+                    continue;
+                }
+                if (!t.FaceOk)
+                {
+                    skipped.Add(t.SerialNo);
+                    continue;
+                }
+                if (!Employees.Any(e => e.TabelNo == t.EmployeeNo))
+                {
+                    SeenTaps.Remove((t.TerminalSerial, t.SerialNo, t.OccurredAt.UtcTicks)); // xodim kelgach qayta yuboriladi
+                    unknown.Add(t.SerialNo);
+                    continue;
+                }
+                Taps.Add(t);
+                accepted.Add(t.SerialNo);
+            }
+            var response = new Oylik.Contracts.V2.PostTapsResponse(accepted, duplicate, unknown, skipped);
+            TapResponses.Add(response);
+            return Task.FromResult(response);
         }
     }
 

@@ -153,6 +153,39 @@ public static class AgentStrings
     public static string AgentTerminalStateOff => L("o'chiq", "ўчиқ", "выключен");
     public static string AgentTerminalNoPassword => L("parol kiritilmagan", "парол киритилмаган", "пароль не введён");
     public static string AgentTerminalSerialUnknown => L("seriya birinchi ulanishda aniqlanadi", "серия биринчи уланишда аниқланади", "серийный номер определится при первом подключении");
+    public static string AgentNavActions => L("Terminal amallari", "Терминал амаллари", "Действия с терминалом");
+    public static string AgentNavJournal => L("Jurnal", "Журнал", "Журнал");
+    public static string AgentNavLanguage => L("Til", "Тил", "Язык");
+    public static string AgentActionsHint => L("Buyruqlar faol terminalga (ro'yxatdagi birinchi yoqilgan) agent orqali bajariladi; natija pastda ko'rinadi.", "Буйруқлар фаол терминалга (рўйхатдаги биринчи ёқилган) агент орқали бажарилади; натижа пастда кўринади.", "Команды выполняются агентом на активном терминале (первый включённый в списке); результат показан ниже.");
+    public static string AgentActionEmployee => L("Xodim", "Ходим", "Сотрудник");
+    public static string AgentActionCapture => L("Yuz olish", "Юз олиш", "Снять лицо");
+    public static string AgentActionCaptureHint => L("Xodim terminal kamerasiga qarab tursin (~30 soniya); olingan yuz terminalga va serverga yoziladi.", "Ходим терминал камерасига қараб турсин (~30 сония); олинган юз терминалга ва серверга ёзилади.", "Сотрудник должен смотреть в камеру терминала (~30 секунд); снятое лицо записывается в терминал и на сервер.");
+    public static string AgentActionPushAll => L("Xodimlarni qayta yozish", "Ходимларни қайта ёзиш", "Записать сотрудников заново");
+    public static string AgentActionPushAllHint => L("Barcha faol xodimlar (va serverdagi yuzlari) terminalga qaytadan yoziladi.", "Барча фаол ходимлар (ва сервердаги юзлари) терминалга қайтадан ёзилади.", "Все активные сотрудники (и их лица с сервера) записываются в терминал заново.");
+    public static string AgentActionWipe => L("Terminalni tozalash", "Терминални тозалаш", "Очистить терминал");
+    public static string AgentActionWipeHint => L("Terminaldagi barcha xodim va yuzlar o'chiriladi; keyingi tick'da faol xodimlar qaytadan yoziladi.", "Терминалдаги барча ходим ва юзлар ўчирилади; кейинги тикда фаол ходимлар қайтадан ёзилади.", "Удаляются все сотрудники и лица на терминале; в следующем цикле активные сотрудники записываются заново.");
+    public static string AgentActionWipeConfirm => L("Terminaldagi BARCHA xodim va yuzlar o'chiriladi (serverdagi xodimlar qoladi, keyin qaytadan yoziladi). Davom etilsinmi?", "Терминалдаги БАРЧА ходим ва юзлар ўчирилади (сервердаги ходимлар қолади, кейин қайтадан ёзилади). Давом этилсинми?", "Будут удалены ВСЕ сотрудники и лица на терминале (сотрудники на сервере останутся, затем будут записаны заново). Продолжить?");
+    public static string AgentActionQueued => L("Buyruq navbatga qo'yildi — agent bajarmoqda…", "Буйруқ навбатга қўйилди — агент бажармоқда…", "Команда поставлена в очередь — агент выполняет…");
+    public static string AgentActionDone => L("Bajarildi.", "Бажарилди.", "Выполнено.");
+    public static string AgentActionTimeout => L("Agent javob bermadi (vaqt tugadi) — agent ishlayotganini va terminal ulanganini tekshiring.", "Агент жавоб бермади (вақт тугади) — агент ишлаётганини ва терминал уланганини текширинг.", "Агент не ответил (время истекло) — проверьте, что агент работает и терминал подключён.");
+    public static string AgentActionNoEmployees => L("Xodimlar ro'yxati bo'sh — avval serverga ulaning.", "Ходимлар рўйхати бўш — аввал серверга уланинг.", "Список сотрудников пуст — сначала подключитесь к серверу.");
+    public static string AgentActionNoTerminal => L("Yoqilgan terminal yo'q — «Terminallar» bo'limida qo'shing.", "Ёқилган терминал йўқ — «Терминаллар» бўлимида қўшинг.", "Нет включённого терминала — добавьте в разделе «Терминалы».");
+    public static string AgentJournalHint => L("Agentning oxirgi yozuvlari (log fayli) va buyruqlar natijasi.", "Агентнинг охирги ёзувлари (лог файли) ва буйруқлар натижаси.", "Последние записи агента (файл журнала) и результаты команд.");
+    public static string AgentJournalRefresh => L("Yangilash", "Янгилаш", "Обновить");
+    public static string AgentJournalOpenFolder => L("Log papkasini ochish", "Лог папкасини очиш", "Открыть папку журнала");
+    public static string AgentJournalEmpty => L("Hali yozuv yo'q.", "Ҳали ёзув йўқ.", "Записей пока нет.");
+    public static string AgentJournalCommands => L("Oxirgi buyruqlar", "Охирги буйруқлар", "Последние команды");
+    public static string AgentJournalLog => L("Log fayli", "Лог файли", "Файл журнала");
+    public static string AgentLanguageHint => L("Tray va bu oyna tili. Dasturning (desktop) tili alohida tanlanadi.", "Трей ва бу ойна тили. Дастурнинг (десктоп) тили алоҳида танланади.", "Язык значка и этого окна. Язык программы на компьютере выбирается отдельно.");
+    public static string AgentCommandPending => L("navbatda", "навбатда", "в очереди");
+    public static string AgentCommandDone => L("bajarildi", "бажарилди", "выполнено");
+    public static string AgentCommandFailed => L("xato", "хато", "ошибка");
+    public static string AgentCmdCaptureFace => L("Yuz olish", "Юз олиш", "Снять лицо");
+    public static string AgentCmdUploadFace => L("Yuz yuklash", "Юз юклаш", "Загрузить лицо");
+    public static string AgentCmdDeleteUser => L("Xodimni o'chirish", "Ходимни ўчириш", "Удалить сотрудника");
+    public static string AgentCmdPushAll => L("Hammasini yozish", "Ҳаммасини ёзиш", "Записать всех");
+    public static string AgentCmdSetMode => L("Rejim", "Режим", "Режим");
+    public static string AgentCmdWipeUsers => L("Hammasini o'chirish", "Ҳаммасини ўчириш", "Удалить всех");
 
     // ---- parametrli ----
     public static string AgentTerminalConnected(DateTimeOffset at) => F($"Terminal: ulangan · oxirgi {at.ToLocalTime():HH:mm}", $"Терминал: уланган · охирги {at.ToLocalTime():HH:mm}", $"Терминал: подключён · последний {at.ToLocalTime():HH:mm}");
@@ -170,6 +203,7 @@ public static class AgentStrings
     public static string JoinedInstallation(int tabelBase) => F($"Ulandi. Bu kompyuterda yangi xodimlar tabel raqami {tabelBase} dan boshlanadi.", $"Уланди. Бу компьютерда янги ходимлар табел рақами {tabelBase} дан бошланади.", $"Подключено. Табельные номера новых сотрудников на этом компьютере начнутся с {tabelBase}.");
     public static string ServerUnreachable(string error) => F($"Serverga ulanib bo'lmadi: {error}", $"Серверга уланиб бўлмади: {error}", $"Не удалось подключиться к серверу: {error}");
     public static string TerminalTestOk(string model, string fw) => F($"Ulandi: {model} (proshivka {fw}).", $"Уланди: {model} (прошивка {fw}).", $"Подключено: {model} (прошивка {fw}).");
+    public static string AgentActionFailed(string error) => F($"Bajarilmadi: {error}", $"Бажарилмади: {error}", $"Не выполнено: {error}");
 
     // ---- tarkibli ----
     public static string AgentTerminalLine(AgentStatus s) =>
@@ -204,6 +238,26 @@ public static class AgentStrings
         TerminalMode.In => AgentModeIn,
         TerminalMode.Out => AgentModeOut,
         _ => TerminalModes.Code(mode),
+    };
+
+    /// <summary>Til nomi — har tilda o'z yozuvida (tanlovda).</summary>
+    public static string AgentLanguageName(AgentLanguage language) => language switch
+    {
+        AgentLanguage.UzCyrl => "Ўзбек (кирилл)",
+        AgentLanguage.Ru => "Русский",
+        _ => "O'zbek (lotin)",
+    };
+
+    /// <summary>Buyruq nomi (jurnal).</summary>
+    public static string AgentCommandName(Oylik.Contracts.TerminalCommandType type) => type switch
+    {
+        Oylik.Contracts.TerminalCommandType.CaptureFace => AgentCmdCaptureFace,
+        Oylik.Contracts.TerminalCommandType.UploadFace => AgentCmdUploadFace,
+        Oylik.Contracts.TerminalCommandType.DeleteUser => AgentCmdDeleteUser,
+        Oylik.Contracts.TerminalCommandType.PushAll => AgentCmdPushAll,
+        Oylik.Contracts.TerminalCommandType.SetMode => AgentCmdSetMode,
+        Oylik.Contracts.TerminalCommandType.WipeUsers => AgentCmdWipeUsers,
+        _ => type.ToString(),
     };
 
     /// <summary>Rejim qisqa nomi (ro'yxat qatori).</summary>

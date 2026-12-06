@@ -6,8 +6,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
-using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Microsoft.Extensions.Hosting;
 using Oylik.Data;
@@ -38,7 +38,9 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
 
     public override void Initialize()
     {
-        Styles.Add(new FluentTheme());
+        // Desktop bilan bir xil uslub: Semi mavzusi + AppStyles (link). Tizim mavzusi (yorug'/qorong'i) bo'yicha.
+        Styles.Add(new Semi.Avalonia.SemiTheme());
+        Styles.Add(new StyleInclude(new Uri("avares://Oylik.Agent/")) { Source = new Uri("avares://Oylik.Agent/Styles/AppStyles.axaml") });
         RequestedThemeVariant = ThemeVariant.Default;
     }
 
@@ -163,14 +165,14 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
                 var window = new SettingsWindow(store, () => { }, language);
                 window.Show();
                 await window.SettingsLoaded;
-                for (var tab = 0; tab < 2; tab++) // ikkala varaq: server, terminal
+                for (var section = 0; section < SettingsWindow.SectionNames.Length; section++) // server, terminals, actions, journal, language
                 {
-                    window.SelectTab(tab);
+                    window.SelectTab(section);
                     await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background); // layout tugasin
                     var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
                     using var bitmap = new RenderTargetBitmap(size);
                     bitmap.Render(window);
-                    bitmap.Save(Path.Combine(folder, $"agent-settings-{(tab == 0 ? "server" : "terminal")}-{AgentLanguages.Code(language)}.png"));
+                    bitmap.Save(Path.Combine(folder, $"agent-settings-{SettingsWindow.SectionNames[section]}-{AgentLanguages.Code(language)}.png"));
                 }
                 window.Close();
             }

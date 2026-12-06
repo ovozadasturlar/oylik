@@ -572,6 +572,67 @@ public sealed class AgentSettingsModel(
         return true;
     }
 
+    // ---------- §6: yangi oyna — terminal amallari, jurnal, til ----------
+
+    /// <summary>Keshdagi faol xodimlar (tabel bo'yicha) — «Yuz olish» uchun tanlov.</summary>
+    public async Task<IReadOnlyList<AgentEmployee>> ListEmployeesAsync(CancellationToken ct = default)
+    {
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        return (await store.GetEmployeesAsync(ct)).Where(e => e.IsActive && e.TabelNo > 0).ToList();
+    }
+
+    /// <summary>Oynadan buyruq (CaptureFace/PushAll/WipeUsers) — baza navbatiga; sikl (shu yoki xizmat jarayoni) bajaradi. Qaytaradi Id.</summary>
+    /// <param name="terminalKey">Bosqich 8: qaysi terminalga (<see cref="TerminalConfig.Key"/>); null — faol terminal.</param>
+    public async Task<Guid> EnqueueCommandAsync(TerminalCommandType type, Guid? employeeId = null, CancellationToken ct = default, string? terminalKey = null)
+    {
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        var id = await store.EnqueueLocalCommandAsync(type, employeeId, _clock.GetUtcNow(), ct, terminalKey);
+        _log($"Oynadan buyruq navbatga qo'yildi: {type}");
+        Saved?.Invoke(); // alohida jarayonda — xizmatga «wake»
+        return id;
+    }
+
+    public Task<AgentCommandLog?> GetCommandAsync(Guid id, CancellationToken ct = default) => store.GetCommandAsync(id, ct);
+
+    public Task<List<AgentCommandLog>> RecentCommandsAsync(int limit = 20, CancellationToken ct = default) => store.GetCommandLogAsync(limit, ct);
+
+    /// <summary>Tray/oyna tili (agent.db) — "uz-Latn" / "uz-Cyrl" / "ru".</summary>
+    public async Task SetLanguageAsync(string code, CancellationToken ct = default)
+    {
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        if (store.State.Language != code)
+            await store.UpdateStateAsync(s => s.Language = code, ct);
+        Current = await SnapshotAsync(ct);
+        Saved?.Invoke();
+    }
+
+    /// <summary>Jurnal: bugungi (yoki oxirgi) log faylining so'nggi qatorlari — yangi avval.</summary>
+    public IReadOnlyList<string> ReadLogTail(int lines = 40)
+    {
+        var dir = Path.Combine(store.Directory, "logs");
+        try
+        {
+            var file = Directory.Exists(dir) ? Directory.EnumerateFiles(dir, "agent-*.log").OrderByDescending(f => f, StringComparer.Ordinal).FirstOrDefault() : null;
+            if (file is null)
+                return [];
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            var all = new List<string>();
+            while (reader.ReadLine() is { } line)
+                if (line.Length > 0)
+                    all.Add(line);
+            all.Reverse();
+            return all.Take(lines).ToList();
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+    }
+
     /// <summary>Bosqich 8: terminalni ro'yxatdan o'chiradi — paroli (agent.secrets) va kursori ham; voqealar (outbox) qoladi.</summary>
     public async Task RemoveTerminalAsync(string key, CancellationToken ct = default)
     {

@@ -47,6 +47,9 @@ public sealed class AgentSettingsWindowTests : IAsyncLifetime
         return window;
     }
 
+    /// <summary>Nav tugmasi matni (TextBlock — uzun ru nomlar o'raladi).</summary>
+    private static string? NavText(Button b) => (b.Content as TextBlock)?.Text ?? b.Content as string;
+
     private static Rect WindowRect(Window window)
     {
         var frame = window.FrameSize ?? window.ClientSize;
@@ -155,7 +158,9 @@ public sealed class AgentSettingsWindowTests : IAsyncLifetime
             File.ReadAllText(_store.ConfigFile.Path).Should().Contain("\"mode\": \"in\"").And.Contain("<saqlangan>").And.NotContain("maxfiy");
 
             var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(x => x.Text).ToList();
-            texts.Should().Contain(x => x != null && x.StartsWith("Garaj · ") && x.EndsWith(" · " + AgentStrings.AgentTerminalStateActive));
+            texts.Should().Contain("Garaj", "karta sarlavhasi");
+            texts.Should().Contain(AgentStrings.AgentTerminalStateActive, "holat belgisi (badge)");
+            texts.Should().Contain(x => x != null && x.StartsWith(AgentStrings.AgentTerminalModeShort(TerminalMode.In) + " · http://192.0.2.77"), "rejim · manzil · seriya qatori");
             var buttons = window.GetVisualDescendants().OfType<Button>().ToList();
             buttons.Single(b => Equals(b.Content, AgentStrings.AgentTerminalAdd)).IsEffectivelyVisible.Should().BeTrue("muharrir yopildi — «Qo'shish»");
             buttons.Single(b => Equals(b.Content, AgentStrings.TerminalSave)).IsEffectivelyVisible.Should().BeFalse();
@@ -164,6 +169,75 @@ public sealed class AgentSettingsWindowTests : IAsyncLifetime
         finally
         {
             window.Close();
+        }
+    }
+
+    /// <summary>§6: chapda 5 bo'lim; har biri ochiladi, o'z tugmalari pastda; oyna ish maydonidan chiqmaydi.</summary>
+    [AvaloniaFact]
+    public async Task Sidebar_has_five_sections_and_each_opens_inside_the_screen()
+    {
+        var window = await OpenAsync(new Rect(0, 0, 1366, 728));
+        try
+        {
+            var nav = window.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("nav")).ToList();
+            nav.Select(NavText).Should().Equal(AgentStrings.AgentTabServer, AgentStrings.AgentTerminalsSection,
+                AgentStrings.AgentNavActions, AgentStrings.AgentNavJournal, AgentStrings.AgentNavLanguage);
+            nav[0].Classes.Contains("active").Should().BeTrue("boshlang'ich bo'lim — Server (ulanmagan)");
+            for (var i = 0; i < AgentSettingsWindow.SectionNames.Length; i++)
+            {
+                nav[i].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                nav.Select(b => b.Classes.Contains("active")).Should().Equal(Enumerable.Range(0, 5).Select(j => j == i));
+                var title = NavText(nav[i]);
+                window.GetVisualDescendants().OfType<TextBlock>().Should().Contain(t => t.Classes.Contains("h1") && Equals(t.Text, title), "bo'lim sarlavhasi");
+                WindowRect(window).Bottom.Should().BeLessThanOrEqualTo(728);
+            }
+            // Terminal amallari: yoqilgan terminal yo'q — tugmalar o'chiq, ogohlantirish
+            window.SelectTab(AgentSettingsWindow.ActionsSection);
+            Dispatcher.UIThread.RunJobs();
+            var buttons = window.GetVisualDescendants().OfType<Button>().ToList();
+            buttons.Single(b => Equals(b.Content, AgentStrings.AgentActionCapture)).IsEnabled.Should().BeFalse();
+            buttons.Single(b => Equals(b.Content, AgentStrings.AgentActionWipe)).IsEnabled.Should().BeFalse();
+            window.GetVisualDescendants().OfType<TextBlock>().Should().Contain(t => Equals(t.Text, AgentStrings.AgentActionNoTerminal));
+            // Jurnal: log yo'q — «Hali yozuv yo'q.»; tugmalar pastda
+            window.SelectTab(AgentSettingsWindow.JournalSection);
+            Dispatcher.UIThread.RunJobs();
+            window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, AgentStrings.AgentJournalRefresh)).IsEffectivelyVisible.Should().BeTrue();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>§6 Til: tanlov agent.db ga yoziladi va oyna matnlari darhol almashadi.</summary>
+    [AvaloniaFact]
+    public async Task Language_section_switches_texts_and_persists()
+    {
+        var window = await OpenAsync(new Rect(0, 0, 1366, 728));
+        try
+        {
+            window.SelectTab(AgentSettingsWindow.LanguageSection);
+            Dispatcher.UIThread.RunJobs();
+            var radios = window.GetVisualDescendants().OfType<RadioButton>().ToList();
+            radios.Should().HaveCount(3);
+            radios[0].IsChecked.Should().BeTrue("uz-Latn — standart");
+            radios[2].IsChecked = true; // Русский
+            for (var i = 0; i < 100 && _store.State.Language != "ru"; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(30);
+            }
+            Dispatcher.UIThread.RunJobs();
+            _store.State.Language.Should().Be("ru");
+            window.Title.Should().Be("Oylik агент — настройки");
+            window.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("nav")).Select(NavText)
+                .Should().Contain("Терминалы").And.Contain("Язык");
+        }
+        finally
+        {
+            window.Close();
+            AgentStrings.SetLanguage(AgentUiLanguage.UzLatn);
         }
     }
 

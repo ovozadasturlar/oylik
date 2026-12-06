@@ -25,7 +25,9 @@
     <!-- Tray ikonasi (faqat interaktiv sessiyada; service rejimida Avalonia ishga tushmaydi) -->
     <PackageReference Include="Avalonia" Version="11.3.22" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.22" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.22" />
+    <!-- Desktop bilan bir xil uslub (Bosqich 8 §6): Semi mavzusi + Desktop'dagi AppStyles.axaml (link). DataGrid paketi faqat AppStyles XAML kompilyatsiyasi uchun. -->
+    <PackageReference Include="Semi.Avalonia" Version="11.3.22" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.3.13" />
   </ItemGroup>
 
   <ItemGroup>
@@ -33,8 +35,11 @@
     <ProjectReference Include="..\Oylik.Contracts\Oylik.Contracts.csproj" />
   </ItemGroup>
 
-  <!-- Agent UI matnlari — Resources/AgentStrings.cs (3 til, aniq ustunlar); Desktop resurslariga bog'lanmaydi (ArchitectureTests). -->
+  <!-- Agent UI matnlari — Resources/AgentStrings.cs (3 til, aniq ustunlar); Desktop resurslariga bog'lanmaydi (ArchitectureTests).
+       Uslub fayli (AppStyles.axaml — faqat ranglar/klasslar, tur yo'q) va ikonkalar Desktop'dan link qilinadi — bitta manba, bir xil ko'rinish. -->
   <ItemGroup>
     <AvaloniaResource Include="..\Oylik.Desktop\Assets\oylik-256.png" Link="Assets\oylik-256.png" />
+    <AvaloniaResource Include="..\Oylik.Desktop\Assets\oylik.ico" Link="Assets\oylik.ico" />
+    <AvaloniaResource Include="..\Oylik.Desktop\Styles\AppStyles.axaml" Link="Styles\AppStyles.axaml" />
   </ItemGroup>
 </Project>

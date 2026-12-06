@@ -114,6 +114,33 @@ public static class AgentAttendance
     public static AttendanceEventDto ToDto(AgentEvent e, string terminalSerial) =>
         new(e.Id, e.EmployeeId, e.Type, e.OccurredAt, DeviceId(e.TerminalSerial is { Length: > 0 } own ? own : terminalSerial));
 
+    /// <summary>Bosqich 8 §2: terminal voqeasi → xom tanish (qaror serverda). FaceOk — yuz tanish voqeasi (xodimsiz voqealar client'da tashlab yuborilgan).</summary>
+    public static AgentTap ToTap(TerminalEvent ev, string terminalSerial, DateTimeOffset now) => new()
+    {
+        TerminalSerial = terminalSerial,
+        SerialNo = ev.SerialNo,
+        OccurredAt = ev.Time,
+        EmployeeNo = ev.EmployeeNo.Trim(),
+        ButtonStatus = string.IsNullOrWhiteSpace(ev.AttendanceStatus) ? null : ev.AttendanceStatus.Trim(),
+        FaceOk = true,
+        CreatedAt = now,
+    };
+
+    public static Oylik.Contracts.V2.TapDto ToTapDto(AgentTap t) => new(t.TerminalSerial, t.SerialNo, t.OccurredAt, t.EmployeeNo, t.ButtonStatus, t.FaceOk);
+
+    /// <summary>agent.json rejimi → API v2 rejimi (qiymatlar bir xil tartibda: button, auto, in, out).</summary>
+    public static Oylik.Contracts.V2.TerminalMode ToV2Mode(TerminalMode mode) => (Oylik.Contracts.V2.TerminalMode)(int)mode;
+
+    /// <summary>PUT /api/v2/terminals uchun — faqat seriyasi ma'lum terminallar (server bo'sh seriyani rad etadi).</summary>
+    public static List<Oylik.Contracts.V2.TerminalConfigDto> ToTerminalDtos(AgentConfig config, Func<string, TerminalInfo?>? infoOf = null) =>
+        config.Terminals.Where(t => t.Serial.Length > 0).Select(t =>
+        {
+            var info = infoOf?.Invoke(t.Serial);
+            return new Oylik.Contracts.V2.TerminalConfigDto(t.Serial, t.Name, ToV2Mode(t.Mode), t.Enabled, info?.Model, info?.Firmware, LastIpOf(t.Url));
+        }).ToList();
+
+    private static string? LastIpOf(string url) => Uri.TryCreate(HikTerminalClient.NormalizeUrl(url), UriKind.Absolute, out var u) ? u.Host : null;
+
     /// <summary>Rejim → majburiy tur: In/Out; Button/Auto — null (tugma yoki almashinuv).</summary>
     public static AttendanceType? ForcedType(TerminalMode mode) => mode switch
     {
