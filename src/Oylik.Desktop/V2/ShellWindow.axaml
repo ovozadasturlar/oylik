@@ -32,6 +32,9 @@
     <DataTemplate DataType="v2:SettingsPageViewModel">
       <v2:SettingsPage />
     </DataTemplate>
+    <DataTemplate DataType="v2:AuditPageViewModel">
+      <v2:AuditPage />
+    </DataTemplate>
     <DataTemplate DataType="v2:TodayPanelViewModel">
       <v2:TodayPage />
     </DataTemplate>

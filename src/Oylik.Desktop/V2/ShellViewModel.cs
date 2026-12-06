@@ -38,7 +38,8 @@ public static class V2Permissions
     public static bool CanOpen(UserRole role, V2Page page) => role switch
     {
         UserRole.Admin => page != V2Page.Today,
-        UserRole.Buxgalter or UserRole.Rahbar => page is not (V2Page.Settings or V2Page.Today),
+        UserRole.Buxgalter => page is not (V2Page.Settings or V2Page.Today),
+        UserRole.Rahbar => page is not (V2Page.Settings or V2Page.Today or V2Page.Audit), // audit — server Writers
         UserRole.Qorovul => page == V2Page.Today,
         _ => false,
     };
@@ -392,6 +393,10 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
                 var attendance = new AttendancePageViewModel(_api, user.Role, () => Dialogs);
                 _firstLoads[page] = attendance.LoadAsync();
                 return attendance;
+            case V2Page.Audit when SignedInUser is not null:
+                var audit = new AuditPageViewModel(_api);
+                _firstLoads[page] = audit.LoadAsync();
+                return audit;
             case V2Page.Today when SignedInUser is not null:
                 var today = new TodayPanelViewModel(_api);
                 _firstLoads[page] = today.LoadAsync();
@@ -418,6 +423,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             _ = settings.OnNudge(nudge);
         if (_pages.GetValueOrDefault(V2Page.Today) is TodayPanelViewModel today)
             _ = today.OnNudge(nudge);
+        if (_pages.GetValueOrDefault(V2Page.Audit) is AuditPageViewModel audit)
+            _ = audit.OnNudge(nudge);
     }
 
     [RelayCommand]
@@ -526,6 +533,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         foreach (var p in _pages.Values.OfType<PeriodsPageViewModel>())
             p.RefreshTexts();
         foreach (var p in _pages.Values.OfType<SettingsPageViewModel>())
+            p.RefreshTexts();
+        foreach (var p in _pages.Values.OfType<AuditPageViewModel>())
             p.RefreshTexts();
         if (SignedInUser is { } u)
             RoleText = Strings.RoleNameV2(u.Role);

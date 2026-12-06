@@ -1044,8 +1044,49 @@ public static partial class Strings
         "Name" => L("Nomi", "Название"),
         "RolePinSet" => L("Rol PINi o'rnatildi", "PIN роли задан"),
         "RolePinCleared" => L("Rol PINi olib tashlandi", "PIN роли сброшен"),
+        "TabelNo" => L("Tabel №", "Табельный №"),
+        "SortOrder" => L("Tartib", "Порядок"),
+        "CompanyName" => L("Korxona nomi", "Название организации"),
+        "Role" => L("Rol", "Роль"),
+        "Password" => L("Parol o'zgartirildi", "Пароль изменён"),
+        "Revoked" => L("Seans yopildi", "Сеанс закрыт"),
+        "Face" => L("Yuz rasmi", "Фото лица"),
+        "UploadFace" => L("Yuz terminalga yuborildi", "Лицо отправлено на терминал"),
+        "ImportLegacy" => L("Eski bazadan ko'chirildi", "Перенос из старой базы"),
+        "Voided" => L("Bekor qilindi", "Отменено"),
         _ => field,
     };
+
+    /// <summary>B2.7: audit obyekti (server Entity) — UI tilida; noma'lum — o'zi.</summary>
+    public static string AuditEntityV2(string entity) => entity switch
+    {
+        "Advance" => L("Avans", "Аванс"),
+        "Branch" => L("Tarmoq", "Филиал"),
+        "Employee" => L("Xodim", "Сотрудник"),
+        "PayrollLine" => L("Oylik qatori", "Строка зарплаты"),
+        "PayrollPeriod" => L("Oy", "Месяц"),
+        "Settings" => L("Sozlamalar", "Настройки"),
+        "WorkSchedule" => L("Ish jadvali", "График работы"),
+        "AttendanceEvent" => L("Davomat", "Посещаемость"),
+        "User" => L("Foydalanuvchi", "Пользователь"),
+        "Session" => L("Seans", "Сеанс"),
+        "Installation" => L("O'rnatma", "Установка"),
+        "TerminalCommand" => L("Terminal", "Терминал"),
+        _ => entity,
+    };
+
+    /// <summary>B2.7: server <c>Action</c> = «Entity.Field» → «Xodim · Oklad».</summary>
+    public static string AuditActionV2(string action) => action.Split('.', 2) is [var entity, var field]
+        ? $"{AuditEntityV2(entity)} · {AuditField(field)}"
+        : action;
+    public static string AuditWho => L("Kim", "Кто");
+    public static string AuditWhere => L("Qayerdan", "Откуда");
+    public static string AuditEmployee => L("Xodim", "Сотрудник");
+    public static string AuditFrom => L("Dan", "С");
+    public static string AuditTo => L("Gacha", "По");
+    public static string AuditLoadMore => L("Yana yuklash", "Загрузить ещё");
+    public static string AuditClearFilters => L("Filtrni tozalash", "Сбросить фильтр");
+    public static string AuditEmpty => L("Bu filtr bo'yicha yozuv yo'q.", "По этому фильтру записей нет.");
 
     public static string Error => L("Xato", "Ошибка");
 
