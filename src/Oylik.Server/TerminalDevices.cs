@@ -1,15 +1,11 @@
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Oylik.Contracts;
 
 namespace Oylik.Server;
 
 /// <summary>
-/// Agent yuborgan terminal voqealari: voqeadagi DeviceId (agent: <c>hik-terminal:{seriya}</c> dan deterministik) — Devices
-/// jadvalida terminal qatori avtomatik yaratiladi (telefon emas: TokenHash — <see cref="TokenPrefix"/> bilan, hech qanday
-/// Bearer token unga mos kelmaydi). Desktop ro'yxatni oladi — Davomat ekranida manba nomi terminal bo'ladi, voqea «Qo'lda» emas.
+/// Terminal qurilmalari (Devices jadvalida, telefon emas: TokenHash — <see cref="TokenPrefix"/> bilan, hech qanday Bearer token
+/// unga mos kelmaydi). DeviceId'ni agent beradi (holat xabarida yoki v1 voqeada) — server Id formulasini bilmaydi.
+/// Nomi — <see cref="Terminal.Name"/> (eshik nomi) dan; desktop Davomat ekranida manba nomi shu bo'ladi, voqea «Qo'lda» emas.
 /// </summary>
 public static class TerminalDevices
 {
@@ -20,16 +16,13 @@ public static class TerminalDevices
 
     public static bool IsTerminal(Device d) => d.TokenHash.StartsWith(TokenPrefix, StringComparison.Ordinal);
 
-    /// <summary>Agent bilan bir xil: <c>MD5("hik-terminal:{seriya}")</c>.</summary>
-    public static Guid IdOf(string serial) => new(MD5.HashData(Encoding.UTF8.GetBytes($"hik-terminal:{serial}")));
-
     /// <summary>
-    /// Voqealardagi DeviceId'lar uchun terminal qatorlari: yo'q bo'lsa yaratiladi, bor bo'lsa LastSeenAt yangilanadi.
+    /// DeviceId'lar uchun terminal qatorlari: yo'q bo'lsa yaratiladi, bor bo'lsa LastSeenAt va nom (Terminals.Name) yangilanadi.
     /// Qaytaradi: voqeaga yozish mumkin bo'lgan Id'lar (boshqa o'rnatmaning qurilmasi yoki telefon Id'si — rad, null yoziladi)
     /// va ro'yxat o'zgardimi (Nudge(Devices) uchun).
     /// </summary>
     public static async Task<(HashSet<Guid> Allowed, bool Changed)> EnsureAsync(
-        ServerDb db, Caller caller, IEnumerable<Guid> deviceIds, DateTimeOffset now)
+        ServerDb db, Guid installationId, IEnumerable<Guid> deviceIds, DateTimeOffset now)
     {
         var ids = deviceIds.Where(id => id != Guid.Empty).Distinct().ToList();
         var allowed = new HashSet<Guid>();
@@ -37,18 +30,21 @@ public static class TerminalDevices
             return (allowed, false);
 
         var existing = await db.Devices.Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id);
-        var status = await LastStatusAsync(db, caller);
+        var names = await db.Terminals.AsNoTracking()
+            .Where(t => t.InstallationId == installationId && t.DeviceId != null && ids.Contains(t.DeviceId.Value))
+            .ToDictionaryAsync(t => t.DeviceId!.Value, t => t.Name);
         var changed = false;
         foreach (var id in ids)
         {
+            var name = names.GetValueOrDefault(id);
             if (existing.TryGetValue(id, out var device))
             {
-                if (device.InstallationId != caller.InstallationId || !IsTerminal(device))
+                if (device.InstallationId != installationId || !IsTerminal(device))
                     continue; // begona qurilma yoki telefon — agent unga voqea yoza olmaydi
                 device.LastSeenAt = now;
-                if (device.Name == DefaultName && NameFor(id, status) is { } better)
+                if (name is not null && device.Name != name)
                 {
-                    device.Name = better;
+                    device.Name = name;
                     changed = true;
                 }
                 allowed.Add(id);
@@ -57,8 +53,8 @@ public static class TerminalDevices
             db.Devices.Add(new Device
             {
                 Id = id,
-                InstallationId = caller.InstallationId,
-                Name = NameFor(id, status) ?? DefaultName,
+                InstallationId = installationId,
+                Name = name ?? DefaultName,
                 TokenHash = TokenPrefix + id.ToString("N"),
                 PairedAt = now,
                 LastSeenAt = now,
@@ -69,30 +65,16 @@ public static class TerminalDevices
         return (allowed, changed);
     }
 
-    private static async Task<TerminalStatusDto?> LastStatusAsync(ServerDb db, Caller caller)
+    /// <summary>Terminal nomi o'zgarsa — Devices qatori ham (ikki joyda turmaydi).</summary>
+    public static async Task<bool> RenameAsync(ServerDb db, Guid installationId, Guid deviceId, string name)
     {
-        if (caller.ApiKeyId is not { } agentId)
-            return null;
-        var json = await db.TerminalStatuses.AsNoTracking()
-            .Where(s => s.InstallationId == caller.InstallationId && s.AgentId == agentId)
-            .Select(s => s.Json)
-            .FirstOrDefaultAsync();
-        try
-        {
-            return json is null ? null : JsonSerializer.Deserialize<TerminalStatusDto>(json, Api.Json);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Agentning oxirgi holatidagi terminal shu qurilma bo'lsa: «Terminal DS-K1T343MX · seriya».</summary>
-    private static string? NameFor(Guid id, TerminalStatusDto? status)
-    {
-        if (status?.Serial is not { Length: > 0 } serial || IdOf(serial) != id)
-            return null;
-        var name = string.IsNullOrWhiteSpace(status.Model) ? $"{DefaultName} {serial}" : $"{DefaultName} {status.Model} · {serial}";
-        return name.Length <= 100 ? name : name[..100];
+        var device = db.Devices.Local.FirstOrDefault(d => d.Id == deviceId) // shu so'rovda yaratilgan (hali saqlanmagan)
+                     ?? await db.Devices.FirstOrDefaultAsync(d => d.Id == deviceId);
+        if (device?.InstallationId != installationId)
+            return false;
+        if (!IsTerminal(device!) || device!.Name == name)
+            return false;
+        device.Name = name;
+        return true;
     }
 }

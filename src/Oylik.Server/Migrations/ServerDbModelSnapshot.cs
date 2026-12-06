@@ -864,6 +864,76 @@ namespace Oylik.Server.Migrations
                     b.ToTable("ServerIdentities");
                 });
 
+            modelBuilder.Entity("Oylik.Server.Terminal", b =>
+                {
+                    b.Property<Guid>("InstallationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Serial")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("ClockDriftSec")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("FacesCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Firmware")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("LastIp")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<long?>("LastSeenAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Mode")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool?>("Online")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("OwnerAgentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("StatusAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("UsersCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("InstallationId", "Serial");
+
+                    b.HasIndex("InstallationId", "DeviceId");
+
+                    b.ToTable("Terminals");
+                });
+
             modelBuilder.Entity("Oylik.Server.TerminalCommand", b =>
                 {
                     b.Property<Guid>("Id")
@@ -936,6 +1006,44 @@ namespace Oylik.Server.Migrations
                     b.HasKey("InstallationId", "AgentId");
 
                     b.ToTable("TerminalStatuses");
+                });
+
+            modelBuilder.Entity("Oylik.Server.TerminalTap", b =>
+                {
+                    b.Property<Guid>("InstallationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TerminalSerial")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long>("SerialNo")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("OccurredAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ButtonStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("EmployeeNo")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid?>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("ReceivedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Result")
+                        .HasColumnType("integer");
+
+                    b.HasKey("InstallationId", "TerminalSerial", "SerialNo", "OccurredAt");
+
+                    b.ToTable("TerminalTaps");
                 });
 
             modelBuilder.Entity("Oylik.Server.UserAccount", b =>

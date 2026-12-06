@@ -76,6 +76,7 @@ public static class Endpoints
         V2.PayrollEndpoints.Map(app);
         V2.EmployeeEndpoints.Map(app);
         V2.AttendanceEndpoints.Map(app);
+        V2.TerminalV2Endpoints.Map(app);
     }
 
     private static IResult Problem(int status, string title) => Results.Problem(statusCode: status, title: title);
@@ -485,7 +486,7 @@ public static class Endpoints
 
             var now = clock.GetUtcNow();
             var (terminals, devicesChanged) = caller.IsAgent
-                ? await TerminalDevices.EnsureAsync(db, caller, items.Where(e => !existing.Contains(e.Id)).Select(e => e.DeviceId ?? Guid.Empty), now)
+                ? await TerminalDevices.EnsureAsync(db, caller.InstallationId, items.Where(e => !existing.Contains(e.Id)).Select(e => e.DeviceId ?? Guid.Empty), now)
                 : ([], false);
             var accepted = new List<Guid>();
             var duplicate = new List<Guid>();

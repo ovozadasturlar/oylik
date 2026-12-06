@@ -224,9 +224,13 @@ public sealed class TerminalCommandsTests : IDisposable
     [Fact]
     public async Task Agent_events_keep_the_terminal_device_id_and_the_terminal_appears_in_devices()
     {
-        var (desktop, agent, _, olim) = await SetupAsync();
-        await agent.PutTerminalStatusAsync(Status()); // nom shu holatdan: model + seriya
-        var terminalId = TerminalDevices.IdOf("DS-TEST-0001");
+        var (desktop, _, _, olim) = await SetupAsync();
+        var terminalId = Guid.NewGuid(); // DeviceId'ni agent beradi (server formulani bilmaydi); nom — Terminals.Name dan
+        var agentHttp = KeyClient(_agentKey);
+        (await agentHttp.PutAsJsonAsync(Contracts.V2.ApiV2.Routes.Terminals,
+            new List<Contracts.V2.TerminalConfigDto> { new("DS-TEST-0001", "Asosiy eshik", Contracts.V2.TerminalMode.Auto, true) }, Api.Json)).EnsureSuccessStatusCode();
+        (await agentHttp.PostAsJsonAsync(Contracts.V2.ApiV2.Routes.TerminalStatus,
+            new List<Contracts.V2.TerminalStatusV2Dto> { new("DS-TEST-0001", true, null, null, 1, 1, 0, terminalId) }, Api.Json)).EnsureSuccessStatusCode();
 
         var first = Tap(olim.Id, 8, terminalId);
         await PostAsync(KeyClient(_agentKey), first);
@@ -236,7 +240,7 @@ public sealed class TerminalCommandsTests : IDisposable
         var events = (await desktop.GetEventsAsync(0)).Events;
         events.Should().HaveCount(2).And.OnlyContain(e => e.DeviceId == terminalId, "terminal voqeasi — «Qo'lda» emas");
         var devices = await desktop.GetDevicesAsync();
-        devices.Should().ContainSingle(d => d.Id == terminalId).Which.Name.Should().Be("Terminal DS-K1T343MX · DS-TEST-0001");
+        devices.Should().ContainSingle(d => d.Id == terminalId).Which.Name.Should().Be("Asosiy eshik");
         devices.Single(d => d.Id == terminalId).IsActive.Should().BeTrue();
 
         // Terminal qatori telefon tokeni emas — Bearer bilan kirib bo'lmaydi (TokenHash hech bir token xeshiga teng emas)

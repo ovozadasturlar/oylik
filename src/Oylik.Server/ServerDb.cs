@@ -185,6 +185,61 @@ public sealed class EmployeeFace
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
+/// <summary>
+/// Bosqich 8 (docs/reja-agent-kopterminal.md §1): terminal sozlamasi nusxasi — yozuvchi FAQAT agent (egasi). Kalit (o'rnatma, seriya).
+/// <see cref="DeviceId"/> — agent holat xabarida beradi (server formulani bilmaydi); Devices qatori nomi <see cref="Name"/> dan.
+/// </summary>
+public sealed class Terminal
+{
+    public Guid InstallationId { get; set; }
+    public string Serial { get; set; } = "";
+    public string Name { get; set; } = "";
+    public Oylik.Contracts.V2.TerminalMode Mode { get; set; }
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Egasi — agent ApiKey Id'si. Boshqa agent shu seriyani yoza olmaydi (TERMINAL_OWNED), kaliti o'chirilsa — oladi.</summary>
+    public Guid? OwnerAgentId { get; set; }
+    public string? Model { get; set; }
+    public string? Firmware { get; set; }
+    public string? LastIp { get; set; }
+    public Guid? DeviceId { get; set; }
+
+    // Holat (POST terminals/status)
+    public bool? Online { get; set; }
+    public DateTimeOffset? LastSeenAt { get; set; }
+    public string? LastError { get; set; }
+    public int? UsersCount { get; set; }
+    public int? FacesCount { get; set; }
+    public int? ClockDriftSec { get; set; }
+    public DateTimeOffset? StatusAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public enum TapResult
+{
+    Accepted = 0,
+    /// <summary>A10: 2 daqiqa ichida shu turdagi voqea bor (manbalar orasida) — voqea yozilmadi.</summary>
+    Skipped = 1,
+    /// <summary>O'tish davri: eski agent shu tanishni v1 voqea sifatida yozgan.</summary>
+    Legacy = 2,
+}
+
+/// <summary>Bosqich 8: xom tanish (agent → server) — idempotentlik kaliti (o'rnatma, seriya, SerialNo, vaqt).</summary>
+public sealed class TerminalTap
+{
+    public Guid InstallationId { get; set; }
+    public string TerminalSerial { get; set; } = "";
+    public long SerialNo { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
+    public string EmployeeNo { get; set; } = "";
+    public string? ButtonStatus { get; set; }
+    public TapResult Result { get; set; }
+
+    /// <summary>Yozilgan (yoki takror deb topilgan) voqea; Skipped — A10 bo'yicha mos kelgan voqea.</summary>
+    public Guid? EventId { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; }
+}
+
 /// <summary>Seq hisoblagichi (bitta qator).</summary>
 public sealed class SeqCounter
 {
@@ -223,6 +278,8 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
     public DbSet<TerminalCommand> TerminalCommands => Set<TerminalCommand>();
     public DbSet<TerminalStatusRecord> TerminalStatuses => Set<TerminalStatusRecord>();
     public DbSet<EmployeeFace> EmployeeFaces => Set<EmployeeFace>();
+    public DbSet<Terminal> Terminals => Set<Terminal>();
+    public DbSet<TerminalTap> TerminalTaps => Set<TerminalTap>();
     public DbSet<ServerIdentity> ServerIdentities => Set<ServerIdentity>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
@@ -321,6 +378,28 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
         });
 
         b.Entity<EmployeeFace>(e => e.HasKey(x => new { x.InstallationId, x.EmployeeId }));
+
+        b.Entity<Terminal>(e =>
+        {
+            e.HasKey(x => new { x.InstallationId, x.Serial });
+            e.Property(x => x.Serial).HasMaxLength(64);
+            e.Property(x => x.Name).HasMaxLength(Oylik.Contracts.V2.ApiV2.MaxTerminalNameLength);
+            e.Property(x => x.Mode).HasConversion<int>();
+            e.Property(x => x.Model).HasMaxLength(100);
+            e.Property(x => x.Firmware).HasMaxLength(100);
+            e.Property(x => x.LastIp).HasMaxLength(100);
+            e.Property(x => x.LastError).HasMaxLength(500);
+            e.HasIndex(x => new { x.InstallationId, x.DeviceId });
+        });
+
+        b.Entity<TerminalTap>(e =>
+        {
+            e.HasKey(x => new { x.InstallationId, x.TerminalSerial, x.SerialNo, x.OccurredAt });
+            e.Property(x => x.TerminalSerial).HasMaxLength(64);
+            e.Property(x => x.EmployeeNo).HasMaxLength(32);
+            e.Property(x => x.ButtonStatus).HasMaxLength(32);
+            e.Property(x => x.Result).HasConversion<int>();
+        });
 
         ConfigurePayroll(b);
     }
