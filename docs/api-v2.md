@@ -47,7 +47,7 @@ server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/inst
 | GET | `/api/v2/periods/{id}/advances?employeeId=` · POST `{employeeId, date, amount, note}` · DELETE `/api/v2/advances/{id}` | Buxgalter | avanslar (5.3) |
 | GET | `/api/v2/periods/{id}/sheet` → `PaySheetDto` | Admin, Buxgalter, Rahbar | vedomost/hisob varaqasi ma'lumoti (5.11) — PDF desktopda yasaladi |
 | GET | `/api/v2/periods/{id}/export` → `ExportDto` | Admin, Buxgalter, Rahbar | Excel eksport ma'lumoti (5.8) — fayl desktopda |
-| POST | `/api/v2/import` `{employees[], lines[]}` | Buxgalter | Excel import (5.7) — fayl desktopda o'qiladi, tuzilma serverga |
+| POST | `/api/v2/import` `{year, month, rows[], employeesOnly}` → `ImportResponse` | Buxgalter | Excel import (5.7) — fayl desktopda o'qiladi (Client/Excel), tuzilma serverga; `employeesOnly` — faqat xodimlar |
 
 ## 4. Xodimlar, tarmoqlar, jadvallar, sozlamalar
 

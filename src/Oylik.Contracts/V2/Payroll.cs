@@ -98,7 +98,14 @@ public sealed record PaySheetRowDto(
     long DebtCarried,
     long Remainder,
     IReadOnlyList<AdvanceDto> Advances,
-    IReadOnlyList<PaySheetDayDto> Days);
+    IReadOnlyList<PaySheetDayDto> Days,
+    /// <summary>Jadvalli xodim: jadval nomi, reja kunlari/daqiqalari, asosiy va ortiqcha ish to'lovi, aniq soatlik stavka (PDF «Shartlar» va formula izohi).</summary>
+    string? ScheduleName = null,
+    int PlannedDays = 0,
+    int PlannedMinutes = 0,
+    long BasePay = 0,
+    long OvertimePay = 0,
+    decimal? HourlyRateExact = null);
 
 /// <summary>Kunlik jadval qatori (TZ 5.11 №3). Vaqtlar daqiqada; null — yo'q.</summary>
 public sealed record PaySheetDayDto(
@@ -115,15 +122,20 @@ public sealed record PaySheetDayDto(
     string? Note,
     long Amount,
     bool Excused = false,
-    bool Manual = false);
+    bool Manual = false,
+    /// <summary>Sababli kun to'lanadimi (Excused=true bo'lsa).</summary>
+    bool? ExcusedPaid = null);
 
 // Excel eksport/import (TZ 5.7–5.8) — fayl desktopda yasaladi/o'qiladi, tuzilma serverdan/serverga.
 
 public sealed record ExportDto(PeriodDto Period, string CompanyName, IReadOnlyList<ExportRowDto> Rows);
 
-public sealed record ExportRowDto(string FullName, string? TabelNo, string? BranchName, long MonthlySalary, long DailyRate, decimal DaysWorked, long AdvanceTotal, string? Note);
+/// <summary>Jadvalli (H13.9) qatorda eksportda D/E bo'sh, F = <paramref name="Total"/> (ishlangan soat × stavka izohi bilan).</summary>
+public sealed record ExportRowDto(string FullName, string? TabelNo, string? BranchName, long MonthlySalary, long DailyRate, decimal DaysWorked, long AdvanceTotal, string? Note,
+    CalcMode CalcMode = CalcMode.Daily, long Total = 0, long Remainder = 0, int WorkedMinutes = 0, long? HourlyRate = null);
 
-public sealed record ImportRequest(int Year, int Month, IReadOnlyList<ImportRowDto> Rows);
+/// <summary>TZ 5.7: <paramref name="EmployeesOnly"/> — faqat xodimlar (oklad/stavka/tarmoq) yangilanadi, oy/qator/avans yozilmaydi.</summary>
+public sealed record ImportRequest(int Year, int Month, IReadOnlyList<ImportRowDto> Rows, bool EmployeesOnly = false);
 
 public sealed record ImportRowDto(string FullName, long MonthlySalary, long DailyRate, decimal DaysWorked, long Advance = 0, string? TabelNo = null, string? BranchName = null, string? Note = null);
 
