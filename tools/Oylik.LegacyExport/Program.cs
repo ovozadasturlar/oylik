@@ -1,4 +1,4 @@
-using Oylik.Data.Legacy;
+using Oylik.Legacy.Export;
 
 namespace Oylik.LegacyExport;
 

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    B2.8c: eski (B2.7 gacha) desktop steki — publish qilinmaydi va Desktop/Agent/Server/Client unga bog'lanmaydi (ArchitectureTests).
+    Ishlatadi: tools/Oylik.LegacyExport (eski oylik.db → import-legacy JSON), Server.Tests (eski sinxron protokol, import-legacy,
+    topologiya), Core.Tests (eski desktop mantig'i testlari). Mijoz to'liq v2 ga o'tgach eski endpointlar bilan birga qisqaradi.
+    Migratsiyalar (ID'lar o'zgarmagan) — faqat mavjud bazalarni o'qish uchun; yangisi qo'shilmaydi.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="ClosedXML" Version="0.105.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Oylik.Data\Oylik.Data.csproj" />
+    <ProjectReference Include="..\Oylik.Core\Oylik.Core.csproj" />
+    <ProjectReference Include="..\Oylik.Contracts\Oylik.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Data'da qolgan turlar: AppPaths, SecretProtector, RemoteEmployee, Sync (ServerClient, ServerConnection, …) -->
+    <Using Include="Oylik.Data" />
+    <Using Include="Oylik.Data.Sync" />
+    <InternalsVisibleTo Include="Oylik.Core.Tests" />
+  </ItemGroup>
+</Project>

@@ -3,6 +3,8 @@ using Oylik.Contracts;
 using Oylik.Core.Domain;
 using Oylik.Data;
 using Oylik.Data.Sync;
+using Oylik.Legacy;
+using Oylik.Legacy.Sync;
 
 namespace Oylik.Server.Tests;
 

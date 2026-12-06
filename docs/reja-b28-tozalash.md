@@ -15,7 +15,7 @@ agent (`src/Oylik.Agent`, `src/Oylik.Data/Agent`) — `oy-agent`; Contracts — 
    - `docs/otkazish-b.md` va `api-v2.md` dagi buyruq yangilanadi.
    - Muqobil: eski exe saqlanadi (qaytarish yo'li baribir kerak).
 3. **Serverdagi eski sinxron endpointlar** (`Oylik:LegacyDesktopSync`, `Endpoints.cs` dagi desktop sync, `ServerDb.Payroll`).
-   - Taklif: B2.8 da tegilmaydi. Mijoz to'liq o'tgach alohida bosqichda olib tashlanadi; unda `Oylik.Data/Sync/ServerSync`
+   - Taklif: B2.8 da tegilmaydi. Mijoz to'liq o'tgach alohida bosqichda olib tashlanadi; unda `Oylik.Legacy/Sync/ServerSync` (B2.8c dan keyin)
      va Server.Tests dagi `DesktopSyncTests`, `MultiSiteSyncTests`, `NewServerRepushTests` ham ketadi.
 4. **`Oylik.Data` taqdiri.** Agent hali `AppPaths`, `SecretProtector`, `Data.Sync` (ServerClient/Connection/Discovery/Realtime)
    va `Data.Terminal.HikTerminalClient` ni ishlatadi, shuning uchun loyiha butunlay o'chmaydi.
@@ -49,14 +49,29 @@ agent (`src/Oylik.Agent`, `src/Oylik.Data/Agent`) — `oy-agent`; Contracts — 
   `ScreenFit.cs`;
 - `ViewModels/GridRowViewModel.cs`, `Styles/AppStyles.axaml`.
 
-## 2. `Oylik.Data` dan ketadi (desktopgagina tegishli)
+## 2. `Oylik.Data` dan ketadi (desktopgagina tegishli) — B2.8c: `src/Oylik.Legacy` ga ko'chdi
 
-- `PayrollService*.cs` (7 fayl), `OylikDbContext.cs`, `Migrations/` (27), `BackupService.cs`, `UiPreferences.cs`.
-- `Excel/ExcelExporter.cs` va `Excel/ExcelImporter.cs` — nusxalari `Oylik.Client/Excel` da.
-- `Legacy/LegacyExporter.cs` → §0.2 vositaga.
-- Agent ularni ishlatmaydi: ArchitectureTests `Agent_does_not_use_the_desktop_database_or_payroll_service` buni tekshiradi.
-  `AgentStore`/`AgentAttendance` dagi izohlar yangilanadi (`oy-agent`).
-- CLAUDE.md dagi `dotnet ef migrations add … --context OylikDbContext` qatori — `oy` yangilaydi.
+To'liq o'chirib bo'lmadi: eski sinxron endpointlar testlari (`ServerSync` orqali, §0.3), topologiya testi va import-legacy
+testlari eski desktop stekini ishlatadi. Qaror (`oy`): eski stek publish qilinmaydigan `src/Oylik.Legacy` loyihasiga.
+
+- **`Oylik.Legacy` tarkibi:** `PayrollService*.cs` (7), `OylikDbContext.cs`, `Migrations/` (27; ID'lar o'zgarmagan, nomlar fazosi
+  `Oylik.Legacy.Migrations`), `BackupService.cs`, `UiPreferences.cs`, `Excel/` (importer/exporter), `Sync/ServerSync.cs`,
+  `Export/LegacyExporter.cs`. Paketlar: EF Sqlite, EF Design, ClosedXML.
+- **Unga bog'lanadi faqat:** `tools/Oylik.LegacyExport`, `Oylik.Core.Tests` (eski desktop mantig'i), `Oylik.Server.Tests`
+  (eski protokol, import-legacy, topologiya), `Oylik.Desktop.Tests` (Client va eski Excel importi solishtiruvi).
+- **`Oylik.Data` da qoladi (agentga):** `AppPaths`, `SecretProtector`, `Sync/` (ServerClient, ServerConnection, ServerDiscovery,
+  RealtimeChannel, LanAddress, `RemoteEmployee` — alohida faylga ajratildi), `Terminal/`, `Agent/`. EF Sqlite — agent.db uchun.
+- **ArchitectureTests:** `Legacy_stack_lives_only_in_Oylik_Legacy`, `Shipped_projects_never_reference_Oylik_Legacy`
+  (Desktop/Agent/Server/Client — IL, deps.json, csproj; agent deps'da ClosedXML yo'q); Desktop manbasida `Oylik.Legacy` yo'q.
+- Eski bazaga yangi migratsiya qo'shilmaydi; zarurat bo'lsa `-p src/Oylik.Legacy -s src/Oylik.Legacy --context OylikDbContext`.
+  CLAUDE.md dagi migratsiya qatori — `oy` yangilaydi.
+- `AgentStore`/`AgentAttendance` dagi izohlar (`PayrollService` nomi) — `oy-agent`.
+
+**Keyingi bosqich (mijoz to'liq v2 ga o'tgach):** eski sinxron endpointlar va `DesktopSyncTests`/`MultiSiteSyncTests`/
+`NewServerRepushTests` olib tashlanadi; `ClientTopologyTests` v2 klient bilan qayta yoziladi; `Oylik.Legacy` dan faqat eksport
+uchun minimal (DbContext, Migrations, LegacyExporter) qoladi yoki vosita ichiga ko'chadi. Core.Tests Data testlari (DataTests,
+BranchTests, EmployeeDelete, RolePin, ScheduleData, AttendanceData, ServerAddressMigration) shu paytda — har stsenariy uchun
+Server.Tests dagi mos test jadvali bilan — olib tashlanadi.
 
 ## 3. Testlar
 

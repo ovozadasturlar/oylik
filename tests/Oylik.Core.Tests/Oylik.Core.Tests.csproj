@@ -16,6 +16,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Oylik.Core\Oylik.Core.csproj" />
     <ProjectReference Include="..\..\src\Oylik.Data\Oylik.Data.csproj" />
+    <!-- B2.8c: eski desktop steki (PayrollService, OylikDbContext, ServerSync, LegacyExporter) -->
+    <ProjectReference Include="..\..\src\Oylik.Legacy\Oylik.Legacy.csproj" />
     <ProjectReference Include="..\..\src\Oylik.Contracts\Oylik.Contracts.csproj" />
   </ItemGroup>
   <!-- ArchitectureTests: faqat yig'ish tartibi uchun (assembly'lar metadata sifatida o'qiladi, havola qilinmaydi) -->

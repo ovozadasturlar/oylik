@@ -4,6 +4,8 @@ using Oylik.Contracts;
 using Oylik.Data;
 using Oylik.Data.Sync;
 using Domain = Oylik.Core.Domain;
+using Oylik.Legacy;
+using Oylik.Legacy.Sync;
 
 namespace Oylik.Server.Tests;
 

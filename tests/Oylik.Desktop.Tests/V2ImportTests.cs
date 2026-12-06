@@ -65,12 +65,12 @@ public sealed class V2ImportTests : IAsyncLifetime
     public void Client_importer_reads_the_sample_like_the_legacy_one()
     {
         var client = ClientExcel.ExcelImporter.Read(Sample(), 30);
-        var legacy = Data.ExcelImporter.Read(Sample(), 30);
+        var legacy = Legacy.ExcelImporter.Read(Sample(), 30);
         client.Rows.Should().HaveCount(legacy.Rows.Count).And.HaveCountGreaterThan(50);
         client.Rows.Select(r => (r.RowNumber, r.FullName, r.MonthlySalary, r.DailyRate, r.DailyRateIsManual, r.DaysWorked, r.Advance, r.Warnings.Count))
             .Should().Equal(legacy.Rows.Select(r => (r.RowNumber, r.FullName, r.MonthlySalary, r.DailyRate, r.DailyRateIsManual, r.DaysWorked, r.Advance, r.Warnings.Count)));
         (client.SheetName, client.SkippedEmpty, client.Errors.Count).Should().Be((legacy.SheetName, legacy.SkippedEmpty, legacy.Errors.Count));
-        Enum.GetNames<ClientExcel.ImportIssueKind>().Should().Equal(Enum.GetNames<Data.ImportIssueKind>(), "matn xaritasi tartib bo'yicha");
+        Enum.GetNames<ClientExcel.ImportIssueKind>().Should().Equal(Enum.GetNames<Legacy.ImportIssueKind>(), "matn xaritasi tartib bo'yicha");
     }
 
     [AvaloniaFact]

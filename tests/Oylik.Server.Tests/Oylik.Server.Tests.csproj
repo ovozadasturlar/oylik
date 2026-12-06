@@ -20,5 +20,7 @@
     <ProjectReference Include="..\..\src\Oylik.Contracts\Oylik.Contracts.csproj" />
     <!-- Desktop sinxronizatsiyasi (Oylik.Data.Sync) haqiqiy server bilan -->
     <ProjectReference Include="..\..\src\Oylik.Data\Oylik.Data.csproj" />
+    <!-- B2.8c: eski desktop steki (PayrollService, OylikDbContext, ServerSync, LegacyExporter) -->
+    <ProjectReference Include="..\..\src\Oylik.Legacy\Oylik.Legacy.csproj" />
   </ItemGroup>
 </Project>

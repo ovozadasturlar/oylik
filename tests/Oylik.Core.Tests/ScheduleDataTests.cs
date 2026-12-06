@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Oylik.Core.Domain;
 using Oylik.Data;
+using Oylik.Legacy;
 
 namespace Oylik.Core.Tests;
 

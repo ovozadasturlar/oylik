@@ -6,6 +6,8 @@ using Oylik.Data;
 using Oylik.Data.Agent;
 using Oylik.Data.Sync;
 using Oylik.Data.Terminal;
+using Oylik.Legacy;
+using Oylik.Legacy.Sync;
 
 namespace Oylik.Server.Tests.EndToEnd;
 

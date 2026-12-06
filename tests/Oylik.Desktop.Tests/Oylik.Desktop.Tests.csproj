@@ -22,5 +22,7 @@
     <!-- B2: v2 ekranlari haqiqiy server bilan (in-process). Faqat testda — prod Desktop serverga bog'lanmaydi (ArchitectureTests). -->
     <Compile Include="..\Oylik.Server.Tests\ServerFixture.cs" Link="ServerFixture.cs" />
     <ProjectReference Include="..\..\src\Oylik.Server\Oylik.Server.csproj" />
+    <!-- B2.8c: faqat V2ImportTests — Client Excel importi eski (Legacy) import bilan bir xil o'qishini solishtirish uchun. -->
+    <ProjectReference Include="..\..\src\Oylik.Legacy\Oylik.Legacy.csproj" />
   </ItemGroup>
 </Project>

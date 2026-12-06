@@ -2,6 +2,10 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
+using Oylik.Data;
+using Oylik.Legacy;
+using Oylik.Legacy.Export;
+using Oylik.Legacy.Sync;
 
 namespace Oylik.Core.Tests;
 
@@ -119,12 +123,58 @@ public sealed class ArchitectureTests
     public void Agent_does_not_use_the_desktop_database_or_payroll_service()
     {
         var used = TypeReferences(Agent)
-            .Where(t => t.Assembly == "Oylik.Data" && t.Type is "Oylik.Data.OylikDbContext" or "Oylik.Data.PayrollService"
-                        || t.Type.StartsWith("Oylik.Data.PayrollService+", StringComparison.Ordinal))
+            .Where(t => t.Assembly == "Oylik.Legacy" || t.Type.Contains("OylikDbContext", StringComparison.Ordinal)
+                        || t.Type.Contains("PayrollService", StringComparison.Ordinal))
             .Select(t => t.Type)
             .Distinct()
             .ToList();
         used.Should().BeEmpty("agent o'z agent.db si bilan ishlaydi — desktop bazasi va oylik xizmati agentda yo'q");
+    }
+
+    // ---------- B2.8c: eski desktop steki — faqat Oylik.Legacy (publish qilinmaydi) ----------
+
+    /// <summary>Eski stek turlari Oylik.Legacy'da; Oylik.Data'da (agent tashiydi) ular ham, ClosedXML ham yo'q.</summary>
+    [Fact]
+    public void Legacy_stack_lives_only_in_Oylik_Legacy()
+    {
+        Type[] legacy = [typeof(PayrollService), typeof(OylikDbContext), typeof(ServerSync), typeof(BackupService), typeof(UiPreferences),
+            typeof(ExcelImporter), typeof(ExcelExporter), typeof(LegacyExporter)];
+        legacy.Select(t => t.Assembly.GetName().Name).Distinct().Should().Equal("Oylik.Legacy");
+        typeof(OylikDbContext).Assembly.GetTypes().Where(t => t.Namespace == "Oylik.Legacy.Migrations").Should().HaveCountGreaterThan(10,
+            "eski migratsiyalar (ID'lar o'zgarmagan) — LegacyExport mavjud oylik.db'ni o'qiydi");
+
+        var data = typeof(AppPaths).Assembly;
+        data.GetName().Name.Should().Be("Oylik.Data");
+        data.GetTypes().Select(t => t.Name)
+            .Where(n => n.Contains("PayrollService", StringComparison.Ordinal) || n is "OylikDbContext" or "ServerSync" or "BackupService"
+                        or "UiPreferences" or "ExcelImporter" or "ExcelExporter" or "LegacyExporter")
+            .Should().BeEmpty("Data'da faqat agentga keraklisi qoladi");
+        data.GetTypes().Where(t => t.Namespace is { } ns && ns.Contains("Migrations", StringComparison.Ordinal)).Should().BeEmpty();
+        data.GetReferencedAssemblies().Select(a => a.Name).Should().NotContain("ClosedXML");
+    }
+
+    /// <summary>Publish qilinadigan loyihalar (Desktop, Agent, Server, Client) Oylik.Legacy'ga bog'lanmaydi — IL, deps.json va csproj.</summary>
+    [Fact]
+    public void Shipped_projects_never_reference_Oylik_Legacy()
+    {
+        foreach (var (project, assembly) in new[] { (Desktop, "Oylik"), (Agent, "Oylik.Agent"), (Server, "Oylik.Server"), (Client, "Oylik.Client") })
+        {
+            ReferencedAssemblies(project).Should().NotContain("Oylik.Legacy", assembly);
+            var deps = Path.ChangeExtension(project, ".deps.json");
+            File.Exists(deps).Should().BeTrue(deps);
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(deps));
+            var libraries = json.RootElement.GetProperty("libraries").EnumerateObject().Select(p => p.Name.Split('/')[0]).ToList();
+            libraries.Should().Contain(assembly, "tekshiruv haqiqiy deps faylini o'qiyapti");
+            libraries.Should().NotContain("Oylik.Legacy", $"{assembly}.deps.json: eski stek publish'ga kirmaydi");
+        }
+        // Agent Excel bilan ishlamaydi — ClosedXML faqat eski stek bilan kelardi (Desktop'da Client.Excel uchun bor)
+        using (var agentDeps = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(Agent, ".deps.json"))))
+            agentDeps.RootElement.GetProperty("libraries").EnumerateObject().Select(p => p.Name.Split('/')[0])
+                .Should().NotContain("ClosedXML", "agent publish'ida eski Excel/oylik steki yo'q");
+        foreach (var name in new[] { "Oylik.Desktop", "Oylik.Agent", "Oylik.Server", "Oylik.Client", "Oylik.Data", "Oylik.Core", "Oylik.Contracts" })
+        {
+            File.ReadAllText(Path.Combine(Repo(), "src", name, name + ".csproj")).Should().NotContain("Oylik.Legacy", name);
+        }
     }
 
     // ---------- B2: yupqa klient chegaralari ----------
@@ -138,7 +188,7 @@ public sealed class ArchitectureTests
     }
 
     private static bool IsLocalDatabase(string name) =>
-        name == "Oylik.Data" || name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
+        name is "Oylik.Data" or "Oylik.Legacy" || name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) || name.StartsWith("SQLitePCLRaw", StringComparison.Ordinal)
         || name.StartsWith("Npgsql", StringComparison.Ordinal);
 
@@ -186,7 +236,8 @@ public sealed class ArchitectureTests
         files.Should().HaveCountGreaterThan(40);
         files.Should().Contain(f => f.EndsWith("App.axaml.cs", StringComparison.Ordinal));
         files.Where(f => File.ReadAllText(f) is var text
-                         && (text.Contains("Oylik.Data", StringComparison.Ordinal) || text.Contains("PayrollService", StringComparison.Ordinal)
+                         && (text.Contains("Oylik.Data", StringComparison.Ordinal) || System.Text.RegularExpressions.Regex.IsMatch(text, @"Oylik\.Legacy\b")
+                             || text.Contains("PayrollService", StringComparison.Ordinal)
                              || text.Contains("AppPaths", StringComparison.Ordinal) || text.Contains("OylikDbContext", StringComparison.Ordinal)))
             .Select(f => Path.GetRelativePath(root, f))
             .Should().BeEmpty();
@@ -196,7 +247,7 @@ public sealed class ArchitectureTests
     public void Server_does_not_reference_the_desktop_data_layer()
     {
         TypeReferences(Server).Select(t => t.Assembly).Distinct()
-            .Should().NotContain(["Oylik.Data", "Oylik", "Oylik.Agent"], "server faqat Contracts (+ Core) bilan ishlaydi");
+            .Should().NotContain(["Oylik.Data", "Oylik.Legacy", "Oylik", "Oylik.Agent"], "server faqat Contracts (+ Core) bilan ishlaydi");
     }
 
     /// <summary>

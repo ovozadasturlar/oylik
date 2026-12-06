@@ -2,6 +2,7 @@ using ClosedXML.Excel;
 using Microsoft.Data.Sqlite;
 using Oylik.Core.Domain;
 using Oylik.Data;
+using Oylik.Legacy;
 
 namespace Oylik.Core.Tests;
 

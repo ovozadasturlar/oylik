@@ -6,10 +6,11 @@ using Oylik.Contracts;
 using Oylik.Contracts.V2;
 using Oylik.Core.Domain;
 using Oylik.Data;
-using Oylik.Data.Legacy;
 using Oylik.Server.V2;
 using PeriodStatus = Oylik.Contracts.V2.PeriodStatus;
 using UserRole = Oylik.Contracts.V2.UserRole;
+using Oylik.Legacy;
+using Oylik.Legacy.Export;
 
 namespace Oylik.Server.Tests.V2;
 
