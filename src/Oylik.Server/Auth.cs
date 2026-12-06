@@ -109,6 +109,10 @@ public sealed class DesktopUserGate(Contracts.V2.UserRole[] roles) : IEndpointFi
 
 public static class AuthExtensions
 {
+    /// <summary>B4 (1f): anonim yo'l — tana <see cref="Endpoints.AnonymousMaxBodyBytes"/> dan katta bo'lsa 413 (o'qilmaydi).</summary>
+    public static RouteHandlerBuilder WithAnonymousBodyLimit(this RouteHandlerBuilder builder) =>
+        builder.WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(Endpoints.AnonymousMaxBodyBytes));
+
     /// <summary>B4 (1d): ro'yxat kaliti bilan yo'llar — IP bo'yicha va jami cheklov.</summary>
     public static RouteHandlerBuilder RequireRegistrationLimits(this RouteHandlerBuilder builder) =>
         RegistrationGlobalLimit.RequireRegistrationLimits(builder);

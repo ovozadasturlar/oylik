@@ -58,6 +58,12 @@ public static class Endpoints
     public const int MaxReasonLength = 200;
     public const string PairRateLimitPolicy = "pair";
     public const string JoinRateLimitPolicy = "join";
+    /// <summary>
+    /// B4 (1f): anonim yo'llar (ro'yxat, juftlash, ulanish, login, bootstrap) va autentifikatsiyagacha o'qiladigan tanalar uchun limit —
+    /// so'rovlar kichik (JSON'da bir necha maydon); kattasi 413, server uni o'qimaydi/tahlil qilmaydi.
+    /// </summary>
+    public const long AnonymousMaxBodyBytes = 64 * 1024;
+
     /// <summary>B4 (1d): ro'yxat kaliti bilan yo'llar (POST /api/installations, admin/bootstrap) — IP bo'yicha.</summary>
     public const string RegistrationRateLimitPolicy = "registration";
 
@@ -68,11 +74,11 @@ public static class Endpoints
                 info.ServerId, host.Value.LanPort, Contracts.V2.ApiV2.Protocol));
 
         app.MapPost(Api.Routes.Installations, RegisterInstallation)
-            .RequireRegistrationLimits();
+            .RequireRegistrationLimits().WithAnonymousBodyLimit();
         app.MapPost("/api/installations/{id:guid}/pairing-codes", CreatePairingCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
-        app.MapPost(Api.Routes.PairDevice, PairDevice).RequireRateLimiting(PairRateLimitPolicy);
+        app.MapPost(Api.Routes.PairDevice, PairDevice).RequireRateLimiting(PairRateLimitPolicy).WithAnonymousBodyLimit();
         app.MapPost("/api/installations/{id:guid}/join-codes", CreateJoinCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
-        app.MapPost(Api.Routes.JoinInstallation, JoinInstallation).RequireRateLimiting(JoinRateLimitPolicy);
+        app.MapPost(Api.Routes.JoinInstallation, JoinInstallation).RequireRateLimiting(JoinRateLimitPolicy).WithAnonymousBodyLimit();
         app.MapGet(Api.Routes.Devices, ListDevices).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapPost("/api/devices/{id:guid}/deactivate", DeactivateDevice).RequireCallerWithDesktopUser(CallerKind.Desktop);
 

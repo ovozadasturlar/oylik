@@ -13,10 +13,10 @@ public static class AuthEndpoints
 
     public static void Map(WebApplication app)
     {
-        app.MapPost(ApiV2.Routes.Login, Login).RequireRateLimiting(LoginRateLimitPolicy);
+        app.MapPost(ApiV2.Routes.Login, Login).RequireRateLimiting(LoginRateLimitPolicy).WithAnonymousBodyLimit();
         app.MapPost(ApiV2.Routes.Logout, Logout).RequireUser();
         app.MapPost(ApiV2.Routes.AdminBootstrap, BootstrapAdmin)
-            .RequireRegistrationLimits();
+            .RequireRegistrationLimits().WithAnonymousBodyLimit();
 
         app.MapGet(ApiV2.Routes.Users, ListUsers).RequireUser(UserRole.Admin);
         app.MapPost(ApiV2.Routes.Users, CreateUser).RequireUser(UserRole.Admin);

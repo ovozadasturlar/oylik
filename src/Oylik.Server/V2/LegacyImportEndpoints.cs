@@ -19,9 +19,30 @@ public static class LegacyImportEndpoints
     public const int SupportedSchemaVersion = 1;
     public const long MaxBodyBytes = 512L * 1024 * 1024;
 
+    /// <summary>
+    /// B4 (1f): tana parametr sifatida BOG'LANMAYDI — minimal API uni filtrlardan (autentifikatsiyadan) OLDIN o'qirdi: anonim ham 512 MB
+    /// yuklab, JSON'ni tahlil qildirardi. Tana handler ichida, Admin tekshiruvidan keyin o'qiladi; katta limit ham faqat shunda yoqiladi.
+    /// </summary>
     public static void Map(WebApplication app) =>
-        app.MapPost(ApiV2.Routes.ImportLegacy, ImportAsync).RequireUser(UserRole.Admin)
-            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxBodyBytes));
+        app.MapPost(ApiV2.Routes.ImportLegacy, ImportAsync).RequireUser(UserRole.Admin);
+
+    /// <summary>Admin tasdiqlangach: tana limiti <see cref="MaxBodyBytes"/> gacha oshiriladi va eksport o'qiladi.</summary>
+    private static async Task<LegacyExportDto?> ReadBodyAsync(HttpContext http)
+    {
+        if (http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            limit.MaxRequestBodySize = MaxBodyBytes;
+        if (http.Request.ContentLength > MaxBodyBytes)
+            throw new BadHttpRequestException("Eksport juda katta.", StatusCodes.Status413PayloadTooLarge);
+        try
+        {
+            var body = new RequestBodyLimit.LimitedStream(http.Request.Body, MaxBodyBytes);
+            return await JsonSerializer.DeserializeAsync<LegacyExportDto>(body, Api.Json, http.RequestAborted);
+        }
+        catch (JsonException ex)
+        {
+            throw new BadData($"Eksport fayli o'qilmadi: {ex.Message}");
+        }
+    }
 
     private sealed class BadData(string message) : Exception(message);
 
@@ -48,10 +69,26 @@ public static class LegacyImportEndpoints
     private static int Rows(LegacyExportDto dto, string name) =>
         dto.Tables.TryGetValue(name, out var json) && json.ValueKind == JsonValueKind.Array ? json.GetArrayLength() : 0;
 
-    private static async Task<IResult> ImportAsync(LegacyExportDto dto, HttpContext http, ServerDb db, PayrollWorkspace ws, PayrollGate payrollGate,
+    private static async Task<IResult> ImportAsync(HttpContext http, ServerDb db, PayrollWorkspace ws, PayrollGate payrollGate,
         WriteGate writeGate, TimeProvider clock, SyncNotifier sync)
     {
         var caller = V2Caller.Get(http);
+        LegacyExportDto? dto;
+        try
+        {
+            dto = await ReadBodyAsync(http);
+        }
+        catch (BadData ex)
+        {
+            return V2Results.Validation(ex.Message);
+        }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return V2Results.Problem(StatusCodes.Status413PayloadTooLarge, ProblemCodes.Validation,
+                $"Eksport {MaxBodyBytes / 1024 / 1024} MB dan katta.");
+        }
+        if (dto is null)
+            return V2Results.Validation("Eksport bo'sh.");
         if (dto.SchemaVersion != SupportedSchemaVersion)
             return V2Results.Validation($"Eksport versiyasi {dto.SchemaVersion} — server {SupportedSchemaVersion} ni kutadi (dasturni yangilang).");
         var installation = caller.InstallationId;

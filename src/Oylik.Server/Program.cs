@@ -137,6 +137,7 @@ app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseRateLimiter();
+app.UseMiddleware<RequestBodyLimit>(); // B4 (1f): tana limiti o'qishdan oldin (anonim yo'llar 64 KB)
 app.UseSyncHubAuth();
 Endpoints.Map(app);
 app.MapHub<SyncHub>(Api.Routes.SyncHub);
