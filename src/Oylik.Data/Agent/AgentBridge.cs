@@ -176,6 +176,9 @@ public sealed class AgentBridge(
     /// <summary>Har tick'dan keyin (agent oqimida) — tray shu orqali yangilanadi.</summary>
     public event Action<AgentStatus>? StatusChanged;
 
+    /// <summary><see cref="RunAsync"/> siklida har muvaffaqiyatli tick natijasi (testlar: hodisa bilan kutish, poll'siz).</summary>
+    public event Action<AgentBridgeTick>? TickCompleted;
+
     /// <summary>Keyingi xodimlar pull / buyruqlar so'rovi qachon (testlar).</summary>
     public DateTimeOffset NextEmployeesAt => _nextEmployeesAt;
     public DateTimeOffset NextCommandsAt => _nextCommandsAt;
@@ -1231,6 +1234,7 @@ public sealed class AgentBridge(
                     _log($"Terminal: {r.TerminalError}");
                 if (r.ServerError is not null)
                     _log($"Server: {r.ServerError}");
+                TickCompleted?.Invoke(r);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
