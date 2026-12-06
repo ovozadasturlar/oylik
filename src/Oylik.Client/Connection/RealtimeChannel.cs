@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Oylik.Contracts;
@@ -136,9 +137,11 @@ public sealed class RealtimeChannel(
             SetState(RealtimeState.Disconnected);
             return Task.CompletedTask;
         };
-        hub.Reconnected += _ =>
+        hub.Reconnected += _connectionId =>
         {
-            SetState(RealtimeState.Connected);
+            // Qayta ulanishda server OnConnectedAsync'ni yangidan bajaradi (yangi ConnectionId → guruhga qayta qo'shiladi):
+            // Connected faqat Ready javobidan keyin. Hodisa ichida kutilmaydi (SignalR ichki oqimini band qilmasin).
+            _ = ReadyThenConnectedAsync(hub);
             return Task.CompletedTask;
         };
         hub.Closed += ex =>
@@ -158,12 +161,45 @@ public sealed class RealtimeChannel(
         try
         {
             await hub.StartAsync(ct);
+            await ReadyAsync(hub, ct);
             SetState(RealtimeState.Connected);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             SetState(RealtimeState.Disconnected);
             _log($"Real-time ulanmadi: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Server ulanishni guruhga qo'shib bo'lganini kutadi (<see cref="SyncHubMethods.Ready"/>: hub metodi OnConnectedAsync
+    /// tugagach bajariladi). Usiz ulanish va guruhga qo'shilish orasidagi turtki yo'qolardi — klient faqat xavfsizlik ritmida
+    /// (5 daq) bilib qolardi. Eski server (metod yo'q — <see cref="HubException"/>) — moslik uchun ulangan deb hisoblanadi.
+    /// </summary>
+    private async Task ReadyAsync(HubConnection hub, CancellationToken ct)
+    {
+        try
+        {
+            await hub.InvokeAsync(SyncHubMethods.Ready, ct);
+        }
+        catch (HubException ex)
+        {
+            _log($"Server Ready'ni bilmaydi (eski versiya) — guruh kutilmaydi: {ex.Message}");
+        }
+    }
+
+    private async Task ReadyThenConnectedAsync(HubConnection hub)
+    {
+        try
+        {
+            await ReadyAsync(hub, CancellationToken.None);
+            if (ReferenceEquals(hub, _hub) && hub.State == HubConnectionState.Connected)
+                SetState(RealtimeState.Connected);
+        }
+        catch (Exception ex)
+        {
+            // Ulanish yana uzildi — Reconnecting/Closed holatni o'zi qo'yadi
+            _log($"Real-time Ready xatosi: {ex.Message}");
         }
     }
 

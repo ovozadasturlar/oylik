@@ -7,7 +7,8 @@ namespace Oylik.Server;
 /// <summary>
 /// Bosqich 4: real-time "turtki" huby (nudge-then-sync). Ma'lumot tashilmaydi — server o'rnatma guruhiga
 /// <see cref="SyncHubMethods.Nudge"/> yuboradi, klient odatdagi HTTP kursor-sinxronini ishga tushiradi.
-/// Ulanish <see cref="SyncHubAuth"/> middleware'idan o'tgan (ApiKey → o'rnatma); klientdan chaqiriladigan metod yo'q.
+/// Ulanish <see cref="SyncHubAuth"/> middleware'idan o'tgan (ApiKey → o'rnatma). Klientdan chaqiriladigan yagona metod —
+/// <see cref="Ready"/> (ma'lumotsiz).
 /// </summary>
 public sealed class SyncHub : Hub
 {
@@ -23,6 +24,12 @@ public sealed class SyncHub : Hub
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupOf(caller.InstallationId));
         await base.OnConnectedAsync();
     }
+
+    /// <summary>
+    /// <see cref="SyncHubMethods.Ready"/>: SignalR hub metodlarini <see cref="OnConnectedAsync"/> tugagandan keyingina bajaradi —
+    /// javob kelgan payt ulanish guruhda, shundan keyingi har turtki klientga yetadi. Klient «ulangan» holatini shunda qo'yadi.
+    /// </summary>
+    public Task Ready() => Task.CompletedTask;
 }
 
 /// <summary>

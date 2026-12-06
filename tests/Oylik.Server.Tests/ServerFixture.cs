@@ -128,3 +128,27 @@ public sealed class TestServer(string? postgres = null, bool legacyDesktopSync =
     public static EmployeeDto Employee(string name, Guid? id = null, bool active = true) =>
         new(id ?? Guid.NewGuid(), name, null, active, DateTimeOffset.UtcNow);
 }
+
+/// <summary>
+/// SyncHub sinovi: guruhga qo'shilishdan (OnConnectedAsync) oldin kechikish — sekin server/baza. Ulanish va guruh orasidagi
+/// turtki <see cref="SyncHubMethods.Ready"/>siz yo'qolishini aniq qayta hosil qiladi. <c>withoutReady</c> — eski server (metod yo'q).
+/// </summary>
+public sealed class SlowHubJoin(TimeSpan delay, bool withoutReady = false) : Microsoft.AspNetCore.SignalR.IHubFilter
+{
+    public static Action<IServiceCollection> Services(TimeSpan delay, bool withoutReady = false) => s =>
+        s.Configure<Microsoft.AspNetCore.SignalR.HubOptions>(o => // global (yagona hub — SyncHub); HubOptions<T> globaldan ustiga yoziladi
+            Microsoft.AspNetCore.SignalR.HubOptionsExtensions.AddFilter(o, new SlowHubJoin(delay, withoutReady)));
+
+    public async Task OnConnectedAsync(Microsoft.AspNetCore.SignalR.HubLifetimeContext context,
+        Func<Microsoft.AspNetCore.SignalR.HubLifetimeContext, Task> next)
+    {
+        await Task.Delay(delay);
+        await next(context);
+    }
+
+    public ValueTask<object?> InvokeMethodAsync(Microsoft.AspNetCore.SignalR.HubInvocationContext context,
+        Func<Microsoft.AspNetCore.SignalR.HubInvocationContext, ValueTask<object?>> next) =>
+        withoutReady && context.HubMethodName == SyncHubMethods.Ready
+            ? throw new Microsoft.AspNetCore.SignalR.HubException($"Method does not exist ({SyncHubMethods.Ready}).")
+            : next(context);
+}
