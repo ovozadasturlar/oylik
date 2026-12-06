@@ -1,0 +1,100 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Oylik.Contracts;
+using Oylik.Contracts.V2;
+
+namespace Oylik.Server.Tests;
+
+/// <summary>
+/// B4 (1e): X-Forwarded-For faqat <c>Oylik:TrustedProxies</c> dagi proksidan. Sukut — ishonilmaydi: soxta XFF bilan login limitini
+/// (IP bo'yicha) aylanib bo'lmaydi. Ishonchli proksi ortida limit haqiqiy mijoz IP'si bo'yicha (bir mijoz to'lsa, boshqasi ishlaydi).
+/// </summary>
+public sealed class ForwardedHeadersTests
+{
+    /// <summary>TestServer'da ulanish IP'si yo'q — so'rov «shu manzildan» kelgandek (pipeline boshida, ForwardedHeaders'dan oldin).</summary>
+    private sealed class RemoteIp(IPAddress address) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((http, nextMiddleware) =>
+            {
+                http.Connection.RemoteIpAddress = address;
+                return nextMiddleware(http);
+            });
+            next(app);
+        };
+    }
+
+    private static TestServer Server(string remoteIp, string? trustedProxies = null) => new()
+    {
+        ExtraServices = s => s.AddSingleton<IStartupFilter>(new RemoteIp(IPAddress.Parse(remoteIp))),
+        Settings = trustedProxies is null ? null : new Dictionary<string, string> { [TrustedProxies.Setting] = trustedProxies },
+    };
+
+    private static async Task<HttpStatusCode> LoginAsync(HttpClient client, string forwardedFor)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, ApiV2.Routes.Login)
+        {
+            Content = JsonContent.Create(new LoginRequest("admin", "xato-parol", "Test-PC"), options: Api.Json),
+        };
+        req.Headers.Add("X-Forwarded-For", forwardedFor);
+        return (await client.SendAsync(req)).StatusCode;
+    }
+
+    private const int LoginPermits = 10; // Oylik:LoginPermitsPerMinute sukuti
+
+    [Fact]
+    public async Task Forged_x_forwarded_for_does_not_bypass_the_login_limit_by_default()
+    {
+        using var server = Server("192.0.2.50");
+        var client = server.CreateClient();
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i <= LoginPermits; i++)
+            statuses.Add(await LoginAsync(client, $"198.51.100.{i + 1}")); // har urinishda «boshqa» IP
+        statuses.Take(LoginPermits).Should().NotContain(HttpStatusCode.TooManyRequests);
+        statuses.Last().Should().Be(HttpStatusCode.TooManyRequests, "XFF ishonchsiz — hamma urinish bitta (ulanish) IP hisobida");
+    }
+
+    [Fact]
+    public async Task Behind_a_trusted_proxy_the_limit_follows_the_real_client_ip()
+    {
+        using var server = Server("10.9.0.1", trustedProxies: "192.0.2.1, 10.9.0.0/16");
+        var client = server.CreateClient();
+
+        for (var i = 0; i < LoginPermits; i++)
+            (await LoginAsync(client, "198.51.100.7")).Should().NotBe(HttpStatusCode.TooManyRequests);
+        (await LoginAsync(client, "198.51.100.7")).Should().Be(HttpStatusCode.TooManyRequests, "o'sha mijoz limitni to'ldirdi");
+        (await LoginAsync(client, "198.51.100.8")).Should().NotBe(HttpStatusCode.TooManyRequests,
+            "proksi ortidagi boshqa mijoz — o'z hisobi (hamma proksi IP'sida bitta bo'lmaydi)");
+    }
+
+    [Fact]
+    public async Task Forwarded_header_from_an_address_outside_the_trusted_list_is_ignored()
+    {
+        using var server = Server("192.0.2.77", trustedProxies: "10.9.0.0/16");
+        var client = server.CreateClient();
+
+        for (var i = 0; i < LoginPermits; i++)
+            await LoginAsync(client, $"198.51.100.{i + 1}");
+        (await LoginAsync(client, "198.51.100.200")).Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData("", 0)]
+    [InlineData("192.0.2.10", 1)]
+    [InlineData("172.16.0.0/12; 192.0.2.10 ,2001:db8::1", 3)]
+    public void Trusted_proxies_list_is_parsed(string? value, int count) =>
+        TrustedProxies.Parse(value).Should().HaveCount(count);
+
+    [Fact]
+    public void Invalid_trusted_proxy_entry_fails_at_startup()
+    {
+        var act = () => TrustedProxies.Parse("192.0.2.10, proksi.example");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*proksi.example*");
+    }
+}

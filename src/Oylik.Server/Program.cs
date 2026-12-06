@@ -81,13 +81,9 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = pairPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
-// Caddy / Cloudflare orqasida haqiqiy IP.
-builder.Services.Configure<ForwardedHeadersOptions>(o =>
-{
-    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    o.KnownIPNetworks.Clear();
-    o.KnownProxies.Clear();
-});
+// B4 (1e): haqiqiy mijoz IP'si — X-Forwarded-For faqat Oylik:TrustedProxies dagi proksidan; sukut — ishonilmaydi.
+var trustedProxies = TrustedProxies.Parse(builder.Configuration[TrustedProxies.Setting]);
+builder.Services.Configure<ForwardedHeadersOptions>(o => TrustedProxies.Configure(o, trustedProxies));
 
 var app = builder.Build();
 
@@ -126,6 +122,8 @@ using (var scope = app.Services.CreateScope())
     app.Logger.LogInformation("Baza: {Provider} · Server ID: {ServerId}", provider, info.ServerId);
 }
 
+app.Logger.LogInformation("Ishonchli proksilar (X-Forwarded-For): {Proxies}",
+    trustedProxies.Count == 0 ? "yo'q — sarlavha e'tiborsiz" : string.Join(", ", trustedProxies));
 var registrationKey = app.Configuration["Oylik:RegistrationKey"] ?? "";
 if (registrationKey.Length == 0)
     app.Logger.LogWarning("Oylik:RegistrationKey berilmagan — yangi o'rnatmalar ro'yxatdan o'ta olmaydi.");

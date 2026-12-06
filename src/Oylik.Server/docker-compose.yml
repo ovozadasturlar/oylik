@@ -38,6 +38,8 @@ services:
       Oylik__Database: postgres
       # B4: eski (v1) desktop sinxroni yopiq — desktop kaliti sessiyasiz yozmaydi (sukut ham false; bu yerda aniq)
       Oylik__LegacyDesktopSync: "false"
+      # B4 (1e): X-Forwarded-For faqat shu proksilardan (IP/CIDR, vergul bilan); bo'sh — ishonilmaydi (.env.example)
+      Oylik__TrustedProxies: ${OYLIK_TRUSTED_PROXIES:-}
       # 6.1: klient LAN qidiruvi shu portda (/api/health → lanPort) — ports bilan bir xil o'zgaruvchi
       Server__LanPort: ${OYLIK_PORT:-5000}
       ConnectionStrings__Oylik: Host=db;Port=5432;Database=oylik;Username=oylik;Password=${OYLIK_DB_PASSWORD:-}

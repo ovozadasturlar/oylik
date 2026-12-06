@@ -34,6 +34,9 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
     /// </summary>
     public bool DefaultRegistrationLimits { get; init; }
 
+    /// <summary>Qo'shimcha server sozlamalari (masalan <c>Oylik:TrustedProxies</c>).</summary>
+    public IReadOnlyDictionary<string, string>? Settings { get; init; }
+
     /// <summary>Ro'yxat kaliti sozlamasi (null — <see cref="RegistrationKey"/>).</summary>
     public string? RegistrationKeySetting { get; init; }
 
@@ -56,6 +59,8 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
             builder.UseSetting("ConnectionStrings:Oylik", postgres);
         }
         builder.UseSetting("Oylik:RegistrationKey", RegistrationKeySetting ?? RegistrationKey);
+        foreach (var (key, value) in Settings ?? new Dictionary<string, string>())
+            builder.UseSetting(key, value);
         if (!DefaultRegistrationLimits)
         {
             builder.UseSetting("Oylik:RegistrationPermitsPerMinute", "10000");
