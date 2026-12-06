@@ -66,6 +66,8 @@ public static class PayrollEndpoints
         try
         {
             await ws.LoadAsync(caller.InstallationId);
+            if (!write)
+                ws.RecalculateOpenSchedules(); // B4 (2a): o'qish hech qachon eskirgan emas (saqlanmaydi — faqat javob uchun)
             return await action(caller);
         }
         catch (Domain.DomainException ex)

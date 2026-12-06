@@ -331,10 +331,7 @@ public static class TerminalV2Endpoints
         if (accepted.Count > 0)
         {
             sync.Nudge(caller.InstallationId, SyncTopic.Events, lastSeq);
-            var open = await db.Periods.AsNoTracking()
-                .Where(p => EF.Property<Guid>(p, ServerDb.InstallationColumn) == caller.InstallationId && p.Status != Domain.PeriodStatus.Closed).Select(p => p.Id).ToListAsync();
-            foreach (var id in open)
-                sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: id); // H10: jadvalli qatorlar
+            await PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId); // B4 (2a): qatorlar + Nudge(Payroll)
         }
         return Results.Ok(new PostTapsResponse(accepted, duplicate, unknown, skipped));
     }

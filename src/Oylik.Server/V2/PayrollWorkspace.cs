@@ -267,6 +267,36 @@ public sealed class PayrollWorkspace
                 Domain.PayrollEngine.ApplySchedule(period, line, CalculateSchedule(period, line));
     }
 
+    /// <summary>
+    /// B4 (2a): voqea qabul qilingandan keyin (telefon v1 POST/void, agent taps) — ochiq oylarning jadvalli qatorlari qayta hisoblanib
+    /// saqlanadi (<see cref="PayrollGate"/> ostida; WriteGate'dan KEYIN, ushlab turmasdan — tartib: PayrollGate → WriteGate) va
+    /// <c>Nudge(Payroll)</c>. Voqealar allaqachon saqlangan — qayta hisob xatosi qabulni buzmaydi (log; o'qishda baribir yangilanadi).
+    /// </summary>
+    public static async Task RefreshAfterIngestAsync(IServiceProvider services, Guid installationId)
+    {
+        var sync = services.GetRequiredService<SyncNotifier>();
+        List<Guid> open;
+        using (await services.GetRequiredService<PayrollGate>().EnterAsync(installationId))
+        {
+            var ws = services.GetRequiredService<PayrollWorkspace>();
+            try
+            {
+                await ws.LoadAsync(installationId);
+                ws.RecalculateOpenSchedules();
+                await ws.Db.SaveChangesAsync();
+            }
+            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+            {
+                services.GetRequiredService<ILoggerFactory>().CreateLogger("Oylik.Payroll")
+                    .LogError(ex, "Voqeadan keyin jadvalli qatorlarni qayta hisoblash bajarilmadi: o'rnatma {InstallationId}", installationId);
+                ws.Db.ChangeTracker.Clear();
+            }
+            open = ws.Periods.Where(p => !p.IsClosed).Select(p => p.Id).ToList();
+        }
+        foreach (var id in open)
+            sync.Nudge(installationId, SyncTopic.Payroll, id: id); // H10: jadvalli qatorlar (A9 maslahat ham)
+    }
+
     /// <summary>H11: oydagi tasdiqlanmagan voqealar (OpenNoOut / OrphanOut) — yopishdan oldin ogohlantirish.</summary>
     public int UnconfirmedEventsCount(Domain.PayrollPeriod period)
     {

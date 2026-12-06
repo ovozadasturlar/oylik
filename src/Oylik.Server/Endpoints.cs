@@ -512,6 +512,7 @@ public static class Endpoints
         if (known.Count != employeeIds.Count)
             return Problem(StatusCodes.Status400BadRequest, "Noma'lum xodim (bu o'rnatmaga tegishli emas).");
 
+        PostEventsResponse response;
         await gate.Lock.WaitAsync();
         try
         {
@@ -553,12 +554,15 @@ public static class Endpoints
                 sync.Nudge(caller.InstallationId, SyncTopic.Devices); // desktop voqeadan oldin qurilma nomini oladi
             if (accepted.Count > 0)
                 sync.Nudge(caller.InstallationId, SyncTopic.Events, lastSeq);
-            return Results.Ok(new PostEventsResponse(accepted, duplicate));
+            response = new PostEventsResponse(accepted, duplicate);
         }
         finally
         {
             gate.Lock.Release();
         }
+        if (response.Accepted.Count > 0)
+            await V2.PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId); // B4 (2a)
+        return Results.Ok(response);
     }
 
     /// <summary>Bekor qilish: voqea o'chirilmaydi; yangi Seq oladi — boshqalar kursor orqali ko'radi. Takror chaqirish zararsiz.</summary>
@@ -568,10 +572,12 @@ public static class Endpoints
         if (string.IsNullOrWhiteSpace(req.Reason) || req.Reason.Trim().Length > MaxReasonLength)
             return Problem(StatusCodes.Status400BadRequest, "Sabab majburiy.");
 
+        AttendanceEvent? e;
+        var voided = false;
         await gate.Lock.WaitAsync();
         try
         {
-            var e = await db.Events.FirstOrDefaultAsync(x => x.Id == id && x.InstallationId == caller.InstallationId);
+            e = await db.Events.FirstOrDefaultAsync(x => x.Id == id && x.InstallationId == caller.InstallationId);
             if (e is null)
                 return Problem(StatusCodes.Status404NotFound, "Voqea topilmadi.");
             if (!e.IsVoided)
@@ -582,13 +588,17 @@ public static class Endpoints
                 e.Seq = await NextSeqAsync(db);
                 await db.SaveChangesAsync();
                 sync.Nudge(caller.InstallationId, SyncTopic.Events, e.Seq);
+                voided = true;
             }
-            return Results.Ok(e.ToDto());
         }
         finally
         {
             gate.Lock.Release();
         }
+        var dto = e.ToDto();
+        if (voided)
+            await V2.PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId); // B4 (2a)
+        return Results.Ok(dto);
     }
 
     private static async Task<IResult> GetEvents(long? sinceSeq, int? limit, HttpContext http, ServerDb db)
