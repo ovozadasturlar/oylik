@@ -5,7 +5,7 @@ Avval `docs/TZ.md` ni o'qi. Qoidalar (4-bo'lim: R, A, H) o'zgartirilmaydi — sa
 - Build: `dotnet build Oylik.sln` · Test: `dotnet test Oylik.sln`
 - Migratsiya: `dotnet tool restore` keyin `dotnet ef migrations add <Name> -p src/Oylik.Data -s src/Oylik.Data --context OylikDbContext` (Data'da ikkita DbContext bor: desktop `OylikDbContext` va agent `agent.db`; agentniki migratsiyasiz — EnsureCreated+SchemaVersion)
 - Pul — `long` (so'm), Kun — `decimal`, vaqt — `DateTimeOffset` (UTC saqlanadi).
-- UI matnlari faqat `src/Oylik.Desktop/Resources/Strings.cs` da.
+- UI matnlari: desktop — `src/Oylik.Desktop/Resources/Strings.cs`, agent — `src/Oylik.Agent/Resources/AgentStrings.cs` (3 til, alohida; arxitektura testi desktop↔agent chegarasini tekshiradi).
 - Namuna Excel: `docs/sample.xlsx` — sintetik (o'ylab topilgan ismlar), mijoz Excel tuzilmasida; `docs/make_sample.py` yasaydi. Haqiqiy mijoz fayli `docs/namuna.xlsx` faqat lokal (.gitignore) — repoga va kodga mijoz xodimlari ismlari kirmasin (repo public).
 - Server: `src/Oylik.Server/.env` da (namuna `.env.example`) `OYLIK_REGISTRATION_KEY` va `OYLIK_DB_PASSWORD`, so'ng `docker compose -f src/Oylik.Server/docker-compose.yml up -d --build` → http://localhost:5000 (`/api/health`). Baza — compose ichidagi PostgreSQL (volume `oylik-pgdata`); mavjud tashqi PG uchun `docker-compose.external-pg.yml`; tafsilot `docs/server-postgres.md`. Maxfiy qiymatlar hech qayerga yozilmaydi.
 - Server migratsiyasi: `dotnet ef migrations add <Name> -p src/Oylik.Server -s src/Oylik.Server`.
