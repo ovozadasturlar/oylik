@@ -280,6 +280,24 @@ public sealed class ArchitectureTests
     }
 
     /// <summary>
+    /// B4 (PG17 mashqi): server ICU bilan ishlaydi — globalization-invariant rejimda ru-RU yo'q, ism saralash (NameComparer)
+    /// konteynerda 500 berardi. Windows testlari buni ko'rmaydi (TestServer test jarayoni runtime'ida), shuning uchun
+    /// yig'ilgan server runtimeconfig'i va Dockerfile tekshiriladi.
+    /// </summary>
+    [Fact]
+    public void Server_runs_with_icu_not_in_globalization_invariant_mode()
+    {
+        var config = Path.ChangeExtension(Server, ".runtimeconfig.json");
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(config));
+        var props = json.RootElement.GetProperty("runtimeOptions").GetProperty("configProperties");
+        (props.TryGetProperty("System.Globalization.Invariant", out var invariant) && invariant.GetBoolean())
+            .Should().BeFalse($"{config}: InvariantGlobalization=true bo'lmasin (Oylik.Server.csproj)");
+
+        File.ReadAllText(Path.Combine(Repo(), "src", "Oylik.Server", "Dockerfile"))
+            .Should().NotContain("GLOBALIZATION_INVARIANT", "tasvir muhiti ham invariant rejimni yoqmasin");
+    }
+
+    /// <summary>
     /// Server terminal/voqea Id formulalarini (<c>MD5("hik-terminal:{seriya}")</c>, <c>hik-event:…</c>) bilmasligi kerak —
     /// Id'larni agent o'zi beradi.
     /// </summary>

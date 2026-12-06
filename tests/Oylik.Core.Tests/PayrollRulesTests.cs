@@ -514,6 +514,17 @@ public class PayrollRulesTests
         sorted.Should().Equal("алишер", "Анвар ака", "Бахтиёр", "Ёқубжон", "Шахноза", "Akmal");
     }
 
+    /// <summary>B4: ICU'siz (globalization-invariant) muhitda ru-RU yo'q — yiqilmaydi, harf farqsiz invariant taqqoslashga tushadi.</summary>
+    [Fact]
+    public void Name_comparer_falls_back_when_the_culture_is_missing()
+    {
+        var comparer = NameComparer.Create(() => throw new System.Globalization.CultureNotFoundException("ru-RU"));
+        comparer.Compare("алишер", "АЛИШЕР").Should().Be(0);
+        comparer.Equals("Sardor", "SARDOR").Should().BeTrue();
+        string[] names = ["Шахноза", "алишер", "Бахтиёр", "Анвар ака"];
+        names.Order(comparer).Should().Equal("алишер", "Анвар ака", "Бахтиёр", "Шахноза");
+    }
+
     [Fact]
     public void Summary_sums_all_lines()
     {
