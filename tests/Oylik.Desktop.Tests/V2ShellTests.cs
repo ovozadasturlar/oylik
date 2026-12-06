@@ -234,6 +234,22 @@ public sealed class V2ShellTests : IAsyncLifetime
         Directory.EnumerateFileSystemEntries(freshRoot).Select(Path.GetFileName).Should().Equal("logs");
     }
 
+    /// <summary>B2.8d: eski qobiq kalitlari jim e'tiborsiz qolmaydi — yangi vositaga yo'naltiradi (Main: stderr + kod 2).</summary>
+    [Theory]
+    [InlineData("--export-legacy a.db b.json", "Oylik.LegacyExport")]
+    [InlineData("--snapshot out --seed docs/sample.xlsx", "tools/Oylik.DemoServer")]
+    [InlineData("--snapshot out --switch-lang ru", "tools/Oylik.DemoServer")]
+    [InlineData("--snapshot out --switch-theme dark", "tools/Oylik.DemoServer")]
+    public void Retired_command_line_options_point_to_the_new_tool(string args, string tool) =>
+        DesktopArgs.Retired(args.Split(' ')).Should().Contain(tool);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("--snapshot out --lang ru --theme dark")]
+    [InlineData("--snapshot out --server http://127.0.0.1:5000 --login admin")]
+    public void Current_options_are_not_retired(string args) =>
+        DesktopArgs.Retired(args.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Should().BeNull();
+
     // ---------- Kesilmaydi: 3 tilda har qatlam va menyu (haqiqiy NotoSans o'lchovi) ----------
 
     [AvaloniaTheory]

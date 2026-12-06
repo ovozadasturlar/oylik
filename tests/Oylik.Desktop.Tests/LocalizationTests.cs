@@ -1,8 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
-using Microsoft.Data.Sqlite;
 using Oylik.Core.Domain;
-using Oylik.Data;
 using Oylik.Desktop.Resources;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
@@ -106,14 +104,6 @@ public sealed partial class LocalizationTests : IDisposable
         foreach (var mode in Enum.GetValues<PayMode>())
             yield return ($"PayModeName.{mode}", Strings.PayModeName(mode));
         // Agent tray matnlari — Agent loyihasida (AgentStringsTests), desktop Strings'da agent turi yo'q (ArchitectureTests)
-        // Bosqich 5: terminal buyruqlari va holati
-        foreach (var t in Enum.GetValues<Oylik.Contracts.TerminalCommandType>())
-            yield return ($"TerminalCommandName.{t}", Strings.TerminalCommandName(t));
-        foreach (var st in Enum.GetValues<Oylik.Contracts.TerminalCommandStatus>())
-            yield return ($"TerminalCommandStatusName.{st}", Strings.TerminalCommandStatusName(st));
-        yield return ("TerminalSummary.None", Strings.TerminalSummary(0, 0));
-        yield return ("TerminalSummary.One", Strings.TerminalSummary(1, 1));
-        yield return ("TerminalSummary.OneOffline", Strings.TerminalSummary(1, 0));
         for (var month = 1; month <= 12; month++)
             yield return ($"MonthName.{month}", Strings.MonthName(month));
         foreach (var day in Enum.GetValues<DayOfWeek>())
@@ -139,8 +129,6 @@ public sealed partial class LocalizationTests : IDisposable
         type == typeof(UiLanguage) ? UiLanguage.Ru :
         type == typeof(AttendanceEventType) ? AttendanceEventType.In :
         type == typeof(Branch) ? new Branch { Name = "1-tarmoq" } :
-        type == typeof(Oylik.Data.Sync.ServerRoute) ? Oylik.Data.Sync.ServerRoute.Local :
-        type == typeof(Oylik.Data.Sync.SyncIndicator) ? Oylik.Data.Sync.SyncIndicator.Polling :
         type == typeof(Oylik.Contracts.TerminalCommandType) ? Oylik.Contracts.TerminalCommandType.CaptureFace :
         type == typeof(Oylik.Contracts.TerminalCommandStatus) ? Oylik.Contracts.TerminalCommandStatus.Running :
         type == typeof(WorkSchedule) ? new WorkSchedule { Id = WorkSchedule.SampleDailyId, Name = "Sutkalik 08:00–08:00, kun ora", Kind = ScheduleKind.Cycle, DurationMinutes = 1440 } :
@@ -341,18 +329,26 @@ public sealed partial class LocalizationTests : IDisposable
 
     private static string SourceFile([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
 
-    [Fact]
-    public void Every_xaml_text_key_exists()
+    /// <summary>src/Oylik.Desktop (build chiqishi boshqa joyda bo'lishi mumkin — manba fayl yo'lidan).</summary>
+    private static string DesktopDir()
     {
-        var dir = new DirectoryInfo(Path.GetDirectoryName(SourceFile())!); // build chiqishi boshqa joyda bo'lishi mumkin
+        var dir = new DirectoryInfo(Path.GetDirectoryName(SourceFile())!);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Oylik.sln")))
             dir = dir.Parent;
         dir.Should().NotBeNull();
-        // B2.8: eski Views/ ketdi — butun Desktop (V2/, App.axaml)
-        var desktop = Path.Combine(dir!.FullName, "src", "Oylik.Desktop");
-        var xamlFiles = Directory.GetFiles(desktop, "*.axaml", SearchOption.AllDirectories)
+        return Path.Combine(dir!.FullName, "src", "Oylik.Desktop");
+    }
+
+    private static List<string> DesktopSources(string pattern) =>
+        Directory.GetFiles(DesktopDir(), pattern, SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
             .ToList();
+
+    [Fact]
+    public void Every_xaml_text_key_exists()
+    {
+        // B2.8: eski Views/ ketdi — butun Desktop (V2/, App.axaml)
+        var xamlFiles = DesktopSources("*.axaml");
         var keys = xamlFiles
             .SelectMany(f => XamlKey().Matches(File.ReadAllText(f)).Select(m => (File: Path.GetFileName(f), Key: m.Groups[1].Value)))
             .ToList();
@@ -362,6 +358,40 @@ public sealed partial class LocalizationTests : IDisposable
         xamlFiles.Where(f => File.ReadAllText(f).Contains("x:Static r:Strings.") &&
                 File.ReadAllText(f).Split("x:Static r:Strings.").Skip(1).Any(part => !part.StartsWith("Col") && !part.StartsWith("AppName")))
             .Should().BeEmpty("tarjima qilinadigan matnlar jonli bo'lishi uchun {r:T ...} bilan bog'lanadi");
+    }
+
+    /// <summary>
+    /// B2.8d: har kalit ishlatiladi — Desktop manbasida (`Strings.X`, `{r:T X}`, `r:Strings.X`) yoki Strings.cs ichida boshqa matn
+    /// orqali (MonthName, RoleName kabi yordamchilar). Eski qobiq ketgach 146 ta o'lik kalit o'chirildi; yangisi qolmasin.
+    /// </summary>
+    [Fact]
+    public void Every_string_key_is_used_by_the_desktop()
+    {
+        var stringsFile = Path.Combine(DesktopDir(), "Resources", "Strings.cs");
+        var others = string.Join("\n", DesktopSources("*.cs").Concat(DesktopSources("*.axaml"))
+            .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(stringsFile), StringComparison.OrdinalIgnoreCase))
+            .Select(File.ReadAllText));
+        var referenced = Regex.Matches(others, @"\bStrings\.(\w+)").Select(m => m.Groups[1].Value)
+            .Concat(XamlKey().Matches(others).Select(m => m.Groups[1].Value))
+            .ToHashSet();
+        var self = File.ReadAllText(stringsFile);
+
+        var keys = typeof(Strings).GetMembers(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .Where(m => m is PropertyInfo or FieldInfo || m is MethodInfo { IsSpecialName: false })
+            .Select(m => m.Name)
+            .Distinct()
+            .ToList();
+        keys.Should().HaveCountGreaterThan(400, "reflection haqiqiy Strings klassini ko'ryapti");
+        referenced.Should().Contain("NavPayroll", "manba skaneri ishlayapti");
+
+        bool UsedInside(string key)
+        {
+            var all = Regex.Matches(self, $@"\b{key}\b").Count;
+            var declarations = Regex.Matches(self, $@"(static|const)\s[^=;(\n]*\b{key}\s*(=>|\(|=)").Count;
+            return all > declarations;
+        }
+        keys.Where(k => !referenced.Contains(k) && !UsedInside(k))
+            .Should().BeEmpty("ishlatilmagan matn Strings.cs dan o'chiriladi (3 tili bilan birga)");
     }
 
     [Theory]

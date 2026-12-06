@@ -52,8 +52,11 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Dasturchi uchun: <c>--snapshot &lt;papka&gt; [--lang …] [--theme …]</c> — ekranlarni PNG ga chizadi va chiqadi.
-    /// Ma'lumotli snapshot — <c>tools/Oylik.DemoServer</c> orqali (in-process server, sintetik ma'lumot).
+    /// Dasturchi uchun: <c>--snapshot &lt;papka&gt; [--lang uz-Latn|uz-Cyrl|ru] [--theme light|dark]</c> — ekranlarni PNG ga chizadi
+    /// va chiqadi. server.json yo'q — o'rnatish ekrani (<c>--server &lt;url&gt;</c> bilan «Tekshirish» natijasi); bor — kirish va
+    /// ish ekranlari (<c>--login &lt;login&gt;</c>, parol <c>OYLIK_SNAPSHOT_PASSWORD</c> da). Ma'lumotli snapshot —
+    /// <c>tools/Oylik.DemoServer</c> (in-process server, sintetik ma'lumot); eski <c>--seed</c>/<c>--switch-*</c> →
+    /// <see cref="DesktopArgs.Retired"/>.
     /// </summary>
     private static string? SnapshotArgs(string[]? args) => ArgValue(args, "--snapshot");
 

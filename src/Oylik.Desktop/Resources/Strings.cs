@@ -93,7 +93,6 @@ public static partial class Strings
     public static string ReopenPeriod => L("Qayta ochish", "Открыть заново");
     public static string Open => L("Ochiq", "Открыт");
     public static string Search => L("Qidirish (Ctrl+F)", "Поиск (Ctrl+F)");
-    public static string NewEmployee => L("+ Yangi xodim  (Ctrl+N)", "+ Новый сотрудник  (Ctrl+N)");
     public static string KeyboardHint => L(
         "Enter — pastga · Tab — o'ngga · Esc — bekor · F2 — tahrir/avanslar · Delete — oydan olib tashlash",
         "Enter — вниз · Tab — вправо · Esc — отмена · F2 — правка/авансы · Delete — убрать из месяца");
@@ -101,7 +100,6 @@ public static partial class Strings
         "Hali oy yo'q. Yangi oy oching yoki Excel'dan import qiling.",
         "Месяцев пока нет. Откройте новый месяц или импортируйте из Excel.");
     public static string DebtBadge => L("qarz", "долг");
-    public static string ManualDailyTip => L("Kunlik qo'lda kiritilgan", "Дневная ставка введена вручную");
     public static string Employees => L("Xodimlar", "Сотрудники");
     public static string DaysSum => L("Kun Σ", "Дни Σ");
     public static string TotalSum => L("Jami", "Начислено");
@@ -114,10 +112,6 @@ public static partial class Strings
     public static string AdvancesTip => L("Avanslar — bosing (yoki F2)", "Авансы — нажмите (или F2)");
 
     public static string ClosedAt(DateTimeOffset at) => F($"Yopilgan: {at.ToLocalTime():dd.MM.yyyy HH:mm}", $"Закрыт: {at.ToLocalTime():dd.MM.yyyy HH:mm}");
-    public static string SavedAt(DateTimeOffset at) => F($"Saqlandi {at:HH:mm:ss}", $"Сохранено {at:HH:mm:ss}");
-    public static string BackupAt(DateTimeOffset? at) => at is null
-        ? L("Backup: yo'q", "Резервная копия: нет")
-        : F($"Backup: {at.Value.ToLocalTime():dd.MM HH:mm}", $"Резервная копия: {at.Value.ToLocalTime():dd.MM HH:mm}");
     public static string Exported(string file) => F($"Eksport: {file}", $"Экспорт: {file}");
     public static string ExportFailed(string error) => F(
         $"Faylni yozib bo'lmadi (Excel'da ochiq emasmi?): {error}",
@@ -128,13 +122,6 @@ public static partial class Strings
     public static string No => L("Yo'q", "Нет");
     public static string Cancel => L("Bekor qilish", "Отмена");
     public const string Ok = "OK";
-    public static string ConfirmClose(string month, int debtors) =>
-        F($"{month} yopilsinmi?\n\nYopishdan oldin backup olinadi. Oy faqat o'qish uchun bo'ladi.",
-          $"Закрыть {month}?\n\nПеред закрытием создаётся резервная копия. Месяц станет доступен только для чтения.") +
-        (debtors > 0
-            ? F($"\nQoldig'i manfiy {debtors} ta xodimga keyingi oyda «qarz» avansi yoziladi.",
-                $"\nСотрудникам с отрицательным остатком ({debtors}) в следующем месяце будет записан аванс «долг».")
-            : "");
     /// <summary>R8 tasdig'i. <paramref name="laterMonths"/> — zanjirdagi keyingi yopiq oylar ("Oktabr, Noyabr"), bo'sh bo'lsa — faqat shu oy.</summary>
     public static string ConfirmReopen(string month, string laterMonths = "") => string.IsNullOrEmpty(laterMonths)
         ? F($"{month} qayta ochilsinmi?\n\nKeyingi oyga o'tgan «qarz» yozuvlari olib tashlanadi. Qayta yopilganda yangidan hisoblanadi.",
@@ -179,20 +166,9 @@ public static partial class Strings
     // Yangi xodim
     public static string NewEmployeeTitle => L("Yangi xodim", "Новый сотрудник");
     public static string FieldName => L("Ism", "Имя");
-    public static string FieldNote => L("Izoh / bo'lim", "Примечание / отдел");
     public static string FieldSalary => L("Oklad", "Оклад");
     public static string FieldDaily => L("Kunlik", "Ставка в день");
-    public static string FieldDailyHint => L("bo'sh — Oklad ÷ 30", "пусто — Оклад ÷ 30");
-    public static string Add => L("Qo'shish", "Добавить");
-    public static string SalaryPreview(string salary, string daily) => F($"→ {salary} · kunlik {daily}", $"→ {salary} · в день {daily}");
-    public static string DailyPreviewManual(string daily) => F($"→ {daily} (qo'lda)", $"→ {daily} (вручную)");
-    public static string EnterName => L("Ismni kiriting", "Введите имя");
     public static string NameRequired => L("Ism bo'sh bo'lmasligi kerak", "Имя не может быть пустым");
-    public static string SalaryInvalid => F($"Oklad: {InvalidNumber}", $"Оклад: {InvalidNumber}");
-    public static string DailyInvalid => F($"Kunlik: {InvalidNumber}", $"Ставка в день: {InvalidNumber}");
-    public static string ConfirmLinkExisting(string name) => F(
-        $"«{name}» ismli xodim allaqachon bor. Mavjud xodimni shu oyga qo'shaymi?\n\n«Yo'q» — yangi xodim yaratiladi.",
-        $"Сотрудник «{name}» уже есть. Добавить существующего сотрудника в этот месяц?\n\n«Нет» — будет создан новый сотрудник.");
 
     // Xodimlar ekrani
     public static string FilterActive => L("Faol", "Активные");
@@ -214,9 +190,6 @@ public static partial class Strings
     public static string ColClosedAt => L("Yopilgan sana", "Дата закрытия");
     public static string Closed => L("Yopilgan", "Закрыт");
     public static string OpenPeriod => L("Ochish", "Открыть");
-    public static string PeriodsHint => L(
-        "Oy yopilganda: avtomatik backup olinadi, qoldig'i manfiy xodimlarga keyingi oyda «qarz» avansi yoziladi, oy faqat o'qish uchun bo'ladi. Qayta ochish — istalgan yopiq oy: undan keyingi yopiq oylar ham birga ochiladi, keyingi oylarga o'tgan «qarz» yozuvlari olib tashlanadi va qayta yopilganda yangidan hisoblanadi. Yangi oy — faqat barcha oylar yopiq bo'lsa.",
-        "При закрытии месяца: создаётся резервная копия, сотрудникам с отрицательным остатком в следующем месяце записывается аванс «долг», месяц становится доступен только для чтения. Открыть заново можно любой закрытый месяц: следующие за ним закрытые месяцы открываются вместе с ним, перенесённые в следующие месяцы записи «долга» удаляются и при повторном закрытии рассчитываются заново. Новый месяц — только если все месяцы закрыты.");
 
     // Import
     public static string ImportTitle => L("Excel'dan import", "Импорт из Excel");
@@ -225,9 +198,7 @@ public static partial class Strings
     public static string ModeLabel => L("Rejim", "Режим");
     public static string ModeEmployees => L("Faqat xodimlar — ro'yxatni to'ldirish", "Только сотрудники — заполнить список");
     public static string ModePeriod => L("Oy sifatida — qatorlar bilan", "Как месяц — со строками");
-    public static string LinkDuplicates => L("Bir xil ismli xodim bo'lsa — mavjudiga bog'lash", "Если есть сотрудник с таким же именем — связать с существующим");
     public static string Import => L("Import", "Импорт");
-    public static string ImportBackupNote => L("Import oldidan backup olinadi.", "Перед импортом создаётся резервная копия.");
     public static string ImportWarnings => L("Ogohlantirishlar", "Предупреждения");
     public static string ColRow => L("Qator", "Строка");
     public static string ImportButton(string? month, int count) => month is null
@@ -236,9 +207,6 @@ public static partial class Strings
     public static string ImportSummary(int found, int created, int existing, int skipped) => F(
         $"Topildi: {found} · Yangi: {created} · Mavjudga mos: {existing} · O'tkazildi (ism bo'sh): {skipped}",
         $"Найдено: {found} · Новых: {created} · Совпадают с существующими: {existing} · Пропущено (пустое имя): {skipped}");
-    public static string ImportDone(int created, int linked, int lines) => F(
-        $"Import tugadi: {created} ta yangi xodim, {linked} ta mavjudga bog'landi, {lines} ta qator.",
-        $"Импорт завершён: новых сотрудников — {created}, связано с существующими — {linked}, строк — {lines}.");
     public static string ImportBothEmpty(int count) => F(
         $"{count} xodim — Оклад va Сумма bo'sh → 0 (keyin to'ldiriladi)",
         $"Сотрудников: {count} — Оклад и Сумма пустые → 0 (заполните позже)");
@@ -287,16 +255,6 @@ public static partial class Strings
         "Diqqat: o'zgartirish faqat keyin hisoblanadigan avtomatik kunlik summalarga ta'sir qiladi.",
         "Внимание: изменение влияет только на автоматические дневные ставки, рассчитанные после него.");
     public static string ShortInput => L("Qisqa kiritish (6 → 6 000 000, 200 → 200 000)", "Краткий ввод (6 → 6 000 000, 200 → 200 000)");
-    public static string BackupSection => L("Backup", "Резервные копии");
-    public static string BackupFolder => L("Qo'shimcha backup papkasi (masalan, Google Drive)", "Дополнительная папка для копий (например, Google Drive)");
-    public static string Browse => L("Tanlash…", "Выбрать…");
-    public static string BackupNow => L("Hozir backup olish", "Создать копию сейчас");
-    public static string BackupDone(string path) => F($"Backup olindi:\n{path}", $"Резервная копия создана:\n{path}");
-    public static string BackupFailed(string error) => F($"Backup xatosi: {error}", $"Ошибка резервного копирования: {error}");
-    public static string OpenDataFolder => L("Ma'lumotlar papkasini ochish", "Открыть папку данных");
-    public static string DatabaseOpenFailed(string error, string path) => F(
-        $"Ma'lumotlar bazasini ochib bo'lmadi:\n{error}\n\n{path}",
-        $"Не удалось открыть базу данных:\n{error}\n\n{path}");
 
     public static string AppearanceSection => L("Ko'rinish", "Оформление");
     public static string ThemeLabel => L("Mavzu", "Тема");
@@ -312,34 +270,14 @@ public static partial class Strings
     public static string ThemeToLight => L("Yorug' mavzuga o'tish", "Переключить на светлую тему");
 
     public static string InstallationId => L("Kompyuter ID", "ID компьютера");
-    public static string ServerSection => L("Server va telefon", "Сервер и телефон");
     public static string LocalServerUrl => L("Lokal manzil (Wi-Fi/LAN)", "Локальный адрес (Wi-Fi/LAN)");
     public static string GlobalServerUrl => L("Global manzil (domen)", "Глобальный адрес (домен)");
-    public static string ServerAddressesHint => L(
-        "Ikkalasi bitta server (bitta kalit). Avval lokal manzil tekshiriladi (2 s), javob bo'lmasa — internet orqali; har 5 daqiqada lokal qayta tekshiriladi. Manzil o'zgarsa qayta ro'yxatdan o'tish shart emas.",
-        "Оба адреса — один сервер (один ключ). Сначала проверяется локальный адрес (2 с), если он не отвечает — через интернет; каждые 5 минут локальный проверяется снова. При смене адреса повторная регистрация не нужна.");
     public static string ServerUrlRequired => L("Kamida bitta manzilni kiriting — lokal yoki global.", "Укажите хотя бы один адрес — локальный или глобальный.");
     public static string RegistrationKey => L("Ro'yxatdan o'tish kaliti", "Ключ регистрации");
-    public static string RegistrationKeyHint => L("faqat birinchi ulanishda", "только при первом подключении");
-    public static string ConnectServer => L("Serverga ulash", "Подключить к серверу");
-    public static string SyncNow => L("Hozir sinxronlash", "Синхронизировать сейчас");
-    public static string DisconnectServer => L("Ulanishni o'chirish", "Отключить");
     // B2.7: v2 ga o'tish
-    public static string SwitchToV2 => L("Yangi rejimga o'tish", "Перейти в новый режим");
-    public static string SwitchToV2Tip => L(
-        "Ma'lumot faqat serverda saqlanadi, bu kompyuter — yupqa klient. Lokal baza zaxiraga ko'chiriladi.",
-        "Данные хранятся только на сервере, этот компьютер — тонкий клиент. Локальная база переносится в резервную папку.");
-    public static string ConfirmSwitchToV2 => L(
-        "Yangi rejimda dastur faqat server bilan ishlaydi; bu kompyuterdagi baza zaxira papkasiga ko'chiriladi va ochilmaydi.\n\n" +
-        "Eski baza serverga ko'chirilganiga (serverda eski bazadan ko'chirish bajarilganiga) ishonch hosil qiling — aks holda bu yerdagi o'zgarishlar serverda bo'lmaydi.\n\nDavom etilsinmi?",
-        "В новом режиме программа работает только с сервером; база на этом компьютере переносится в резервную папку и больше не открывается.\n\n" +
-        "Убедитесь, что старая база перенесена на сервер (выполнен перенос старой базы), — иначе изменения отсюда на сервере не появятся.\n\nПродолжить?");
     public static string V2NotSupported => L(
         "Server yangi rejimni qo'llamaydi — avval serverni yangilang.",
         "Сервер не поддерживает новый режим — сначала обновите сервер.");
-    public static string SwitchToV2Failed(string error) => F(
-        $"Bazani ko'chirib bo'lmadi — eski rejim davom etadi: {error}",
-        $"Не удалось перенести базу — остаётся старый режим: {error}");
 
     // B2.7: yangi o'rnatish (birinchi ekran)
     public static string SetupTitle => L("Serverga ulanish", "Подключение к серверу");
@@ -378,9 +316,6 @@ public static partial class Strings
     public static string SetupCopy => L("Nusxalash", "Копировать");
     public static string SetupContinue => L("Yozib oldim — davom etish", "Записал — продолжить");
 
-    public static string ConfirmDisconnectServer => L(
-        "Server bilan ulanish o'chirilsinmi?\n\nLokal davomat ma'lumotlari saqlanib qoladi. Qayta ulash uchun ro'yxatdan o'tish kaliti kerak bo'ladi.",
-        "Отключиться от сервера?\n\nЛокальные данные посещаемости сохранятся. Для повторного подключения понадобится ключ регистрации.");
     public static string ServerUrlInvalid => L(
         "Server URL noto'g'ri (masalan: https://oylik.example.uz yoki http://192.168.1.10:5000).",
         "Неверный URL сервера (например: https://oylik.example.uz или http://192.168.1.10:5000).");
@@ -391,62 +326,25 @@ public static partial class Strings
     public static string InstallationAlreadyRegistered => L(
         "Bu kompyuter serverda allaqachon ro'yxatdan o'tgan — API kalit yo'qolgan bo'lsa server administratoriga murojaat qiling.",
         "Этот компьютер уже зарегистрирован на сервере — если API-ключ утерян, обратитесь к администратору сервера.");
-    public static string ServerConnected => L("Serverga ulandi.", "Подключено к серверу.");
     public static string ServerUnreachable(string error) => F($"Serverga ulanib bo'lmadi: {error}", $"Не удалось подключиться к серверу: {error}");
-    public static string ServerNotConfigured => L("Server: sozlanmagan", "Сервер: не настроен");
 
     // ---------- 6.1: server kimligi, manzilni o'zi topish ----------
     public static string ServerAddressesDiffer => L(
         "Lokal va global manzil boshqa-boshqa serverga tegishli — saqlanmadi.",
         "Локальный и глобальный адреса принадлежат разным серверам — не сохранено.");
-    public static string ConfirmSwitchServer => L(
-        "Bu manzil boshqa serverga tegishli.\n\nShu serverga o'tilsinmi? Ulanish kaliti bekor bo'ladi — qaytadan ro'yxatdan o'tish/ulanish kerak.",
-        "Этот адрес принадлежит другому серверу.\n\nПерейти на этот сервер? Ключ подключения будет сброшен — нужно заново зарегистрироваться/подключиться.");
-    public static string ServerSwitchCancelled => L(
-        "Saqlanmadi: manzil boshqa serverga tegishli.", "Не сохранено: адрес принадлежит другому серверу.");
-    public static string ServerSwitched => L(
-        "Boshqa serverga o'tildi — ulanmagan. Ro'yxatdan o'tish kalitini kiriting yoki mavjud o'rnatmaga ulaning.",
-        "Выполнен переход на другой сервер — не подключено. Введите ключ регистрации или подключитесь к существующей установке.");
     public static string ServerAddressForeign(string url) =>
         F($"Manzil boshqa serverga tegishli: {url} — Sozlamalarda tekshiring.", $"Адрес принадлежит другому серверу: {url} — проверьте в настройках.");
-    public static string LocalServerFound(string url) => F($"Lokal manzil topildi va saqlandi: {url}", $"Локальный адрес найден и сохранён: {url}");
 
     // ---------- Ko'p-zavod: ulanish (Bosqich 3) ----------
-    public static string JoinSection => L("Boshqa zavod", "Другой завод");
-    public static string JoinHint => L(
-        "Ikkinchi zavod kompyuterini shu o'rnatmaga ulash: «Ulanish kodi yaratish»ni bosing va u yerda server manzili, yuqoridagi Kompyuter ID va kodni kiriting. Har kompyuter o'z kalitini oladi; xodimlar va davomat umumiy bo'ladi.",
-        "Подключение компьютера второго завода к этой установке: нажмите «Создать код подключения» и введите там адрес сервера, ID компьютера (выше) и код. Каждый компьютер получает свой ключ; сотрудники и посещаемость общие.");
     public static string CreateJoinCode => L("Ulanish kodi yaratish", "Создать код подключения");
-    public static string JoinCodeCreated(string code, DateTimeOffset until) => F(
-        $"Ulanish kodi: {code} — {until:HH:mm} gacha, bir martalik.",
-        $"Код подключения: {code} — до {until:HH:mm}, одноразовый.");
-    public static string JoinExistingTitle => L("Mavjud o'rnatmaga ulanish (2-zavod)", "Подключиться к существующей установке (2-й завод)");
-    public static string JoinExistingHint => L(
-        "Yuqorida server manzilini kiriting (ro'yxatdan o'tish kaliti kerak emas), keyin asosiy kompyuter ID va ulanish kodini.",
-        "Укажите выше адрес сервера (ключ регистрации не нужен), затем ID основного компьютера и код подключения.");
-    public static string RestoreInstallationIdLabel => L("Mavjud o'rnatma ID (tiklash)", "ID существующей установки (восстановление)");
-    public static string RestoreInstallationIdHint => L(
-        "Baza yo'qolgan bo'lsa: serverdagi o'rnatma ID'si — xodimlar va davomat serverdan tortib olinadi. Odatda bo'sh qoldiriladi.",
-        "Если база утеряна: ID установки на сервере — сотрудники и посещаемость будут загружены с сервера. Обычно оставляют пустым.");
-    public static string RestoreInstallationIdInvalid => L("O'rnatma ID noto'g'ri.", "Неверный ID установки.");
-    public static string ConfirmRestoreInstallation(Guid installationId) => F(
-        $"Bu kompyuter {installationId} o'rnatmasiga ulanadi. Serverdagi xodimlar va davomat tortib olinadi.\n\nDavom etilsinmi?",
-        $"Этот компьютер будет подключён к установке {installationId}. Сотрудники и посещаемость будут загружены с сервера.\n\nПродолжить?");
     public static string JoinInstallationIdLabel => L("Asosiy kompyuter ID", "ID основного компьютера");
     public static string JoinCodeLabel => L("Ulanish kodi", "Код подключения");
-    public static string JoinButton => L("Ulanish", "Подключиться");
     public static string JoinInstallationIdInvalid => L("Asosiy kompyuter ID noto'g'ri.", "Неверный ID основного компьютера.");
     public static string JoinCodeRequired => L("Ulanish kodini kiriting.", "Введите код подключения.");
     public static string JoinCodeWrong => L("Kod yoki kompyuter ID noto'g'ri.", "Неверный код или ID компьютера.");
     public static string JoinCodeUsed => L("Bu kod allaqachon ishlatilgan — yangisini yarating.", "Этот код уже использован — создайте новый.");
     public static string JoinCodeExpired => L("Kod muddati o'tgan — yangisini yarating.", "Срок действия кода истёк — создайте новый.");
     public static string JoinTooManyAttempts => L("Urinishlar ko'p — bir daqiqadan keyin qayta urining.", "Слишком много попыток — повторите через минуту.");
-    public static string JoinedInstallation(int tabelBase) => F(
-        $"Ulandi. Bu kompyuterda yangi xodimlar tabel raqami {tabelBase} dan boshlanadi.",
-        $"Подключено. Табельные номера новых сотрудников на этом компьютере начнутся с {tabelBase}.");
-    public static string ConfirmJoinWithEmployees(int count) => F(
-        $"Bu kompyuterda {count} ta xodim bor. Ularning tabel raqamlari asosiy zavod xodimlariniki bilan bir xil bo'lishi mumkin — shunday raqamli voqealar terminaldan o'qilmaydi.\n\nUlanish odatda yangi o'rnatmada qilinadi. Davom etilsinmi?",
-        $"На этом компьютере {count} сотрудник(ов). Их табельные номера могут совпасть с номерами основного завода — события с такими номерами не будут считаны с терминала.\n\nОбычно подключают новую установку. Продолжить?");
 
     // ---------- Rollar va kirish (Bosqich 1) ----------
     public static string RoleName(UserRole role) => role switch
@@ -458,128 +356,19 @@ public static partial class Strings
         _ => role.ToString(),
     };
     public static string LoginTitle => L("Kirish", "Вход");
-    public static string LoginHint => L("Rolingizni tanlang va PIN kiriting.", "Выберите роль и введите PIN.");
-    public static string LoginRole => L("Rol", "Роль");
-    public static string LoginPin => L("PIN", "PIN");
     public static string LoginButton => L("Kirish", "Войти");
-    public static string LoginWrongPin => L("PIN noto'g'ri.", "Неверный PIN.");
-    public static string LoginLockedOut(int seconds) => F(
-        $"Juda ko'p urinish. {seconds} soniyadan keyin qayta urinib ko'ring.",
-        $"Слишком много попыток. Повторите через {seconds} с.");
-    public static string SwitchRole => L("Rolni almashtirish", "Сменить роль");
     public static string NoPermission => L("Bu amal uchun ruxsat yo'q (joriy rol).", "Нет прав на это действие (текущая роль).");
-    public static string RolesSection => L("Rollar", "Роли");
-    public static string RolesHint => L(
-        "Har rol uchun PIN (4–8 raqam). Admin PINi o'rnatilmaguncha dastur kirish so'ramaydi va Admin sifatida ochiladi. PIN o'rnatilmagan rol bilan kirib bo'lmaydi.",
-        "PIN для каждой роли (4–8 цифр). Пока PIN администратора не задан, программа не запрашивает вход и открывается как администратор. Под ролью без PIN войти нельзя.");
-    public static string PinIsSet => L("PIN o'rnatilgan", "PIN задан");
-    public static string PinNotSet => L("PIN yo'q", "PIN не задан");
-    public static string PinNew => L("Yangi PIN", "Новый PIN");
-    public static string SetPin => L("O'rnatish", "Задать");
-    public static string ClearPin => L("Tiklash", "Сбросить");
-    public static string PinInvalid => L("PIN 4–8 ta raqamdan iborat bo'lishi kerak.", "PIN должен состоять из 4–8 цифр.");
-    public static string PinSaved(UserRole role) => F($"{RoleName(role)}: PIN saqlandi.", $"{RoleName(role)}: PIN сохранён.");
-    public static string PinCleared(UserRole role) => F($"{RoleName(role)}: PIN olib tashlandi.", $"{RoleName(role)}: PIN сброшен.");
-    public static string ClearAdminPinConfirm => L(
-        "Admin PINi olib tashlansa, dastur kirish so'ramaydi (hamma Admin sifatida ochadi). Davom etilsinmi?",
-        "Если сбросить PIN администратора, программа перестанет запрашивать вход (все откроют её как администратор). Продолжить?");
-    public static string CurrentRoleLabel(UserRole role) => F($"Rol: {RoleName(role)}", $"Роль: {RoleName(role)}");
 
     // ---------- Yuz terminali (2.3) ----------
     // Agent «Sozlamalar…» oynasi matnlari — src/Oylik.Agent/Resources/AgentStrings.cs (Bosqich 8 §6a); bu yerda faqat desktop ishlatadiganlar.
-    public static string FaceTerminal => L("Yuz terminali", "Терминал распознавания лиц");
-    public static string TerminalSection => L("Face ID terminal", "Терминал Face ID");
-    public static string TerminalHint => L(
-        "Terminal bilan fon agenti ishlaydi (o'sha kompyuterda, terminal tarmog'ida). Bu yerda — holati va buyruqlar server orqali.",
-        "С терминалом работает фоновый агент (на том компьютере, в сети терминала). Здесь — его состояние и команды через сервер.");
-    public static string TerminalRequireConfirmLabel => L(
-        "Ekranda «Kelish/Ketish»ni xodim tanlasin (aks holda 1-tanish Kelish, keyingisi Ketish)",
-        "Сотрудник сам выбирает «Приход/Уход» на экране (иначе 1-е распознавание — Приход, следующее — Уход)");
-    public static string TerminalEnrollFace => L(
-        "Yuz qo'shish (terminalda olish yoki rasm yuklash)", "Добавить лицо (снять на терминале или загрузить фото)");
-    public static string TerminalFaceHas => L("Yuz qo'yilgan — almashtirish uchun bosing", "Лицо добавлено — нажмите, чтобы заменить");
-    public static string TerminalFaceTitle => L("Yuz qo'shish", "Добавить лицо");
-    public static string TerminalFacePrompt(string name) => F(
-        $"{name} uchun yuzni qanday qo'shamiz?", $"Как добавить лицо для {name}?");
-    public static string TerminalFaceCapture => L("Terminalda olish", "Снять на терминале");
     public static string TerminalFaceUpload => L("Rasm yuklash", "Загрузить фото");
-    public static string TerminalFaceLookAtCamera => L(
-        "Xodim terminal oldiga kelib, kameraga to'g'ri qarab tursin — shundan keyin «Ha» ni bosing. "
-        + "Yuz olinguncha (~30 soniya) qarab tursin. (Terminalda Kelish/Ketish turgani xalaqit bermaydi.)",
-        "Пусть сотрудник встанет перед терминалом и смотрит прямо в камеру — затем нажмите «Да». "
-        + "Пусть смотрит, пока лицо не снимется (~30 секунд). (Приход/Уход на экране не мешает.)");
-    public static string TerminalFaceUploaded => L("Yuz terminalga yuklandi.", "Лицо загружено в терминал.");
     public static string TerminalFacePickImage => L("Yuz surati (JPEG)", "Фото лица (JPEG)");
 
     // Bosqich 5 (zanjir): terminal — agent orqali, desktop serverga buyruq beradi
-    public static string TerminalSummary(int total, int online) => total == 0
-        ? L("Terminal: agent yo'q", "Терминал: агента нет")
-        : total == 1
-            ? (online == 1 ? L("Terminal: ulangan", "Терминал: подключён") : L("Terminal: aloqa yo'q", "Терминал: нет связи"))
-            : F($"Terminallar: {online}/{total} ulangan", $"Терминалы: подключено {online}/{total}");
-    public static string TerminalNone => L(
-        "Hali hech bir agent terminal holatini yozmagan. Terminal yonidagi kompyuterga agentni o'rnating va unda «Sozlamalar…» oynasiga ulanish kodini kiriting.",
-        "Ни один агент ещё не сообщил состояние терминала. Установите агент на компьютер рядом с терминалом и введите в нём код подключения («Настройки…»).");
-    public static string TerminalNoServer => L("Avval serverga ulaning (Sozlamalar → Server).", "Сначала подключитесь к серверу (Настройки → Сервер).");
     public static string TerminalOnline => L("ulangan", "подключён");
     public static string TerminalOffline => L("aloqa yo'q", "нет связи");
     public static string TerminalUsers(int users, int faces) =>
         F($"Xodimlar: {users} · yuzi bor: {faces}", $"Сотрудников: {users} · с лицом: {faces}");
-    public static string TerminalReported(DateTimeOffset at) => F($"Holat: {at:dd.MM HH:mm}", $"Состояние: {at:dd.MM HH:mm}");
-    public static string TerminalChooseTitle => L("Qaysi terminal?", "Какой терминал?");
-    public static string TerminalChoosePrompt => L("Buyruq qaysi terminalga yuborilsin?", "На какой терминал отправить команду?");
-    public static string TerminalAllTerminals => L("Hammasiga", "На все");
-    public static string TerminalPushAll => L("Xodimlarni terminalga yozish", "Записать сотрудников в терминал");
-    public static string TerminalPushAllHint => L(
-        "Hamma xodim (ID+ism) va serverdagi yuz rasmlari terminalga qayta yoziladi — terminal almashganda.",
-        "Все сотрудники (ID+имя) и фото лиц с сервера заново записываются в терминал — при замене терминала.");
-    public static string TerminalApplyMode => L("Rejimni qo'llash", "Применить режим");
-    public static string TerminalRefresh => L("Yangilash", "Обновить");
-    public static string TerminalWipe => L("Terminaldan hammasini o'chirish", "Удалить всех из терминала");
-    public static string TerminalWipeConfirm => L(
-        "Terminaldagi BARCHA xodim va yuzlar o'chiriladi (dasturdagi xodimlar qoladi). Davom etilsinmi?",
-        "Из терминала будут удалены ВСЕ сотрудники и лица (в программе они останутся). Продолжить?");
-    public static string TerminalCommandSent => L("Buyruq yuborildi — agent bajaradi.", "Команда отправлена — агент выполнит.");
-    public static string TerminalCommandFailed => L("Terminal buyruqni bajarmadi.", "Терминал не выполнил команду.");
-    public static string TerminalCommandTimeout => L(
-        "Agent javob bermadi (vaqt tugadi). Agent ishlayotganini va terminal tarmoqda ekanini tekshiring.",
-        "Агент не ответил (время вышло). Проверьте, что агент работает и терминал в сети.");
-    public static string TerminalFaceWaiting => L("Terminal yuzni olmoqda…", "Терминал снимает лицо…");
-    public static string TerminalFaceCaptured(string name) => F($"{name}: olingan yuz", $"{name}: снятое лицо");
-    public static string TerminalRecentCommands => L("Oxirgi buyruqlar", "Последние команды");
-    public static string TerminalCommandName(Oylik.Contracts.TerminalCommandType type) => type switch
-    {
-        Oylik.Contracts.TerminalCommandType.CaptureFace => L("Yuz olish", "Снять лицо"),
-        Oylik.Contracts.TerminalCommandType.UploadFace => L("Yuz yuklash", "Загрузить лицо"),
-        Oylik.Contracts.TerminalCommandType.DeleteUser => L("Xodimni o'chirish", "Удалить сотрудника"),
-        Oylik.Contracts.TerminalCommandType.PushAll => L("Hammasini yozish", "Записать всех"),
-        Oylik.Contracts.TerminalCommandType.SetMode => L("Rejim", "Режим"),
-        Oylik.Contracts.TerminalCommandType.WipeUsers => L("Hammasini o'chirish", "Удалить всех"),
-        _ => type.ToString(),
-    };
-    public static string TerminalCommandStatusName(Oylik.Contracts.TerminalCommandStatus status) => status switch
-    {
-        Oylik.Contracts.TerminalCommandStatus.Pending => L("navbatda", "в очереди"),
-        Oylik.Contracts.TerminalCommandStatus.Running => L("bajarilmoqda", "выполняется"),
-        Oylik.Contracts.TerminalCommandStatus.Done => L("bajarildi", "выполнено"),
-        _ => L("xato", "ошибка"),
-    };
-
-    // Bosqich 4: real-time (SignalR) va polling sozlamalari
-    public static string RealtimeSection => L("Sinxronlash tezligi", "Скорость синхронизации");
-    public static string RealtimeEnabledLabel => L("Tezkor aloqa (o'zgarishlar darhol keladi)", "Мгновенная связь (изменения приходят сразу)");
-    public static string PollingEnabledLabel => L("Zaxira davriy tekshiruv", "Резервная периодическая проверка");
-    public static string PollingIntervalLabel => L("Tekshiruv oralig'i, soniya", "Интервал проверки, секунд");
-    public static string PollingOnlyWhenDisconnectedLabel => L("Faqat tezkor aloqa uzilganda tekshirish", "Проверять только при обрыве мгновенной связи");
-    public static string PollingIntervalRange(int min, int max) =>
-        F($"{min}–{max} soniya. Tezkor aloqa ulangan paytda ham har 5 daqiqada bir nazorat tekshiruvi bo'ladi.",
-          $"{min}–{max} секунд. Даже при мгновенной связи каждые 5 минут выполняется контрольная проверка.");
-    // Bosqich 4 #5: kalit boshqa Windows foydalanuvchisi uchun shifrlangan (DPAPI) — ro'yxat formasi o'rniga aniq xabar
-    public static string ApiKeyForeignUser =>
-        L("Server kaliti kompyuterning boshqa foydalanuvchisi uchun saqlangan. Dasturni sozlagan foydalanuvchi nomidan oching yoki serverdan uzib, qayta ulang.",
-          "Ключ сервера сохранён для другого пользователя компьютера. Откройте программу от имени пользователя, который её настроил, или отключитесь от сервера и подключитесь заново.");
-    public static string SaveServerAddresses => L("Manzillarni saqlash", "Сохранить адреса");
-
 
     // B2.8: v2 Sozlamalar — ulanish kodi
     public static string JoinCodeSectionV2 => L("Ulanish kodi (agent, boshqa kompyuter)", "Код подключения (агент, другой компьютер)");
@@ -631,8 +420,6 @@ public static partial class Strings
     public static string ColAttendedDays => L("Kelgan", "Явки");
     public static string ColAttendedDaysSub => L("kun", "дн.");
     public static string ColTotalHours => L("Σ soat", "Σ часов");
-    public static string ColDayEquivalent => L("Kun ekv.", "Экв. дней");
-    public static string ColDayEquivalentDivisor(int hoursPerDay) => $"÷ {hoursPerDay}";
     public static string LegendFull => L("≥ 8 s", "≥ 8 ч");
     public static string LegendPartial => L("4–8 s", "4–8 ч");
     public static string LegendShort => L("< 4 s", "< 4 ч");
@@ -647,11 +434,6 @@ public static partial class Strings
     public static string LegendDoneAtLeast(int percent) => $"≥ {percent}%";
     public static string LegendDoneBelow(int percent) => $"< {percent}%";
     public static string LegendOff => L("dam kuni", "выходной");
-    public static string ColPlanPercent => L("reja %", "план %");
-    /// <summary>`141:33 / 384:00 · 37%` — ishlangan / reja (H12).</summary>
-    public static string PlanActual(int worked, int planned) => planned > 0
-        ? $"{HoursMinutes(worked)} / {HoursMinutes(planned)} · {Math.Round(100m * worked / planned, 0, MidpointRounding.AwayFromZero):0}%"
-        : HoursMinutes(worked);
     public static string SearchEmployee => L("Qidirish", "Поиск");
     public static string NoAttendance => L(
         "Bu oyda davomat voqealari yo'q. Telefon bog'langach Keldi/Ketdi shu yerda ko'rinadi (Sozlamalar → Server va telefon).",
@@ -681,7 +463,6 @@ public static partial class Strings
 
     public static string EventIn => L("Keldi", "Пришёл");
     public static string EventOut => L("Ketdi", "Ушёл");
-    public static string EventType(AttendanceEventType type) => type == AttendanceEventType.In ? EventIn : EventOut;
     public static string DayDetailHint => L("Kun tafsiloti — jadvaldagi katakni bosing", "Подробности дня — нажмите на ячейку таблицы");
     public static string DayTitle(string name, DateOnly date, decimal hours) => hours > 0
         ? F($"{name} · {date:dd.MM} · {NumberText.Days(hours)} s", $"{name} · {date:dd.MM} · {NumberText.Days(hours)} ч")
@@ -697,9 +478,6 @@ public static partial class Strings
     public static string AddEvent => L("Voqea qo'shish", "Добавить отметку");
     public static string VoidEvent => L("Bekor qilish (sabab)", "Отменить (с причиной)");
     public static string VoidShort => L("Bekor qilish", "Отменить");
-    public static string FieldType => L("Tur", "Тип");
-    public static string FieldDate => L("Sana", "Дата");
-    public static string FieldTime => L("Vaqt", "Время");
     public static string VoidTitle => L("Voqeani bekor qilish", "Отмена отметки");
     public static string VoidPrompt(string what) => F(
         $"{what}\n\nVoqea o'chirilmaydi — bekor qilingan deb belgilanadi. Sabab majburiy:",
@@ -713,8 +491,6 @@ public static partial class Strings
     public static string AttendanceShort(int days, decimal hours) => F(
         $"{days} k · {NumberText.Days(Math.Round(hours, 0, MidpointRounding.AwayFromZero))} s",
         $"{days} д · {NumberText.Days(Math.Round(hours, 0, MidpointRounding.AwayFromZero))} ч");
-    public static string AttendanceChip(int days) => $"⇐ {days}";
-    public static string CopyFromAttendance => L("Ko'chirish", "Перенести");
     public static string CopyTip(int days, decimal hours) => AttendanceHint(days, hours) + F(
         $"\nBosing — Kun = {days} (Ko'chirish). Avtomatik yozilmaydi.",
         $"\nНажмите — Кун = {days} (Перенести). Автоматически не записывается.");
@@ -731,13 +507,8 @@ public static partial class Strings
     public static string ColBranch => L("Tarmoq", "Филиал");
     public static string BranchAll => L("Barchasi", "Все");
     public static string BranchUnassigned => L("Belgilanmagan", "Не указан");
-    public static string BranchFilterTip => L("Tarmoq bo'yicha filtr — jadval, xulosa, JAMI va Excel eksport", "Фильтр по филиалу — таблица, итоги, ИТОГО и экспорт в Excel");
     public static string BranchesSection => L("Tarmoqlar", "Филиалы");
-    public static string BranchesHint => L(
-        "Korxona bitta, tarmoqlar bir nechta. Xodimi bor tarmoqni o'chirib bo'lmaydi — nofaol qiling. Hisob qoidalari tarmoqqa bog'liq emas.",
-        "Организация одна, филиалов несколько. Филиал с сотрудниками удалить нельзя — сделайте его неактивным. Правила расчёта от филиала не зависят.");
     public static string AddBranch => L("+ Tarmoq qo'shish", "+ Добавить филиал");
-    public static string BranchActive => L("Faol", "Активен");
     public static string ConfirmDeleteBranch(string name) => F($"«{name}» tarmog'i o'chirilsinmi?", $"Удалить филиал «{name}»?");
 
     [GeneratedRegex(@"^(\d+)-tarmoq$")]
@@ -843,7 +614,6 @@ public static partial class Strings
     public static string OvertimeMultiplier => L("Koeffitsient × soatlik stavka", "Коэффициент × часовая ставка");
     public static string OvertimeFixed => L("Belgilangan, so'm/soat", "Фиксированно, сум/час");
     public static string OvertimeValueLabel => L("Koeffitsient yoki so'm/soat", "Коэффициент или сум/час");
-    public static string OvertimeDefault => L("Sozlamalar bo'yicha", "Как в настройках");
     public static string GreenPercent => L("Yashil — bajarilgan, % (≥)", "Зелёный — выполнено, % (≥)");
     public static string YellowPercent => L("Sariq — bajarilgan, % (≥)", "Жёлтый — выполнено, % (≥)");
 
@@ -866,17 +636,13 @@ public static partial class Strings
     public static string PayModeName(PayMode mode) => mode == PayMode.Schedule ? PayModeSchedule : PayModeDaily;
     public static string ScheduleNone => L("Jadvalsiz", "Без графика");
     public static string ScheduleChoose => L("Tanlash…", "Выбрать…");
-    public static string ScheduleCell(WorkSchedule? s, DateOnly? anchor) => s is null ? ScheduleChoose
-        : anchor is { } a ? F($"{ScheduleName(s)} · {a:dd.MM}", $"{ScheduleName(s)} · {a:dd.MM}") : ScheduleName(s);
 
     public static string AssignTitle(string name) => F($"{name} — ish jadvali", $"{name} — график работы");
     public static string FieldSchedule => L("Jadval", "График");
     public static string FieldCycleAnchor => L("Birinchi ish kuni (navbatma-navbat uchun)", "Первый рабочий день (для сменного)");
     public static string FieldEffectiveFrom => L("Shu sanadan boshlab", "Действует с");
     public static string Assign => L("Biriktirish", "Назначить");
-    public static string HistoryTitle => L("Tarix", "История");
     public static string FromDate(DateOnly date) => F($"{date:dd.MM.yyyy} dan", $"с {date:dd.MM.yyyy}");
-    public static string EmployeeOvertimeLabel => L("Ortiqcha ish (shu xodim uchun)", "Сверхурочные (для этого сотрудника)");
     public static string AssignHint => L(
         "Oy ichida jadval almashsa — har kun o'sha sanadagi jadval bilan hisoblanadi. Hisob usuli (Kunbay/Jadval) esa butun oy uchun.",
         "При смене графика в течение месяца каждый день считается по графику, действующему в этот день. Способ расчёта — на весь месяц.");
@@ -886,27 +652,21 @@ public static partial class Strings
     public static string StatusNotStarted => L("Smena boshlanmagan", "Смена не началась");
     public static string StatusLate(int minutes) => F($"Kechikmoqda · {minutes} daq", $"Опаздывает · {minutes} мин");
     public static string StatusAbsent => L("Kelmadi", "Не пришёл");
-    public static string StatusPresent => L("Keldi", "Пришёл");
     public static string StatusLateMark(int minutes) => F($"kech {minutes} daq", $"опоздание {minutes} мин");
-    public static string StatusDone(int percent) => F($"bajarildi {percent}%", $"выполнено {percent}%");
-    public static string StatusOff => L("Dam", "Выходной");
     public static string ExcusedName(ExcusedKind kind) => kind == ExcusedKind.Paid
         ? L("Sababli (to'lanadigan)", "Уважительная (оплачиваемая)")
         : L("Sababli (to'lanmaydigan)", "Уважительная (неоплачиваемая)");
     public static string ExcusedMark(ExcusedKind kind) => kind == ExcusedKind.Paid ? L("S", "У") : L("S−", "У−");
-    public static string PlanText(DateTimeOffset start, DateTimeOffset end) => F($"Reja: {start:HH:mm}–{end:HH:mm}", $"План: {start:HH:mm}–{end:HH:mm}");
     public static string PlanOff => L("Reja: dam", "План: выходной");
     public static string MinutesShort => L("daq", "мин");
     public static string LateList => L("Kechikmoqda", "Опаздывают");
     /// <summary>Bugun panelidagi tor plitka uchun qisqa nom.</summary>
     public static string LateTile => L("Kechikmoqda", "Опаздывают"); // smena boshlangan, hali kelmaganlar (BuildToday: ShiftState.Late)
-    public static string AbsentList => L("Kelmadi", "Не пришли");
     public static string MenuDayOff => L("Dam (istisno)…", "Выходной (исключение)…");
     public static string MenuOtherTime => L("Boshqa vaqt…", "Другое время…");
     public static string MenuExcusedPaid => L("Sababli — to'lanadigan…", "Уважительная — оплачиваемая…");
     public static string MenuExcusedUnpaid => L("Sababli — to'lanmaydigan…", "Уважительная — неоплачиваемая…");
     public static string MenuRemoveOverride => L("Istisnoni olib tashlash…", "Убрать исключение…");
-    public static string MenuRemoveExcused => L("Sababli belgisini olib tashlash…", "Снять отметку «уважительная»…");
     public static string NoteRequiredPrompt(string what) => F($"{what}\n\nIzoh majburiy (auditga yoziladi):", $"{what}\n\nКомментарий обязателен (записывается в журнал):");
     public static string NoteWatermark => L("Izoh (masalan: bayram, almashuv, kasallik varaqasi)", "Комментарий (например: праздник, замена, больничный)");
     public static string OtherTimeTitle => L("Boshqa vaqt", "Другое время");
@@ -915,16 +675,8 @@ public static partial class Strings
 
     // Oylik ekrani
     public static string HoursSum => L("Soat Σ", "Часы Σ");
-    public static string ScheduleRowTip(PayrollLine line, string? schedule) =>
-        F($"Jadval bo'yicha: {schedule ?? "—"}\nReja {HoursMinutes(line.PlannedMinutes)} · ishlangan {HoursMinutes(line.WorkedMinutes)}\nKechikish {HoursMinutes(line.LateMinutes)} · erta ketish {HoursMinutes(line.EarlyLeaveMinutes)}\nOrtiqcha {HoursMinutes(line.OvertimeMinutes)} ({OvertimePolicyName(line.OvertimePolicy, line.OvertimeValue)}) → {NumberText.Money(line.OvertimePay)}\nAsosiy haq {NumberText.Money(line.BasePay)} = {NumberText.Money(line.MonthlySalary)} ÷ {HoursMinutes(line.PlannedMinutes)} × {HoursMinutes(Math.Min(line.WorkedMinutes, line.PlannedMinutes))}",
-          $"По графику: {schedule ?? "—"}\nПлан {HoursMinutes(line.PlannedMinutes)} · отработано {HoursMinutes(line.WorkedMinutes)}\nОпоздания {HoursMinutes(line.LateMinutes)} · ранний уход {HoursMinutes(line.EarlyLeaveMinutes)}\nСверхурочные {HoursMinutes(line.OvertimeMinutes)} ({OvertimePolicyName(line.OvertimePolicy, line.OvertimeValue)}) → {NumberText.Money(line.OvertimePay)}\nОсновная оплата {NumberText.Money(line.BasePay)} = {NumberText.Money(line.MonthlySalary)} ÷ {HoursMinutes(line.PlannedMinutes)} × {HoursMinutes(Math.Min(line.WorkedMinutes, line.PlannedMinutes))}")
-        + (line.PlannedMinutes == 0 ? "\n" + NoPlanWarning : "");
     public static string NoPlanWarning => L("Bu oyda reja yo'q — asosiy haq 0", "В этом месяце нет плана — основная оплата 0");
     public static string HourlyRateTip(decimal rate) => F($"Soatlik stavka: {Rate(rate)} so'm", $"Часовая ставка: {Rate(rate)} сум");
-    public static string ExcelScheduleComment(PayrollLine line) =>
-        F($"Soatbay: {HoursMinutes(Math.Min(line.WorkedMinutes, line.PlannedMinutes))} × {Rate(line.HourlyRate)} so'm/soat",
-          $"Почасово: {HoursMinutes(Math.Min(line.WorkedMinutes, line.PlannedMinutes))} × {Rate(line.HourlyRate)} сум/час")
-        + (line.OvertimePay > 0 ? F($" + ortiqcha {NumberText.Money(line.OvertimePay)}", $" + сверхурочные {NumberText.Money(line.OvertimePay)}") : "");
     public static string UnconfirmedTitle => L("Tasdiqlanmagan voqealar", "Неподтверждённые отметки");
     public static string UnconfirmedMessage(int count, string month) => F(
         $"{month}: {count} ta tasdiqlanmagan voqea — oylikka ta'sir qiladi.\n\nAvval Davomat → «Tasdiqlash kerak» ro'yxatini ko'rib chiqing yoki baribir yoping.",
@@ -941,11 +693,8 @@ public static partial class Strings
     public static string PdfDraftWatermark => L("DASTLABKI", "ЧЕРНОВИК");
     public static string PdfDraft => L("Dastlabki (oy ochiq)", "Предварительный (месяц открыт)");
     public static string PdfFinal => L("Yakuniy (oy yopilgan)", "Окончательный (месяц закрыт)");
-    public static string PdfCompany => L("Korxona", "Организация");
     public static string PdfBranch => L("Tarmoq", "Филиал");
     public static string PdfEmployee => L("Xodim", "Сотрудник");
-    public static string PdfMonth => L("Oy", "Месяц");
-    public static string PdfStatus => L("Holat", "Статус");
     public static string PdfNumber => L("Hujjat №", "Документ №");
     public static string PdfGenerated => L("Tuzilgan", "Составлен");
     public static string PdfTerms => L("Shartlar", "Условия");
@@ -1025,8 +774,6 @@ public static partial class Strings
     public static string PdfColMeasure => L("Kun / soat", "Дни / часы");
     public static string PdfColAccrued => L("Hisoblangan", "Начислено");
     public static string PdfColRemainder => L("Qoldiq", "Остаток");
-    public static string PdfPage(int page, int total) => F($"{page} / {total}", $"{page} / {total}");
-    public static string PdfSheetMeasure(PayrollLine line) => line.IsSchedule ? F($"{HoursMinutes(line.WorkedMinutes)} s", $"{HoursMinutes(line.WorkedMinutes)} ч") : F($"{NumberText.Days(line.DaysWorked)} kun", $"{NumberText.Days(line.DaysWorked)} дн.");
     public static string PdfSheetMeasureV2(Contracts.V2.PaySheetRowDto row) => row.CalcMode == Contracts.V2.CalcMode.Schedule
         ? F($"{HoursMinutes(row.WorkedMinutes)} s", $"{HoursMinutes(row.WorkedMinutes)} ч")
         : F($"{NumberText.Days(row.DaysWorked)} kun", $"{NumberText.Days(row.DaysWorked)} дн.");
@@ -1051,7 +798,6 @@ public static partial class Strings
     public static string AuditChange => L("Eski → Yangi", "Было → Стало");
     public static string AuditComment => L("Izoh", "Комментарий");
     public static string AllEmployees => L("Barcha xodimlar", "Все сотрудники");
-    public static string AllPeriods => L("Barcha oylar", "Все месяцы");
 
     /// <summary>Audit jurnalidagi maydon nomi (bazadagi kalit → UI matni); noma'lum kalit — o'zi.</summary>
     public static string AuditField(string field) => field switch
@@ -1225,7 +971,6 @@ public static partial class Strings
         "Фото лица нет. Загрузите фото (JPEG/PNG; сжимается до 1 МБ).");
     public static string FaceShow => L("Ko'rish", "Показать");
     public static string FaceRemove => L("Yuzni o'chirish", "Удалить лицо");
-    public static string FaceUploaded => L("Yuz rasmi yuklandi.", "Фото лица загружено.");
     public static string ImageUnreadable => L("Rasmni o'qib bo'lmadi (JPEG yoki PNG kerak).", "Не удалось прочитать фото (нужен JPEG или PNG).");
     public static string ConfirmFaceRemove(string name) => F($"{name}: yuz rasmi o'chirilsinmi?", $"{name}: удалить фото лица?");
     public static string FaceTip(bool has) => has
@@ -1234,7 +979,6 @@ public static partial class Strings
 
     // B2.3: Davomat ekrani (server)
     public static string PlanRange(string range) => F($"Reja: {range}", $"План: {range}");
-    public static string ExcusedShort => L("Sababli kun", "Уважительный день");
     public static string CellHasManual => L("Qo'lda kiritilgan voqea bor", "Есть событие, внесённое вручную");
     public static string CellHasVoided => L("Bekor qilingan voqea bor", "Есть отменённое событие");
     public static string NoteRequired => L("Izoh majburiy.", "Комментарий обязателен.");
