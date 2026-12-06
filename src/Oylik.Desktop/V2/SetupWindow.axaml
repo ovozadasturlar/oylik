@@ -1,0 +1,75 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v2="using:Oylik.Desktop.V2"
+        xmlns:r="using:Oylik.Desktop.Resources"
+        x:Class="Oylik.Desktop.V2.SetupWindow"
+        x:DataType="v2:SetupViewModel"
+        Title="{x:Static r:Strings.AppName}" Width="760" Height="720" MinWidth="640" MinHeight="600"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource GroundBrush}">
+  <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
+    <Border Classes="card" Margin="32" Padding="28" MaxWidth="680" HorizontalAlignment="Center" VerticalAlignment="Top">
+      <StackPanel Spacing="14">
+        <TextBlock Text="{r:T SetupTitle}" Classes="h1" />
+        <TextBlock Text="{r:T SetupHint}" Classes="muted" TextWrapping="Wrap" />
+
+        <!-- Ro'yxatdan o'tgach: admin paroli bir marta -->
+        <StackPanel Spacing="12" IsVisible="{Binding HasPassword}">
+          <TextBlock Text="{r:T SetupPasswordTitle}" FontWeight="Bold" FontSize="16" TextWrapping="Wrap" />
+          <Border Classes="warn" Padding="14,10">
+            <DockPanel>
+              <Button x:Name="CopyButton" DockPanel.Dock="Right" Content="{r:T SetupCopy}" Command="{Binding CopyPasswordCommand}" VerticalAlignment="Center" />
+              <SelectableTextBlock x:Name="PasswordText" Text="{Binding AdminPassword}" FontFamily="Consolas, monospace" FontSize="20" FontWeight="Bold"
+                                   VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+          <TextBlock Text="{Binding PasswordHint}" Classes="muted" TextWrapping="Wrap" />
+          <Button x:Name="ContinueButton" Content="{r:T SetupContinue}" Command="{Binding ContinueCommand}" Classes="Primary" Theme="{DynamicResource SolidButton}" HorizontalAlignment="Left" />
+        </StackPanel>
+
+        <StackPanel Spacing="14" IsVisible="{Binding IsForm}" IsEnabled="{Binding !IsBusy}">
+          <!-- 6.1: ikki manzil -->
+          <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto">
+            <TextBlock Text="{r:T LocalServerUrl}" Classes="muted" FontWeight="SemiBold" Margin="0,0,0,4" TextWrapping="Wrap" />
+            <TextBox Grid.Row="1" x:Name="LocalUrlBox" Text="{Binding LocalUrl}" Watermark="http://192.168.1.10:5000" />
+            <TextBlock Grid.Column="2" Text="{r:T GlobalServerUrl}" Classes="muted" FontWeight="SemiBold" Margin="0,0,0,4" TextWrapping="Wrap" />
+            <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding GlobalUrl}" Watermark="https://oylik.example.uz" />
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button x:Name="CheckButton" Content="{r:T SetupCheck}" Command="{Binding CheckCommand}" />
+            <TextBlock Text="{Binding CheckResult}" Foreground="{DynamicResource SuccessBrush}" FontWeight="SemiBold" VerticalAlignment="Center"
+                       IsVisible="{Binding CheckResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+
+          <Separator Margin="0,4" />
+
+          <RadioButton x:Name="JoinMode" GroupName="mode" Content="{r:T SetupModeJoin}" IsChecked="{Binding IsJoin}" FontWeight="SemiBold" />
+          <StackPanel Spacing="8" Margin="28,0,0,0" IsVisible="{Binding IsJoin}">
+            <TextBlock Text="{r:T SetupModeJoinHint}" Classes="muted" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="2*,12,*" RowDefinitions="Auto,Auto">
+              <TextBlock Text="{r:T JoinInstallationIdLabel}" Classes="muted" FontWeight="SemiBold" Margin="0,0,0,4" />
+              <TextBox Grid.Row="1" Text="{Binding InstallationIdText}" FontFamily="Consolas, monospace" Watermark="00000000-0000-0000-0000-000000000000" />
+              <TextBlock Grid.Column="2" Text="{r:T JoinCodeLabel}" Classes="muted" FontWeight="SemiBold" Margin="0,0,0,4" />
+              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding JoinCode}" FontFamily="Consolas, monospace" Watermark="000000" />
+            </Grid>
+          </StackPanel>
+
+          <RadioButton x:Name="RegisterMode" GroupName="mode" Content="{r:T SetupModeRegister}" IsChecked="{Binding IsRegister}" FontWeight="SemiBold" />
+          <StackPanel Spacing="8" Margin="28,0,0,0" IsVisible="{Binding IsRegister}">
+            <TextBlock Text="{r:T SetupModeRegisterHint}" Classes="muted" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto">
+              <TextBlock Text="{r:T SetupCompanyName}" Classes="muted" FontWeight="SemiBold" Margin="0,0,0,4" />
+              <TextBox Grid.Row="1" Text="{Binding CompanyName}" />
+              <TextBlock Grid.Column="2" Text="{r:T RegistrationKey}" Classes="muted" FontWeight="SemiBold" Margin="0,0,0,4" />
+              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding RegistrationKey}" PasswordChar="•" />
+            </Grid>
+          </StackPanel>
+
+          <TextBlock Text="{Binding Message}" Foreground="{DynamicResource NegativeBrush}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <Button x:Name="SubmitButton" Content="{Binding SubmitText}" Command="{Binding SubmitCommand}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+                  HorizontalAlignment="Left" MinWidth="160" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </ScrollViewer>
+</Window>

@@ -136,6 +136,7 @@ public sealed partial class LocalizationTests : IDisposable
         type == typeof(DateOnly) ? new DateOnly(2026, 10, 12) :
         type == typeof(TimeSpan) ? TimeSpan.FromSeconds(421) :
         type == typeof(bool) ? true :
+        type == typeof(bool?) ? false :
         type == typeof(MonthKey) ? Oct :
         type == typeof(Guid) ? new Guid("12345678-1234-1234-1234-123456789012") /* raqamlar — lotin harfsiz */ :
         type == typeof(IEnumerable<MonthKey>) ? new[] { Oct, new MonthKey(2026, 11) } :

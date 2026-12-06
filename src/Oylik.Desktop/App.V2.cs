@@ -15,7 +15,57 @@ namespace Oylik.Desktop;
 /// </summary>
 public partial class App
 {
-    private void StartV2(IClassicDesktopStyleApplicationLifetime desktop, ClientHome home)
+    /// <summary>
+    /// B2.7: yangi o'rnatish — birinchi ekran (<see cref="SetupWindow"/>). server.json yozilgach shu jarayonda v2 qobiq ochiladi.
+    /// <c>--snapshot &lt;papka&gt;</c> bilan — ekranni chizadi va chiqadi (serverga murojaatsiz).
+    /// </summary>
+    private void StartSetup(IClassicDesktopStyleApplicationLifetime desktop, ClientHome home)
+    {
+        var args = desktop.Args;
+        var ui = UiSettings.Read(home);
+        Strings.SetLanguage(UiLanguages.Parse(ArgValue(args, "--lang") ?? ui.Language));
+        ApplyTheme(ParseTheme(ArgValue(args, "--theme")) ?? ui.Theme);
+        var vm = new SetupViewModel(home);
+        var window = new SetupWindow { DataContext = vm };
+        vm.CopyToClipboard = text => window.Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
+        var dialogs = new Services.Dialogs(() => window);
+        vm.ConfirmNewInstallation = text => dialogs.ConfirmAsync(text, Strings.SetupRegister, defaultNo: true);
+        vm.Completed += () =>
+        {
+            var shell = StartV2(desktop, home);
+            shell.Show();
+            window.Close();
+        };
+        desktop.MainWindow = window;
+        if (SnapshotArgs(args) is { } folder)
+            window.Opened += async (_, _) =>
+            {
+                // --server <url>: «Tekshirish» natijasi bilan; OYLIK_SNAPSHOT_REGKEY (muhitda) — haqiqiy ro'yxatdan o'tish → parol ekrani
+                Directory.CreateDirectory(folder);
+                if (ArgValue(args, "--server") is { } url)
+                {
+                    vm.GlobalUrl = url;
+                    await vm.CheckCommand.ExecuteAsync(null);
+                }
+                await Task.Delay(400);
+                Render(window, Path.Combine(folder, "V2-Setup.png"));
+                vm.IsJoin = false;
+                vm.CompanyName = "Demo korxona 2";
+                await Task.Delay(200);
+                Render(window, Path.Combine(folder, "V2-Setup-register.png"));
+                if (Environment.GetEnvironmentVariable("OYLIK_SNAPSHOT_REGKEY") is { Length: > 0 } key)
+                {
+                    vm.RegistrationKey = key;
+                    vm.ConfirmNewInstallation = null; // snapshot — modal tasdiq oynasisiz
+                    await vm.SubmitCommand.ExecuteAsync(null);
+                    await Task.Delay(200);
+                    Render(window, Path.Combine(folder, "V2-Setup-password.png"));
+                }
+                desktop.Shutdown();
+            };
+    }
+
+    private Window StartV2(IClassicDesktopStyleApplicationLifetime desktop, ClientHome home)
     {
         var args = desktop.Args;
         var snapshot = SnapshotArgs(args);
@@ -58,6 +108,7 @@ public partial class App
             if (snapshot is not null)
                 await TakeV2SnapshotsAsync(desktop, window, shell, snapshot, ArgValue(args, "--login"));
         };
+        return window;
     }
 
     /// <summary>

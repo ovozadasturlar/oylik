@@ -19,6 +19,8 @@ namespace Oylik.DemoServer;
 ///       --seed: Iyul–Oktabr demo oylik v2 API orqali (<see cref="DemoSeed"/>).
 ///       --now 2026-10-13T10:30+05:00: server soati shu paytdan yuradi (Oktabr — ochiq oy va davomat «bugun»i).
 ///       Oylik.exe ni v2 snapshot rejimida ishga tushiradi (parol muhit o'zgaruvchisida), tugagach chiqadi.
+///   dotnet run --project tools/Oylik.DemoServer -- --setup --snapshot &lt;papka&gt; [--lang ru]
+///       Yangi o'rnatish ekrani (bo'sh OYLIK_HOME): «Tekshirish», ro'yxatdan o'tish, bir martalik parol — V2-Setup*.png.
 ///   dotnet run --project tools/Oylik.DemoServer -- [--port 5099]
 ///       Server ishlab turadi (qo'lda/video): OYLIK_HOME va login/parol konsolga chiqadi; Enter — to'xtatish.
 /// </summary>
@@ -56,6 +58,9 @@ public static class DemoServerTool
             if (Arg(args, "--seed") is { } xlsx)
                 await new DemoSeed(http, body.ApiKey, token).RunAsync(Path.GetFullPath(xlsx));
 
+            // --setup: yangi o'rnatish ekrani (bo'sh OYLIK_HOME — server.json ham, baza ham yo'q)
+            if (Arg(args, "--snapshot") is { } setupDir && args.Contains("--setup"))
+                return await SnapshotAsync(args, new ClientHome(Path.Combine(work, "fresh")), Path.GetFullPath(setupDir), null, url, registrationKey);
             if (Arg(args, "--snapshot") is { } outDir)
                 return await SnapshotAsync(args, home, Path.GetFullPath(outDir), body.AdminPassword!);
 
@@ -90,7 +95,8 @@ public static class DemoServerTool
         return token;
     }
 
-    private static async Task<int> SnapshotAsync(string[] args, ClientHome home, string outDir, string password)
+    private static async Task<int> SnapshotAsync(string[] args, ClientHome home, string outDir, string? password,
+        string? setupServer = null, string? setupKey = null)
     {
         var exe = Arg(args, "--exe") ?? Path.Combine(Repo(), "src", "Oylik.Desktop", "bin", "Debug", "net10.0", "Oylik.exe");
         if (!File.Exists(exe))
@@ -99,7 +105,7 @@ public static class DemoServerTool
             return 2;
         }
         var start = new ProcessStartInfo(exe) { UseShellExecute = false };
-        foreach (var a in new[] { "--snapshot", outDir, "--login", Arg(args, "--login") ?? "admin" })
+        foreach (var a in setupServer is null ? new[] { "--snapshot", outDir, "--login", Arg(args, "--login") ?? "admin" } : ["--snapshot", outDir, "--server", setupServer])
             start.ArgumentList.Add(a);
         foreach (var name in new[] { "--lang", "--theme" })
             if (Arg(args, name) is { } value)
@@ -108,7 +114,10 @@ public static class DemoServerTool
                 start.ArgumentList.Add(value);
             }
         start.Environment["OYLIK_HOME"] = home.Root;
-        start.Environment["OYLIK_SNAPSHOT_PASSWORD"] = Arg(args, "--login") is null or "admin" ? password : "1234";
+        if (setupKey is not null)
+            start.Environment["OYLIK_SNAPSHOT_REGKEY"] = setupKey; // demo serverning tasodifiy kaliti (haqiqiy emas)
+        else
+            start.Environment["OYLIK_SNAPSHOT_PASSWORD"] = Arg(args, "--login") is null or "admin" ? password : "1234";
         using var process = Process.Start(start)!;
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
         Console.WriteLine($"Snapshot: {outDir} (chiqish kodi {process.ExitCode})");

@@ -347,6 +347,38 @@ public static partial class Strings
         $"Bazani ko'chirib bo'lmadi — eski rejim davom etadi: {error}",
         $"Не удалось перенести базу — остаётся старый режим: {error}");
 
+    // B2.7: yangi o'rnatish (birinchi ekran)
+    public static string SetupTitle => L("Serverga ulanish", "Подключение к серверу");
+    public static string SetupHint => L(
+        "Dastur ma'lumotni faqat serverda saqlaydi. Server manzilini kiriting, so'ng mavjud o'rnatmaga ulaning yoki yangisini ro'yxatdan o'tkazing.",
+        "Программа хранит данные только на сервере. Укажите адрес сервера, затем подключитесь к существующей установке или зарегистрируйте новую.");
+    public static string SetupCheck => L("Tekshirish", "Проверить");
+    public static string SetupCheckOk(bool? local, bool? global)
+    {
+        string Mark(bool? ok) => ok switch { true => "✓", false => "✗", null => "—" };
+        return F($"Server topildi · lokal {Mark(local)} · global {Mark(global)}", $"Сервер найден · локальный {Mark(local)} · глобальный {Mark(global)}");
+    }
+    public static string SetupModeJoin => L("Mavjud o'rnatmaga ulanish", "Подключиться к существующей установке");
+    public static string SetupModeJoinHint => L(
+        "Asosiy kompyuterda: Sozlamalar → Server → «Ulanish kodi» — kompyuter ID va kodni shu yerga kiriting.",
+        "На основном компьютере: Настройки → Сервер → «Код подключения» — введите сюда ID компьютера и код.");
+    public static string SetupModeRegister => L("Yangi o'rnatma (ro'yxatdan o'tish)", "Новая установка (регистрация)");
+    public static string SetupModeRegisterHint => L(
+        "Birinchi kompyuter: server administratori bergan ro'yxatdan o'tish kaliti bilan.",
+        "Первый компьютер: с ключом регистрации, который выдал администратор сервера.");
+    public static string ConfirmNewInstallation => L(
+        "Serverda YANGI, bo'sh o'rnatma yaratiladi. Korxona allaqachon shu serverda ishlayotgan bo'lsa, «Mavjud o'rnatmaga ulanish»ni tanlang — aks holda ma'lumot ikkiga bo'linadi.\n\nYangi o'rnatma yaratilsinmi?",
+        "На сервере будет создана НОВАЯ пустая установка. Если организация уже работает на этом сервере, выберите «Подключиться к существующей установке» — иначе данные разделятся.\n\nСоздать новую установку?");
+    public static string SetupCompanyName => L("Korxona nomi", "Название организации");
+    public static string SetupJoin => L("Ulanish", "Подключиться");
+    public static string SetupRegister => L("Ro'yxatdan o'tish", "Зарегистрировать");
+    public static string SetupPasswordTitle => L("Administrator paroli — yozib oling", "Пароль администратора — запишите");
+    public static string SetupPasswordHint(string login) => F(
+        $"Login: {login}. Parol faqat hozir ko'rsatiladi va hech qayerda saqlanmaydi. Kirgach Sozlamalar → Hisoblar bo'limida almashtiring.",
+        $"Логин: {login}. Пароль показывается только сейчас и нигде не сохраняется. После входа смените его в Настройки → Учётные записи.");
+    public static string SetupCopy => L("Nusxalash", "Копировать");
+    public static string SetupContinue => L("Yozib oldim — davom etish", "Записал — продолжить");
+
     public static string ConfirmDisconnectServer => L(
         "Server bilan ulanish o'chirilsinmi?\n\nLokal davomat ma'lumotlari saqlanib qoladi. Qayta ulash uchun ro'yxatdan o'tish kaliti kerak bo'ladi.",
         "Отключиться от сервера?\n\nЛокальные данные посещаемости сохранятся. Для повторного подключения понадобится ключ регистрации.");

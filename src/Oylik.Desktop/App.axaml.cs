@@ -21,6 +21,13 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime setupDesktop && !Client.ClientHome.Default.IsV2
+            && !File.Exists(AppPaths.Default.Database) && ArgValue(setupDesktop.Args, "--seed") is null)
+        {
+            StartSetup(setupDesktop, Client.ClientHome.Default); // B2.7: yangi o'rnatish — lokal baza yaratilmaydi
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime v2Desktop && Client.ClientHome.Default.IsV2)
         {
             StartV2(v2Desktop, Client.ClientHome.Default); // B2: server.json bor — lokal baza ochilmaydi
