@@ -19,8 +19,9 @@ public sealed class FakeClock(DateTimeOffset now) : TimeProvider
 /// <summary>
 /// Har test uchun alohida server va SQLite fayli (Oylik:Database=sqlite — EnsureCreated, migratsiyasiz).
 /// <paramref name="postgres"/> berilsa — o'sha PostgreSQL'da migratsiyalar bilan (opt-in, <see cref="PostgresTests"/>).
+/// <paramref name="legacyDesktopSync"/>: eski v1 testlari uchun sukut true; null — sozlanmaydi (serverning o'z sukuti, B4: false).
 /// </summary>
-public sealed class TestServer(string? postgres = null, bool legacyDesktopSync = true) : WebApplicationFactory<Program>
+public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync = true) : WebApplicationFactory<Program>
 {
     public const string RegistrationKey = "test-registration-key";
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "oylik-server-tests-" + Guid.NewGuid().ToString("N"));
@@ -46,7 +47,8 @@ public sealed class TestServer(string? postgres = null, bool legacyDesktopSync =
             builder.UseSetting("ConnectionStrings:Oylik", postgres);
         }
         builder.UseSetting("Oylik:RegistrationKey", RegistrationKey);
-        builder.UseSetting("Oylik:LegacyDesktopSync", legacyDesktopSync ? "true" : "false");
+        if (legacyDesktopSync is { } legacy)
+            builder.UseSetting("Oylik:LegacyDesktopSync", legacy ? "true" : "false");
         builder.ConfigureTestServices(s =>
         {
             s.AddSingleton<TimeProvider>(Clock);

@@ -304,10 +304,13 @@ public sealed class AuthV2Tests : IDisposable
     }
 }
 
-/// <summary>O'tkazishdan keyin (Oylik:LegacyDesktopSync=false): eski desktop sinxroni 426, telefon va agent ishlayveradi.</summary>
+/// <summary>
+/// B4 (1a): eski desktop sinxroni SUKUT bo'yicha yopiq (Oylik:LegacyDesktopSync berilmagan) — desktop kaliti sessiyasiz xodim/voqea
+/// yozolmaydi (426), telefon va agent ishlayveradi.
+/// </summary>
 public sealed class LegacyDesktopSyncTests : IDisposable
 {
-    private readonly TestServer _server = new(legacyDesktopSync: false);
+    private readonly TestServer _server = new(legacyDesktopSync: null);
 
     public void Dispose() => _server.Dispose();
 
@@ -321,6 +324,11 @@ public sealed class LegacyDesktopSyncTests : IDisposable
                      await desktop.GetAsync(Api.Routes.Employees),
                      await desktop.PutAsJsonAsync(Api.Routes.Employees, Array.Empty<EmployeeDto>(), Api.Json),
                      await desktop.GetAsync($"{Api.Routes.Events}?sinceSeq=0"),
+                     await desktop.PutAsJsonAsync(Api.Routes.Employees,
+                         new[] { new EmployeeDto(Guid.NewGuid(), "Sinov Xodim", null, false, _server.Clock.GetUtcNow(), TabelNo: "7") }, Api.Json),
+                     await desktop.PostAsJsonAsync(Api.Routes.Events,
+                         new[] { new AttendanceEventDto(Guid.NewGuid(), Guid.NewGuid(), AttendanceType.In, _server.Clock.GetUtcNow().AddDays(-3), null) }, Api.Json),
+                     await desktop.PostAsJsonAsync($"/api/attendance/events/{Guid.NewGuid()}/void", new VoidEventRequest("xato"), Api.Json),
                  })
         {
             res.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);

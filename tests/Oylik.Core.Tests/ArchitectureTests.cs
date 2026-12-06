@@ -279,6 +279,14 @@ public sealed class ArchitectureTests
         }
     }
 
+    /// <summary>B4 (1a): mijoz compose'i eski desktop sinxronini aniq yopadi (sukut ham false — LegacyDesktopSyncTests).</summary>
+    [Fact]
+    public void Server_compose_keeps_legacy_desktop_sync_off()
+    {
+        File.ReadAllText(Path.Combine(Repo(), "src", "Oylik.Server", "docker-compose.yml"))
+            .Should().Contain("Oylik__LegacyDesktopSync: \"false\"");
+    }
+
     /// <summary>
     /// B4 (PG17 mashqi): server ICU bilan ishlaydi — globalization-invariant rejimda ru-RU yo'q, ism saralash (NameComparer)
     /// konteynerda 500 berardi. Windows testlari buni ko'rmaydi (TestServer test jarayoni runtime'ida), shuning uchun

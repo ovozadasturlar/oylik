@@ -10,11 +10,11 @@ public sealed class ServerOptions
     public string RegistrationKey { get; set; } = "";
 
     /// <summary>
-    /// Bosqich 7: eski (v1) desktop sinxroni — xodimlar PUT/GET, voqealar POST/GET desktop kaliti bilan. O'tkazishdan keyin
-    /// <c>false</c> (env <c>Oylik__LegacyDesktopSync=false</c>): desktop kaliti → 426 PROTOCOL_MISMATCH («Dastur yangilansin»);
-    /// telefon va agent o'zgarmaydi.
+    /// Bosqich 7: eski (v1) desktop sinxroni — xodimlar PUT/GET, voqealar POST/GET desktop kaliti bilan. Sukut <c>false</c> (B4 xavfsizlik:
+    /// desktop kaliti sessiyasiz/rolsiz yozmasin): desktop kaliti → 426 PROTOCOL_MISMATCH («Dastur yangilansin»); telefon va agent
+    /// o'zgarmaydi. Faqat ongli ravishda (eski exe bilan o'tish davri) <c>Oylik__LegacyDesktopSync=true</c>.
     /// </summary>
-    public bool LegacyDesktopSync { get; set; } = true;
+    public bool LegacyDesktopSync { get; set; }
 
     /// <summary>Bosqich 7: davomat/oylik hisobidagi mahalliy vaqt (IANA yoki Windows Id). Topilmasa — +05:00.</summary>
     public string TimeZone { get; set; } = "Asia/Tashkent";
