@@ -191,6 +191,14 @@ public sealed class V2SetupTests : IDisposable
         vm.Message.Should().Be(Strings.JoinCodeWrong);
         Home.IsV2.Should().BeFalse();
 
+        // B4 (1c/1g): agent kodi kompyuterda — aniq sabab (JOIN_KIND_MISMATCH), kod ishlatilmaydi
+        var agentCode = await (await _server.AdminAsync(main)).PostAsJsonAsync(Api.Routes.JoinCodes(installation),
+            new CreateJoinCodeRequest(ClientKind.Agent), Api.Json);
+        vm.JoinCode = (await agentCode.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
+        await vm.SubmitCommand.ExecuteAsync(null);
+        vm.Message.Should().Be(Strings.JoinCodeIsForAgent);
+        Home.IsV2.Should().BeFalse();
+
         var res = await (await _server.AdminAsync(main)).PostAsync(Api.Routes.JoinCodes(installation), null); // B4 (1b): admin sessiyasi
         res.EnsureSuccessStatusCode();
         vm.JoinCode = (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;

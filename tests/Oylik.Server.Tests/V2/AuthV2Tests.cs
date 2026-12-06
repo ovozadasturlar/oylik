@@ -70,9 +70,9 @@ public sealed class AuthV2Tests : IDisposable
             (await db.Schedules.CountAsync(x => EF.Property<Guid>(x, ServerDb.InstallationColumn) == id)).Should().Be(3);
         }
 
-        // Tiklash (o'sha InstallationId bilan qayta ro'yxat) — yangi kalit, admin yaratilmaydi, parol yo'q.
+        // O'sha InstallationId bilan qayta ro'yxat — 409 (B4 1g), admin yaratilmaydi, parol yo'q.
         var again = await _server.CreateClient().PostAsJsonAsync(Api.Routes.Installations, new RegisterInstallationRequest("Korxona", TestServer.RegistrationKey, id), Api.Json);
-        (await again.Content.ReadFromJsonAsync<RegisterInstallationResponse>(Api.Json))!.AdminPassword.Should().BeNull();
+        again.StatusCode.Should().Be(HttpStatusCode.Conflict);
         using (var scope = _server.Services.CreateScope())
             (await scope.ServiceProvider.GetRequiredService<ServerDb>().Users.CountAsync(u => u.InstallationId == id)).Should().Be(1);
 
@@ -163,8 +163,12 @@ public sealed class AuthV2Tests : IDisposable
         (await LoginRawAsync(apiKey, "sardor", "yangi-parol")).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    /// <summary>
+    /// B4 (1g): bootstrap faqat BIRINCHI admin'ni yaratadi (o'rnatmada hisob yo'q — B1 dan oldingi). Hisob bor bo'lsa — 403: ro'yxat
+    /// kaliti mavjud admin'ni egallay olmaydi (parol, rol, sessiyalar o'zgarmaydi); tiklash — server operatori (AdminCliTests).
+    /// </summary>
     [Fact]
-    public async Task Bootstrap_creates_or_resets_admin_with_registration_key()
+    public async Task Bootstrap_only_creates_the_first_admin_and_never_takes_over_existing_accounts()
     {
         var (_, id, apiKey, password) = await _server.RegisterV2Async();
         var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
@@ -175,40 +179,42 @@ public sealed class AuthV2Tests : IDisposable
         await ProblemAsync(await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, Guid.NewGuid()), Api.Json),
             HttpStatusCode.NotFound, ProblemCodes.NotFound);
 
-        // Bor admin: o'chirilgan + boshqa rolga tushirilgan bo'lsa ham — yangi parol, faol Admin, eski sessiyalar yopiladi
-        var second = await CreateUserAsync(admin, "nodir", UserRole.Admin);
-        var me = (await UsersAsync(admin)).Single(u => u.Login == "admin");
-        (await admin.PatchAsJsonAsync(ApiV2.Routes.User(me.Id), new UpdateUserRequest(Role: UserRole.Rahbar, RowVersion: me.RowVersion), Api.Json))
-            .EnsureSuccessStatusCode();
-        var (oldSession, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        // Hisoblar bor — to'g'ri ro'yxat kaliti bilan ham rad; admin paroli va sessiyasi joyida
+        await ProblemAsync(await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, id), Api.Json),
+            HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+        (await admin.GetAsync(ApiV2.Routes.Users)).StatusCode.Should().Be(HttpStatusCode.OK, "sessiya yopilmadi");
+        (await LoginRawAsync(apiKey, "admin", password)).StatusCode.Should().Be(HttpStatusCode.OK, "parol o'zgarmadi");
 
-        var reset = await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, id), Api.Json);
-        reset.StatusCode.Should().Be(HttpStatusCode.OK);
-        var body = (await reset.Content.ReadFromJsonAsync<BootstrapAdminResponse>(Api.Json))!;
-        body.Should().Match<BootstrapAdminResponse>(b => b.Login == "admin" && !b.Created && b.Password != password && b.Password.Length == 12);
-        await ProblemAsync(await oldSession.PostAsJsonAsync(ApiV2.Routes.Logout, new { }, Api.Json), HttpStatusCode.Unauthorized, ProblemCodes.SessionExpired);
-        await ProblemAsync(await LoginRawAsync(apiKey, "admin", password), HttpStatusCode.Unauthorized, ProblemCodes.InvalidCredentials);
-        var (fresh, login) = await _server.LoginV2Async(apiKey, "admin", body.Password);
-        login.User.Role.Should().Be(UserRole.Admin);
-        (await UsersAsync(fresh)).Should().HaveCount(2);
-
-        // Admin yo'q (B1 dan oldingi o'rnatma) — yaratiladi
+        // Admin yo'q, lekin boshqa hisob bor — baribir rad (uni ham egallab bo'lmaydi)
+        var other = await CreateUserAsync(admin, "buxgalter", UserRole.Buxgalter);
         using (var scope = _server.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
-            db.Users.RemoveRange(db.Users.Where(u => u.InstallationId == id && u.Id != second.Id));
+            db.Users.RemoveRange(db.Users.Where(u => u.InstallationId == id && u.Id != other.Id));
+            await db.SaveChangesAsync();
+        }
+        await ProblemAsync(await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, id), Api.Json),
+            HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+
+        // Hisob umuman yo'q (B1 dan oldingi o'rnatma) — admin yaratiladi; keyingi urinish yana rad
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+            db.Users.RemoveRange(db.Users.Where(u => u.InstallationId == id));
             await db.SaveChangesAsync();
         }
         var create = (await (await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, id), Api.Json))
             .Content.ReadFromJsonAsync<BootstrapAdminResponse>(Api.Json))!;
-        create.Created.Should().BeTrue();
+        create.Should().Match<BootstrapAdminResponse>(b => b.Created && b.Login == "admin" && b.Password.Length == 12);
         (await _server.LoginV2Async(apiKey, "admin", create.Password)).Login.User.Role.Should().Be(UserRole.Admin);
+        await ProblemAsync(await anonymous.PostAsJsonAsync(ApiV2.Routes.AdminBootstrap, new BootstrapAdminRequest(TestServer.RegistrationKey, id), Api.Json),
+            HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
 
         using (var scope = _server.Services.CreateScope())
         {
             var audit = await scope.ServiceProvider.GetRequiredService<ServerDb>().AuditLog
                 .Where(a => a.InstallationId == id && a.Comment != null && a.Comment.StartsWith("bootstrap")).OrderBy(a => a.Id).ToListAsync();
-            audit.Select(a => a.Field).Should().Equal("Password", "Created");
+            audit.Select(a => a.Field).Should().Equal("Created");
         }
     }
 

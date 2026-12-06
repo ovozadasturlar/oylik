@@ -78,9 +78,12 @@ public sealed class ServerApiTests : IDisposable
         return http;
     }
 
-    /// <summary>Tiklash: desktop bazasi yo'qoldi — mavjud InstallationId + ro'yxatdan o'tish kaliti → yangi desktop kaliti.</summary>
+    /// <summary>
+    /// B4 (1g): mavjud InstallationId bilan qayta ro'yxat — 409 + audit, kalit berilmaydi (ro'yxat kaliti mavjud o'rnatmani egallay olmaydi;
+    /// tiklash — server operatori, AdminCliTests). Nom va kalitlar o'zgarmaydi.
+    /// </summary>
     [Fact]
-    public async Task Register_with_existing_installation_id_and_valid_key_issues_a_new_key_and_keeps_old_ones()
+    public async Task Register_with_existing_installation_id_is_rejected_with_409_and_audited()
     {
         var client = _server.CreateClient();
         var id = Guid.NewGuid();
@@ -89,24 +92,20 @@ public sealed class ServerApiTests : IDisposable
 
         var again = await client.PostAsJsonAsync(Api.Routes.Installations,
             new RegisterInstallationRequest("Boshqa nom", TestServer.RegistrationKey, id), Api.Json);
-        again.StatusCode.Should().Be(HttpStatusCode.OK);
-        var rekeyed = await Read<RegisterInstallationResponse>(again);
-        rekeyed.InstallationId.Should().Be(id);
-        rekeyed.ApiKey.Should().NotBe(first.ApiKey);
-
-        (await KeyClient(rekeyed.ApiKey).GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.OK, "yangi kalit ishlaydi");
-        (await KeyClient(first.ApiKey).GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.OK, "eski kalit bekor qilinmaydi");
-        (await KeyClient(rekeyed.ApiKey).GetAsync(Api.Routes.Devices)).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "desktop kaliti sessiyasiz boshqaruv yo'liga kirmaydi (B4 1b)");
+        again.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await again.Content.ReadAsStringAsync()).Should().NotContain("apiKey", "kalit berilmaydi");
+        (await KeyClient(first.ApiKey).GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.OK, "eski kalit ishlaydi");
 
         using (var scope = _server.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
             (await db.Installations.SingleAsync(i => i.Id == id)).Name.Should().Be("Korxona", "nom o'zgarmaydi");
-            (await db.Installations.CountAsync(i => i.Id == id)).Should().Be(1);
+            (await db.ApiKeys.CountAsync(k => k.InstallationId == id)).Should().Be(1, "yangi kalit yaratilmadi");
+            (await db.AuditLog.SingleAsync(a => a.InstallationId == id && a.Entity == "Installation")).Field.Should().Be("RegisterRejected");
         }
 
         var wrong = await client.PostAsJsonAsync(Api.Routes.Installations, new RegisterInstallationRequest("Korxona", "xato", id), Api.Json);
-        wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden, "mavjud o'rnatmaga ham kalitsiz kirib bo'lmaydi");
+        wrong.StatusCode.Should().Be(HttpStatusCode.Forbidden, "noto'g'ri kalit — avval 403 (o'rnatma bor-yo'qligi oshkor qilinmaydi)");
     }
 
     [Fact]

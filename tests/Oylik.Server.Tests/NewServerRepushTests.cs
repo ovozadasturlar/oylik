@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Oylik.Contracts;
 using Oylik.Data;
 using Oylik.Data.Sync;
@@ -79,6 +80,29 @@ public sealed class NewServerRepushTests : IAsyncLifetime
         // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan
         http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await server.AdminTokenAsync(res.ApiKey));
         return res.ApiKey;
+    }
+
+    /// <summary>
+    /// B4 (1g): o'sha serverda tiklash — qayta ro'yxat 409, yangi kalit faqat operator kodi bilan
+    /// (<c>admin join-code --kind desktop</c> → JOIN).
+    /// </summary>
+    private async Task<string> RekeyByOperatorAsync(HttpClient http)
+    {
+        var id = _desktop.Settings.InstallationId;
+        string output;
+        using (var scope = _old.Services.CreateScope())
+        {
+            var writer = new StringWriter();
+            (await AdminCli.RunAsync(["admin", "join-code", "--installation", id.ToString(), "--kind", "desktop"],
+                scope.ServiceProvider.GetRequiredService<ServerDb>(), _old.Clock, writer)).Should().Be(AdminCli.Ok);
+            output = writer.ToString();
+        }
+        var code = System.Text.RegularExpressions.Regex.Match(output, @"uchun\): ([0-9]{6})").Groups[1].Value;
+        var join = await _old.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation, new JoinInstallationRequest(id, code, "Korxona"), Api.Json);
+        join.EnsureSuccessStatusCode();
+        var apiKey = (await join.Content.ReadFromJsonAsync<JoinInstallationResponse>(Api.Json))!.ApiKey;
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await _old.AdminTokenAsync(apiKey, id));
+        return apiKey;
     }
 
     private ServerClient Client(HttpClient http) => new(http.BaseAddress!.ToString(), _desktop.Settings.ApiKey, http);
@@ -195,8 +219,8 @@ public sealed class NewServerRepushTests : IAsyncLifetime
         var posts = _oldHttp.Count(HttpMethod.Post, Api.Routes.Events);
         var puts = _oldHttp.Count(HttpMethod.Put, Api.Routes.Employees);
 
-        // Tiklash: o'sha server (ServerId o'sha) — yangi kalit
-        await _desktop.SaveServerConnectionAsync(null, _oldClient.BaseAddress!.ToString(), await RegisterAsync(_oldClient), await ServerIdOf(_oldClient));
+        // Tiklash: o'sha server (ServerId o'sha) — yangi kalit (operator kodi bilan)
+        await _desktop.SaveServerConnectionAsync(null, _oldClient.BaseAddress!.ToString(), await RekeyByOperatorAsync(_oldClient), await ServerIdOf(_oldClient));
         _desktop.PendingPushEvents.Should().BeEmpty();
         _desktop.EmployeesPendingPush().Should().BeEmpty();
         await _sync.RunAsync(Client(_oldClient));

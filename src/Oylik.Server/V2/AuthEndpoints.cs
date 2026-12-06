@@ -89,8 +89,9 @@ public static class AuthEndpoints
     }
 
     /// <summary>
-    /// Ro'yxatdan o'tish kaliti + o'rnatma → <c>admin</c> hisobi: yo'q bo'lsa yaratiladi; bor bo'lsa yangi parol, faol Admin
-    /// qilinadi va barcha sessiyalari yopiladi. Kalitsiz/sessiyasiz (B1 dan oldingi o'rnatmalar yoki parol unutilganda).
+    /// Ro'yxatdan o'tish kaliti + o'rnatma → <c>admin</c> hisobi — FAQAT o'rnatmada birorta hisob yo'q bo'lsa (B1 dan oldingi
+    /// o'rnatmalar). B4 (1g): hisob bor bo'lsa 403 — parol tiklash faqat server operatoridan (<c>admin reset-password</c>, AdminCli):
+    /// ro'yxat kaliti (yoki uni bir marta tergan xodim) mavjud admin'ni egallay olmaydi.
     /// </summary>
     private static async Task<IResult> BootstrapAdmin(BootstrapAdminRequest req, HttpContext http, ServerDb db, TimeProvider clock,
         Microsoft.Extensions.Options.IOptions<ServerOptions> options, SyncNotifier sync, ILoggerFactory logs)
@@ -101,23 +102,18 @@ public static class AuthEndpoints
         if (!await db.Installations.AnyAsync(i => i.Id == req.InstallationId))
             return V2Results.NotFound("O'rnatma topilmadi.");
 
+        if (await db.Users.AnyAsync(u => u.InstallationId == req.InstallationId))
+        {
+            logs.CreateLogger("Oylik.Auth").LogWarning("Admin bootstrap rad etildi (hisoblar bor): o'rnatma {InstallationId}, IP {Ip}",
+                req.InstallationId, http.Connection.RemoteIpAddress);
+            return V2Results.Forbidden("O'rnatmada hisoblar bor — parolni server operatori tiklaydi (admin reset-password).");
+        }
+
         var now = clock.GetUtcNow();
         var password = PasswordHasher.NewPassword();
-        var user = await db.Users.FirstOrDefaultAsync(u => u.InstallationId == req.InstallationId && u.LoginKey == InstallationSeed.AdminLogin);
-        var created = user is null;
-        if (user is null)
-        {
-            user = InstallationSeed.NewAdmin(req.InstallationId, password, now);
-            db.Users.Add(user);
-        }
-        else
-        {
-            user.PasswordHash = PasswordHasher.Hash(password);
-            user.PasswordChangedAt = now;
-            user.Role = UserRole.Admin;
-            user.IsActive = true;
-            await RevokeSessionsAsync(db, req.InstallationId, user.Id, now, except: null);
-        }
+        var user = InstallationSeed.NewAdmin(req.InstallationId, password, now);
+        const bool created = true;
+        db.Users.Add(user);
         db.AuditLog.Add(new AuditRecord
         {
             InstallationId = req.InstallationId,

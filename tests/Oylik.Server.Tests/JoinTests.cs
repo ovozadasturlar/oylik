@@ -74,7 +74,9 @@ public sealed class JoinTests : IDisposable
 
         var code = await JoinCodeAsync(main, installationId);
         (await JoinAsync(installationId, code, name: " ")).StatusCode.Should().Be(HttpStatusCode.BadRequest, "nom bo'sh");
-        (await JoinAsync(otherId, code)).StatusCode.Should().Be(HttpStatusCode.BadRequest, "kod boshqa o'rnatmaniki");
+        var foreign = await JoinAsync(otherId, code);
+        foreign.StatusCode.Should().Be(HttpStatusCode.BadRequest, "kod boshqa o'rnatmaniki");
+        (await foreign.Content.ReadFromJsonAsync<Contracts.V2.ProblemDto>(Api.Json))!.Code.Should().NotBe(Contracts.V2.ProblemCodes.JoinKindMismatch);
                 (await JoinAsync(installationId, code)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await JoinAsync(installationId, code)).StatusCode.Should().Be(HttpStatusCode.Conflict, "bir martalik");
 
@@ -115,6 +117,7 @@ public sealed class JoinTests : IDisposable
         var asDesktop = await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
             new JoinInstallationRequest(installationId, agentCode.Code, "begona", ClientKind.Desktop), Api.Json);
         asDesktop.StatusCode.Should().Be(HttpStatusCode.BadRequest, "agent kodi bilan desktop kaliti olinmaydi");
+        (await asDesktop.Content.ReadFromJsonAsync<Contracts.V2.ProblemDto>(Api.Json))!.Code.Should().Be(Contracts.V2.ProblemCodes.JoinKindMismatch);
         // eski klient (JSON'da Kind yo'q) ham Desktop so'ragan hisoblanadi
         (await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation, new { installationId, code = agentCode.Code, name = "eski" }, Api.Json))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -124,9 +127,10 @@ public sealed class JoinTests : IDisposable
 
         var desktopCode = await Read<JoinCodeResponse>(await admin.PostAsync(Api.Routes.JoinCodes(installationId), null));
         desktopCode.Kind.Should().Be(ClientKind.Desktop, "tanasiz — Desktop");
-        (await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
-            new JoinInstallationRequest(installationId, desktopCode.Code, "Agent", ClientKind.Agent), Api.Json))
-            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "kompyuter kodi bilan agent kaliti ham olinmaydi");
+        var asAgent = await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
+            new JoinInstallationRequest(installationId, desktopCode.Code, "Agent", ClientKind.Agent), Api.Json);
+        asAgent.StatusCode.Should().Be(HttpStatusCode.BadRequest, "kompyuter kodi bilan agent kaliti ham olinmaydi");
+        (await asAgent.Content.ReadFromJsonAsync<Contracts.V2.ProblemDto>(Api.Json))!.Code.Should().Be(Contracts.V2.ProblemCodes.JoinKindMismatch);
         (await Read<JoinInstallationResponse>(await JoinAsync(installationId, desktopCode.Code))).TabelBase.Should().BeGreaterThan(0);
 
         // Kalit turlari: bitta agent, bitta (yangi) desktop — begona tur yaratilmagan

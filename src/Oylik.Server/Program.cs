@@ -8,6 +8,9 @@ using Oylik.Contracts;
 using Oylik.Server;
 
 var builder = WebApplication.CreateBuilder(args);
+// B4 (1g): `dotnet Oylik.Server.dll admin …` — operator buyrug'i: konsolga faqat natija (EF/host loglari aralashmaydi)
+if (AdminCli.IsAdminCommand(args))
+    builder.Logging.ClearProviders();
 
 builder.Services.Configure<ServerOptions>(builder.Configuration.GetSection("Oylik"));
 builder.Services.Configure<ServerHostOptions>(builder.Configuration.GetSection("Server"));
@@ -82,6 +85,15 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 
 var app = builder.Build();
 
+// B4 (1g): operator buyrug'i ishlab turgan server bazasida — migratsiya qo'llanmaydi, veb-server ishga tushmaydi
+if (AdminCli.IsAdminCommand(args))
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8; // Windows konsoli: «», ·, —
+    using var cliScope = app.Services.CreateScope();
+    return await AdminCli.RunAsync(args, cliScope.ServiceProvider.GetRequiredService<ServerDb>(),
+        app.Services.GetRequiredService<TimeProvider>(), Console.Out);
+}
+
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
@@ -120,5 +132,6 @@ Endpoints.Map(app);
 app.MapHub<SyncHub>(Api.Routes.SyncHub);
 
 app.Run();
+return 0;
 
 public partial class Program;

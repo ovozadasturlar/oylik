@@ -85,11 +85,11 @@ public static class Endpoints
     // ---------- O'rnatma ----------
 
     /// <summary>
-    /// Yangi o'rnatma. Tiklash: InstallationId serverda bor bo'lsa (desktop bazasi yo'qolgan) — ro'yxatdan o'tish kaliti bilan
-    /// shu o'rnatmaga YANGI desktop kaliti beriladi; nomi o'zgarmaydi, eski kalitlar bekor qilinmaydi (boshqa desktop bo'lishi mumkin).
+    /// Yangi o'rnatma. B4 (1g): InstallationId serverda bor bo'lsa — 409 + audit, kalit BERILMAYDI (ro'yxat kaliti mavjud o'rnatmani
+    /// egallay olmaydi). Tiklash faqat server operatoridan: <c>admin join-code --installation &lt;id&gt; --kind desktop</c> (AdminCli).
     /// </summary>
     private static async Task<IResult> RegisterInstallation(
-        RegisterInstallationRequest req, ServerDb db, IOptions<ServerOptions> options, TimeProvider clock, ILoggerFactory logs)
+        RegisterInstallationRequest req, HttpContext http, ServerDb db, IOptions<ServerOptions> options, TimeProvider clock, ILoggerFactory logs)
     {
         var expected = options.Value.RegistrationKey;
         if (string.IsNullOrEmpty(expected) || !Secrets.FixedTimeEquals(req.RegistrationKey ?? "", expected))
@@ -100,21 +100,23 @@ public static class Endpoints
         var id = req.InstallationId is { } given && given != Guid.Empty ? given : Guid.NewGuid();
         var apiKey = Secrets.NewToken();
         var now = clock.GetUtcNow();
-        if (await db.Installations.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id) is { } existing)
+        if (await db.Installations.AnyAsync(i => i.Id == id))
         {
-            db.ApiKeys.Add(new ApiKey
+            db.AuditLog.Add(new AuditRecord
             {
-                Id = Guid.NewGuid(),
                 InstallationId = id,
-                KeyHash = Secrets.Hash(apiKey),
-                Name = existing.Name,
-                SiteIndex = 0, // asosiy mashina tiklanmoqda — tabel 1..
-                Kind = ClientKind.Desktop,
-                CreatedAt = now,
+                At = now,
+                IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+                Entity = "Installation",
+                EntityId = id,
+                Field = "RegisterRejected",
+                Comment = "mavjud o'rnatmaga qayta ro'yxat (kalit berilmadi)",
             });
             await db.SaveChangesAsync();
-            logs.CreateLogger("Oylik.Server.Installations").LogWarning("O'rnatma qayta kalitlandi: {InstallationId}", id);
-            return Results.Ok(new RegisterInstallationResponse(id, apiKey));
+            logs.CreateLogger("Oylik.Server.Installations").LogWarning(
+                "Mavjud o'rnatmaga qayta ro'yxat rad etildi: {InstallationId}, IP {Ip}", id, http.Connection.RemoteIpAddress);
+            return Problem(StatusCodes.Status409Conflict,
+                "Bu o'rnatma serverda bor — ulanish kodini server operatoridan oling (admin join-code).");
         }
 
         db.Installations.Add(new Installation { Id = id, Name = req.Name.Trim(), CreatedAt = now });
@@ -188,7 +190,7 @@ public static class Endpoints
         // B4 (1c): tur kodniki — agent kodi bilan desktop kaliti (va aksincha) olinmaydi; kod ishlatilmaydi (to'g'ri mashina ola oladi)
         var kind = req.Kind == ClientKind.Agent ? ClientKind.Agent : ClientKind.Desktop;
         if (kind != match.Kind)
-            return Problem(StatusCodes.Status400BadRequest, match.Kind == ClientKind.Agent
+            return V2.V2Results.Problem(StatusCodes.Status400BadRequest, Contracts.V2.ProblemCodes.JoinKindMismatch, match.Kind == ClientKind.Agent
                 ? "Bu kod agent uchun — kompyuter uchun kod yarating."
                 : "Bu kod kompyuter uchun — agent uchun kod yarating.");
 

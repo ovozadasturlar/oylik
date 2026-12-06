@@ -1,0 +1,172 @@
+using Microsoft.EntityFrameworkCore;
+using Oylik.Contracts;
+using Oylik.Contracts.V2;
+using Oylik.Server.V2;
+
+namespace Oylik.Server;
+
+/// <summary>
+/// B4 (1g): server operatori buyruqlari — tiklash faqat shu yerdan (ro'yxat kaliti xodimga berilmaydi). Ishlab turgan konteyner ichida:
+/// <c>docker exec &lt;konteyner&gt; dotnet Oylik.Server.dll admin …</c> — o'sha baza, migratsiya qo'llanmaydi, veb-server ishga tushmaydi.
+/// Har amal AuditLog'ga yoziladi (Machine = «server-cli»); parol va kod faqat konsolga chiqadi.
+/// </summary>
+public static class AdminCli
+{
+    public const string Machine = "server-cli";
+
+    public const int Ok = 0;
+    public const int Failed = 1;
+    public const int Usage = 2;
+
+    public static bool IsAdminCommand(string[] args) => args.Length > 0 && args[0] == "admin";
+
+    private const string Help = """
+        Foydalanish: dotnet Oylik.Server.dll admin <buyruq>
+          list                                              o'rnatmalar: Id, nom, xodim/voqea/oy soni, kalitlar
+          reset-password --installation <id>                admin paroli (yo'q bo'lsa yaratiladi), admin sessiyalari yopiladi
+          join-code --installation <id> --kind desktop|agent  bir martalik ulanish kodi (10 daqiqa)
+        """;
+
+    public static async Task<int> RunAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output)
+    {
+        var command = args.Length > 1 ? args[1] : "";
+        try
+        {
+            return command switch
+            {
+                "list" => await ListAsync(db, output),
+                "reset-password" => await ResetPasswordAsync(Options(args), db, clock, output),
+                "join-code" => await JoinCodeAsync(Options(args), db, clock, output),
+                _ => Fail(output, Help, Usage),
+            };
+        }
+        catch (UsageException ex)
+        {
+            return Fail(output, ex.Message + Environment.NewLine + Help, Usage);
+        }
+    }
+
+    private sealed class UsageException(string message) : Exception(message);
+
+    private static int Fail(TextWriter output, string message, int code)
+    {
+        output.WriteLine(message);
+        return code;
+    }
+
+    /// <summary><c>--nom qiymat</c> juftlari (2-argumentdan keyin).</summary>
+    private static Dictionary<string, string> Options(string[] args)
+    {
+        var options = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 2; i < args.Length; i++)
+        {
+            if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Length)
+                throw new UsageException($"Noto'g'ri argument: {args[i]}");
+            options[args[i][2..]] = args[++i];
+        }
+        return options;
+    }
+
+    private static async Task<Installation> InstallationAsync(Dictionary<string, string> options, ServerDb db)
+    {
+        if (!options.TryGetValue("installation", out var text) || !Guid.TryParse(text, out var id))
+            throw new UsageException("--installation <id> kerak.");
+        return await db.Installations.FirstOrDefaultAsync(i => i.Id == id)
+               ?? throw new UsageException($"O'rnatma topilmadi: {id}");
+    }
+
+    private static async Task<int> ListAsync(ServerDb db, TextWriter output)
+    {
+        var installations = await db.Installations.AsNoTracking().OrderBy(i => i.CreatedAt).ToListAsync();
+        if (installations.Count == 0)
+        {
+            output.WriteLine("O'rnatma yo'q.");
+            return Ok;
+        }
+        foreach (var i in installations)
+        {
+            var staff = await db.Staff.CountAsync(e => EF.Property<Guid>(e, ServerDb.InstallationColumn) == i.Id);
+            var events = await db.Events.CountAsync(e => e.InstallationId == i.Id);
+            var periods = await db.Periods.CountAsync(p => EF.Property<Guid>(p, ServerDb.InstallationColumn) == i.Id);
+            var users = await db.Users.CountAsync(u => u.InstallationId == i.Id);
+            var keys = await db.ApiKeys.AsNoTracking().Where(k => k.InstallationId == i.Id).Select(k => k.Kind).ToListAsync();
+            output.WriteLine($"{i.Id}  «{i.Name}»  yaratilgan {i.CreatedAt:yyyy-MM-dd}");
+            output.WriteLine($"    xodim {staff} · voqea {events} · oy {periods} · hisob {users} · kalitlar: desktop {keys.Count(k => k == ClientKind.Desktop)}, agent {keys.Count(k => k == ClientKind.Agent)}");
+        }
+        return Ok;
+    }
+
+    private static async Task<int> ResetPasswordAsync(Dictionary<string, string> options, ServerDb db, TimeProvider clock, TextWriter output)
+    {
+        var installation = await InstallationAsync(options, db);
+        var now = clock.GetUtcNow();
+        var password = PasswordHasher.NewPassword();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.InstallationId == installation.Id && u.LoginKey == InstallationSeed.AdminLogin);
+        var created = user is null;
+        if (user is null)
+        {
+            user = InstallationSeed.NewAdmin(installation.Id, password, now);
+            db.Users.Add(user);
+        }
+        else
+        {
+            user.PasswordHash = PasswordHasher.Hash(password);
+            user.PasswordChangedAt = now;
+            user.Role = UserRole.Admin;
+            user.IsActive = true;
+            foreach (var s in await db.Sessions.Where(s => s.InstallationId == installation.Id && s.UserId == user.Id && s.RevokedAt == null).ToListAsync())
+                s.RevokedAt = now;
+        }
+        db.AuditLog.Add(new AuditRecord
+        {
+            InstallationId = installation.Id,
+            At = now,
+            Machine = Machine,
+            Entity = "User",
+            EntityId = user.Id,
+            Field = created ? "Created" : "Password",
+            NewValue = created ? $"{user.Login} ({user.Role})" : null,
+            Comment = "server operatori (CLI)",
+        });
+        await db.SaveChangesAsync();
+        output.WriteLine(created ? "Admin hisobi yaratildi." : "Admin paroli tiklandi, uning sessiyalari yopildi.");
+        output.WriteLine($"Login: {user.Login}");
+        output.WriteLine($"Parol: {password}");
+        output.WriteLine("Parol faqat shu yerda ko'rsatiladi — kirgach almashtiring.");
+        return Ok;
+    }
+
+    private static async Task<int> JoinCodeAsync(Dictionary<string, string> options, ServerDb db, TimeProvider clock, TextWriter output)
+    {
+        var installation = await InstallationAsync(options, db);
+        var kind = options.GetValueOrDefault("kind") switch
+        {
+            "desktop" => ClientKind.Desktop,
+            "agent" => ClientKind.Agent,
+            _ => throw new UsageException("--kind desktop|agent kerak."),
+        };
+        var now = clock.GetUtcNow();
+        string code;
+        do code = Secrets.NewPairingCode();
+        while (await db.JoinCodes.AnyAsync(c => c.Code == code && c.InstallationId == installation.Id && c.UsedAt == null && c.ExpiresAt > now));
+        var expiresAt = now + Api.PairingCodeLifetime;
+        var joinCode = new JoinCode { Code = code, InstallationId = installation.Id, ExpiresAt = expiresAt, Kind = kind };
+        db.JoinCodes.Add(joinCode);
+        db.AuditLog.Add(new AuditRecord
+        {
+            InstallationId = installation.Id,
+            At = now,
+            Machine = Machine,
+            Entity = "JoinCode",
+            EntityId = Guid.Empty,
+            Field = "Created",
+            NewValue = kind.ToString(),
+            Comment = "server operatori (CLI)",
+        });
+        await db.SaveChangesAsync();
+        output.WriteLine($"Kompyuter ID: {installation.Id}");
+        output.WriteLine($"Ulanish kodi ({(kind == ClientKind.Agent ? "agent" : "kompyuter")} uchun): {code}");
+        output.WriteLine($"Amal qiladi: {expiresAt:yyyy-MM-dd HH:mm} UTC gacha, bir martalik.");
+        return Ok;
+    }
+}

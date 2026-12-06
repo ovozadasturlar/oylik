@@ -230,6 +230,7 @@ public sealed partial class SetupViewModel : ObservableObject
         {
             Message = (IsJoin, ex.Status) switch
             {
+                (true, HttpStatusCode.BadRequest) when ex.Code == ProblemCodes.JoinKindMismatch => Strings.JoinCodeIsForAgent,
                 (true, HttpStatusCode.BadRequest or HttpStatusCode.NotFound) => Strings.JoinCodeWrong,
                 (true, HttpStatusCode.Conflict) => Strings.JoinCodeUsed,
                 (true, HttpStatusCode.Gone) => Strings.JoinCodeExpired,
