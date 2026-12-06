@@ -108,6 +108,55 @@ internal sealed class ClientTopology : IAsyncDisposable
         return new AgentNode(name, store, bridge, terminal);
     }
 
+    /// <summary>Bosqich 8: bitta agent, BIR NECHTA soxta terminal (agent.json: seriya aniqlanadi, eshik nomi, rejim).</summary>
+    public sealed class MultiAgentNode(string name, AgentStore store, AgentBridge bridge, IReadOnlyList<FakeHikTerminal> terminals, Func<AgentBridge> restart)
+    {
+        public string Name => name;
+        public AgentStore Store => store;
+        public AgentBridge Bridge { get; private set; } = bridge;
+        public IReadOnlyList<FakeHikTerminal> Terminals => terminals;
+        public Task<AgentBridgeTick> TickAsync() => Bridge.TickAsync();
+        internal void Replace(AgentBridge next) => Bridge = next;
+        internal Func<AgentBridge> Restart => restart;
+    }
+
+    /// <summary>Agent + terminallar ro'yxati (manzil → soxta terminal; vaqt API'si yo'q — soat farqi o'lchanmaydi). Terminal tartibi — ro'yxat tartibi.</summary>
+    public async Task<MultiAgentNode> AddAgentAsync(DesktopNode main, string name, params (string Serial, string Ip, string DoorName, TerminalMode Mode)[] terminals)
+    {
+        var home = Path.Combine(Root, name);
+        Directory.CreateDirectory(home);
+        var store = new AgentStore(new AppPaths(home));
+        await store.OpenAsync();
+        _owned.Add(store);
+        var fakes = terminals.ToDictionary(t => HikTerminalClient.NormalizeUrl(t.Ip), t => new FakeHikTerminal { SerialNo = t.Serial, LocalTime = null });
+        HikTerminalClient TerminalClient(string url, string password) => new(url, "admin", password, new HttpClient(fakes[HikTerminalClient.NormalizeUrl(url)]));
+        var model = new AgentSettingsModel(store, Clock, serverHttp: _ => Server.CreateClient(), terminalClientFactory: TerminalClient);
+        var code = (await main.Client.CreateJoinCodeAsync(main.InstallationId)).Code;
+        var joined = await model.JoinAsync(null, Url, main.InstallationId.ToString(), code);
+        joined.Ok.Should().BeTrue($"{name} JOIN: {joined}");
+        foreach (var t in terminals)
+        {
+            var saved = await model.SaveTerminalAsync(new TerminalConfig { Name = t.DoorName, Url = t.Ip, Mode = t.Mode }, "pass");
+            saved.Ok.Should().BeTrue($"{name} terminal {t.DoorName}: {saved.Outcome} {saved.Error}");
+            saved.Terminal!.Serial.Should().Be(t.Serial, "seriya qurilmadan");
+        }
+        AgentBridge NewBridge()
+        {
+            var b = new AgentBridge(store, Clock, serverHttp: _ => Server.CreateClient(), terminalFactory: TerminalClient,
+                discover: (_, _, _) => Task.FromResult<string?>(null), options: new AgentBridgeOptions { AgentName = name });
+            _owned.Add(b);
+            return b;
+        }
+        return new MultiAgentNode(name, store, NewBridge(), terminals.Select(t => fakes[HikTerminalClient.NormalizeUrl(t.Ip)]).ToList(), NewBridge);
+    }
+
+    /// <summary>Agent jarayoni qayta ishga tushdi: yangi sikl, o'sha agent.db/agent.json (xotiradagi holat yo'qoladi).</summary>
+    public MultiAgentNode RestartAgent(MultiAgentNode agent)
+    {
+        agent.Replace(agent.Restart());
+        return agent;
+    }
+
     /// <summary>Telefon (qorovul): asosiy desktop bergan bog'lash kodi bilan.</summary>
     public async Task<(HttpClient Phone, Guid DeviceId)> PairPhoneAsync(DesktopNode main, string name = "Qorovul-1")
     {

@@ -152,9 +152,19 @@ ko'rsatadi; `docs/agent.schema.json` bilan bir xil, agent o'zi yozib qo'yadi) va
   o'qiydi; fayl boshqa kompyuterda ochilmaydi). Faylga ochiq `"password": "..."` yozilsa agent 1 s ichida o'qib shifrlab saqlaydi va
   o'rniga `"<saqlangan>"` qo'yadi (log: `agent.json: N terminal paroli shifrlab saqlandi`).
 - **Maydonlar.** `serial` — terminal kaliti (IP almashsa ham); bo'sh qoldirilsa agent birinchi ulanishda o'zi yozadi (parol/kursor
-  manzil kalitidan seriyaga ko'chadi). `name` — eshik nomi (≤ 40, takrorlanmas; bo'sh → «Terminal N»). `url` — `192.168.1.2` yoki
-  `http://…`. `mode`: `button` — Tugma bilan (standart), `auto` — Avtomatik (almashinuv), `in` — Faqat kirish, `out` — Faqat chiqish.
-  `enabled` — o'chiq terminal so'ralmaydi. Eng ko'pi 10 terminal. Izohlar (`//`) va oxirgi vergul ruxsat.
+  manzil kalitidan seriyaga ko'chadi). `name` — eshik nomi (≤ 40, takrorlanmas; bo'sh → «Terminal N»); serverda qurilma nomi shundan
+  (desktop davomatda «Kirish», «Garaj» deb ko'radi). `url` — `192.168.1.2` yoki `http://…`. `enabled` — o'chiq terminal so'ralmaydi.
+  Eng ko'pi 10 terminal. Izohlar (`//`) va oxirgi vergul ruxsat.
+- **Rejimlar (`mode`) — Keldi/Ketdi qarori serverda, agent rejimni yuboradi:**
+
+  | `mode` | Oynada | Terminal ekrani | Qaror |
+  |---|---|---|---|
+  | `button` (standart) | Tugma bilan | Kelish/Ketish tugmalari | xodim bosgan tugma (`checkIn`/`checkOut`); bosmasa — avtomatik |
+  | `auto` | Avtomatik | tugmasiz | xodimning oxirgi holatiga qarab (barcha manbalar: boshqa terminal, telefon, qo'lda): Ketdi/yo'q → Keldi, aks holda Ketdi; ochiq Keldi smena chegarasidan eski bo'lsa — yangi Keldi (A4 «Tasdiqlash kerak») |
+  | `in` | Faqat kirish | tugmasiz | har tanish = Keldi |
+  | `out` | Faqat chiqish | tugmasiz | har tanish = Ketdi |
+
+  Bir xodimning 2 daqiqa ichidagi bir xil turdagi takrori (A10) manbalar orasida ham yozilmaydi (`Skipped`).
 - **Xato faylda** (noma'lum rejim/maydon, takror seriya/nom/manzil, nom uzun, JSON sintaksisi) — fayl butunlay rad etiladi, agent
   **oxirgi to'g'ri sozlama** bilan ishlaydi; log va trayda qator bilan: `agent.json 12-qator: rejim noma'lum "kirish" (button | auto | in | out)`.
 - **Qayta ishga tushirmasdan.** Fayl kuzatiladi (1 s debounce) — saqlangach sikl darhol yangi sozlama bilan tick qiladi. Agent o'zi
@@ -256,6 +266,14 @@ bermasa tray birinchi qatorda «Xizmat javob bermayapti…» deydi; tray menyusi
 
 O'chirish: `Oylik.Agent.exe --uninstall-service` (Admin) — xizmat to'xtatilib o'chiriladi; fayllar qoladi.
 Qo'lda (sc bilan) o'rnatish ham mumkin — `binPath` da `--service --home "<papka>"` bo'lsin.
+
+**Xizmat bilan o'rnatish tartibi (mijozda):**
+1. Agent kompyuteri — doim yoqiq, terminal tarmog'ini ko'radigan (noutbuk emas); `Oylik.Agent.exe` ni `C:\Oylik\` ga nusxalang.
+2. Shu foydalanuvchi nomidan bir marta argumentsiz ishga tushiring → tray → «Sozlamalar…»: Server (asosiy kompyuterdan ulanish kodi), Terminallar
+   (har eshik: nom, manzil, parol, rejim) → agent.json/agent.secrets `%LOCALAPPDATA%\Oylik` da; eski (v3) agent bo'lsa sozlama o'zi ko'chadi.
+3. Tray → «Chiqish», keyin Admin PowerShell: `& "C:\Oylik\Oylik.Agent.exe" --install-service` → `sc query OylikAgent` → RUNNING.
+4. Startup'ga yorliq: `"C:\Oylik\Oylik.Agent.exe" --tray` (eski argumentsiz yorliq ham o'zi faqat tray bo'ladi).
+5. Tekshiruv: trayda «Terminallar: N/N ulangan», desktop Davomatda tanish eshik nomi bilan; log — `%LOCALAPPDATA%\Oylik\logs`.
 
 ## B variant — faqat Startup (xizmatsiz: foydalanuvchi kirganda worker + tray bitta jarayonda; eski usul)
 

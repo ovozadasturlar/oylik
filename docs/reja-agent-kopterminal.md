@@ -143,6 +143,29 @@ Ish vaqtida qoida bajarilgan (desktop agentni ham, terminalni ham bilmaydi), lek
 5. Mijozda: ikkinchi terminal — agentda qo'shish (nom, rejim) → avtomatik yozish → tekshiruv (Kirish terminalida tanish →
    Davomatda Keldi, Chiqishda → Ketdi, manba nomlari to'g'ri, A4 holati «Tasdiqlash kerak»da).
 
+### Bajarilganlar (2026-12-06, oy-agent; commitlar)
+
+| Bo'lim | Holat | Commit |
+|---|---|---|
+| §0 mustahkamlash (rejoin kesh/outbox, bo'sh o'rnatma «Davom et», «Dastlabki import: N kun», EventId eski formula) | ✅ | e9c236b |
+| §1 agent.json + agent.secrets kutubxonasi (sxema, qator raqamli validatsiya, atomar yozish, kuzatuv) | ✅ | 6b29cc5 |
+| §1 agent.db v4: sozlama faylda, kursorlar seriya bo'yicha, v3 migratsiyasi; bridge/model agent.json'dan | ✅ | f3fdbdb |
+| §6 Terminallar ro'yxati (eski oynada) | ✅ | 30c0205 |
+| §4 Windows xizmati (`--service`, `--install-service`) + alohida tray (`--tray`), named pipe | ✅ | dfab1c1 |
+| §6a agent matnlari Agent loyihasida (AgentStrings, 3 til), ArchitectureTests istisnosiz | ✅ | 7ed1c29 |
+| §6 yangi Sozlamalar oynasi (desktop uslubi, 5 bo'lim); agent.db v5 (terminal bo'yicha belgilar, tanishlar outbox'i, epoch) | ✅ | 7377fa5 |
+| §2–3 agent: barcha yoqilgan terminallar parallel, xom tanishlar → server qarori, PUT terminals/status v2, sbros epoch, soat farqi, Unknown qayta | ✅ | 97e166f |
+| §2 server: Terminals/TerminalTaps, 4 rejim qarori, A10 manbalar orasida, idempotentlik, egalik, v2 buyruqlar (oy-exe) | ✅ | ec12884, f023459 |
+| Uchdan-uchgacha: 1 agent + 3 terminal (Kirish/Chiqish/Avtomatik) + 2 desktop + telefon | ✅ | `tests/Oylik.Server.Tests/EndToEnd/MultiTerminalTopologyTests.cs` |
+
+**Ochiq qolganlar:**
+- Terminal vaqtini tuzatish (ISAPI `PUT /ISAPI/System/time`) — hozir faqat o'lchash/ogohlantirish (`clockDriftSec`).
+- Haqiqiy qurilmada ISAPI rejim tekshiruvi (`in`/`out`/`auto` da tugmalar yashirinadimi, qotirilgan status) — mijozda.
+- v1 `PUT /api/terminal/status` (AgentId, eski desktop paneli) — `LegacyDesktopSync` o'chirilganda olib tashlanadi.
+- §0.4 Devices o'rnatma bo'yicha `(InstallationId, Id)` — oy-exe (B2.0 dan keyin); shundan keyin `AgentSettingsTests.Rejoin_…` qat'iylashadi
+  (hozir o'sha terminal A→B o'tganda v2 status 400 «DeviceId boshqa qurilmaga tegishli»).
+- Mijozda ikkinchi terminal (§7.5) — o'rnatishda.
+
 ## 8. Ochiq savollar (foydalanuvchiga)
 
 1. 4 rejim nomlari: «Tugma bilan», «Avtomatik», «Faqat kirish», «Faqat chiqish» — ma'qulmi?
