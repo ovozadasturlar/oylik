@@ -451,6 +451,28 @@ public sealed partial class PayrollPageViewModel : ObservableObject
             await LoadAsync(period.Id);
     }
 
+    /// <summary>Testlar uchun: «Excel'dan import» oynasi o'rniga.</summary>
+    public Func<V2ImportViewModel, Task>? ImportEditor { get; set; }
+
+    /// <summary>TZ 5.7 (Admin/Buxgalter): import oynasi; oy sifatida import bo'lsa — shu oy ochiladi.</summary>
+    [RelayCommand]
+    public async Task ImportExcelAsync()
+    {
+        if (!CanEdit)
+            return;
+        var vm = new V2ImportViewModel(_api, _dialogs, Key);
+        await vm.LoadAsync();
+        if (ImportEditor is not null)
+            await ImportEditor(vm);
+        else if (_dialogs() is { } dialogs)
+            await dialogs.ShowDialogAsync(new V2ImportWindow { DataContext = vm });
+        if (vm.Result is null)
+            return;
+        await LoadAsync(Period?.Id);
+        if (vm.ImportedPeriod is { } k && _periods.FirstOrDefault(p => p.Year == k.Year && p.Month == k.Month) is { } imported && imported.Id != Period?.Id)
+            await LoadAsync(imported.Id);
+    }
+
     /// <summary>A9: bitta qator — davomatdagi kelgan kunlar Kun ustuniga.</summary>
     [RelayCommand]
     public Task CopyAttendanceAsync(PayrollLineRow? row) =>

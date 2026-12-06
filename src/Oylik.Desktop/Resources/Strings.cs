@@ -265,6 +265,22 @@ public static partial class Strings
     };
     public static string ImportError(ImportIssue issue) => F($"Xato: {ImportIssueText(issue)}", $"Ошибка: {ImportIssueText(issue)}");
 
+    // B2.6: v2 import — Excel klientda (Oylik.Client.Excel); matnlar eski qobiq bilan bir xil
+    public static string ImportIssueText(Client.Excel.ImportIssue issue) => ImportIssueText(ToLegacy(issue));
+    public static string ImportError(Client.Excel.ImportIssue issue) => ImportError(ToLegacy(issue));
+    private static ImportIssue ToLegacy(Client.Excel.ImportIssue i) =>
+        new((ImportIssueKind)(int)i.Kind, i.Row, i.Column, i.Text, i.Value, i.Salary, i.Daily, i.DaysInMonth);
+    public static string ImportLinkNoteV2 => L(
+        "Bir xil ismli xodim (harf katta-kichikligi va bo'shliqlar farqsiz) mavjudiga bog'lanadi — kartasidagi oklad va stavka yangilanadi.",
+        "Сотрудник с таким же именем (без учёта регистра и пробелов) связывается с существующим — оклад и ставка в карточке обновляются.");
+    public static string ImportDoneV2(Contracts.V2.ImportResponse r)
+    {
+        var text = F(
+            $"Import tugadi: {r.EmployeesCreated} ta yangi xodim, {r.EmployeesUpdated} ta xodim kartasi yangilandi, {r.LinesWritten} ta qator, o'tkazildi: {r.Skipped}.",
+            $"Импорт завершён: новых сотрудников — {r.EmployeesCreated}, обновлено карточек — {r.EmployeesUpdated}, строк — {r.LinesWritten}, пропущено: {r.Skipped}.");
+        return r.Warnings.Count == 0 ? text : text + "\n\n" + string.Join("\n", r.Warnings);
+    }
+
     // Sozlamalar
     public static string CompanyName => L("Korxona nomi", "Название организации");
     public static string DaysInMonth => L("Oydagi kunlar (Kunlik = Oklad ÷ N)", "Дней в месяце (ставка в день = Оклад ÷ N)");

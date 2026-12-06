@@ -392,6 +392,7 @@ public static class PayrollEndpoints
     /// Fayl desktopda o'qiladi; bu yerga tuzilma. Xodim ism bo'yicha (katta-kichik harf, bo'shliqlar farqsiz) topiladi — yo'q bo'lsa
     /// yaratiladi (tabel: raqamli bo'lsa va bo'sh bo'lsa — o'sha, aks holda keyingisi), bor bo'lsa karta oklad/stavkasi yangilanadi.
     /// Oy yo'q bo'lsa yaratiladi (R5 tekshiruvi bilan); yopiq — 409 PERIOD_CLOSED. Qator: oklad, stavka, kun; avans — oyning 1-kuni.
+    /// TZ 5.7 «faqat xodimlar» (<see cref="ImportRequest.EmployeesOnly"/>): karta (yangi xodim, oklad/stavka, tarmoq) — oy, qator, avans yozilmaydi.
     /// </summary>
     private static Task<IResult> Import(ImportRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
         RunAsync(http, ws, write: true, async caller =>
@@ -403,13 +404,13 @@ public static class PayrollEndpoints
 
             var engine = ws.NewEngine();
             var key = new Domain.MonthKey(req.Year, req.Month);
-            var period = ws.FindPeriod(key);
-            if (period is null)
+            var period = req.EmployeesOnly ? null : ws.FindPeriod(key);
+            if (period is null && !req.EmployeesOnly)
             {
                 period = engine.CreatePeriod(key, [], ws.Periods); // R5; qatorlar — faqat fayldagilar
                 ws.AddPeriod(period);
             }
-            period.EnsureOpen();
+            period?.EnsureOpen();
 
             var byName = new Dictionary<string, Domain.Employee>(Domain.NameComparer.Instance);
             foreach (var e in ws.Staff)
@@ -458,6 +459,9 @@ public static class PayrollEndpoints
                         warnings.Add($"{i + 1}-qator: «{row.BranchName.Trim()}» tarmog'i topilmadi — tarmoqsiz.");
                 }
 
+                if (period is null)
+                    continue; // faqat xodimlar
+
                 var line = period.FindLine(employee.Id) ?? engine.AddLine(period, employee);
                 if (line.MonthlySalary != row.MonthlySalary)
                     engine.Log("PayrollLine", line.Id, "MonthlySalary", Domain.NumberText.Money(line.MonthlySalary), Domain.NumberText.Money(row.MonthlySalary), "Excel'dan");
@@ -473,8 +477,9 @@ public static class PayrollEndpoints
                 written++;
             }
 
-            await ws.SaveAsync(engine, caller, period.Id);
-            sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
+            await ws.SaveAsync(engine, caller, period?.Id);
+            if (period is not null)
+                sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
             if (created + updated > 0)
                 sync.Nudge(caller.InstallationId, SyncTopic.Employees);
             return Results.Ok(new ImportResponse(created, updated, written, skipped, warnings));

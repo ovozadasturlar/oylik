@@ -155,6 +155,9 @@ public sealed partial class LocalizationTests : IDisposable
         type == typeof(ExcusedKind) ? ExcusedKind.Paid :
         type == typeof(DateOnly?) ? new DateOnly(2026, 10, 1) :
         type == typeof(PayrollLine) ? new PayrollLine { PayMode = PayMode.Schedule, MonthlySalary = 6_000_000, PlannedMinutes = 10_800, WorkedMinutes = 10_350, OvertimeMinutes = 90, OvertimePay = 75_000, BasePay = 5_750_000, OvertimePolicy = OvertimePolicy.Multiplier, OvertimeValue = 1.5m } :
+        // B2.6: server ogohlantirishlari o'zbekcha matn (tarjimasiz) — namunada bo'sh
+        type == typeof(Oylik.Contracts.V2.ImportResponse) ? new Oylik.Contracts.V2.ImportResponse(3, 2, 57, 1, []) :
+        type == typeof(Oylik.Client.Excel.ImportIssue) ? new Oylik.Client.Excel.ImportIssue(Oylik.Client.Excel.ImportIssueKind.DailyComputed, 7, "Оклад", "абв", 32, 6_000_000, 200_000, 30) :
         throw new NotSupportedException($"Strings testiga namunaviy {type} qo'shing");
 
     [Theory]

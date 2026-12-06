@@ -51,7 +51,8 @@ internal sealed class ScriptedDialogs : IDialogs
         return Task.FromResult(Choices.Count > 0 ? Choices.Dequeue() : -1);
     }
 
-    public Task<string?> PickOpenExcelAsync() => Task.FromResult<string?>(null);
+    public string? OpenExcel { get; set; }
+    public Task<string?> PickOpenExcelAsync() => Task.FromResult(OpenExcel);
     public Task<string?> PickImageAsync() => Task.FromResult(Image);
 
     public Task ShowImageAsync(string title, byte[] image)

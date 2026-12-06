@@ -10,7 +10,5 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Oylik.Server\Oylik.Server.csproj" />
     <ProjectReference Include="..\..\src\Oylik.Client\Oylik.Client.csproj" />
-    <!-- Faqat seed rejimi: docs/sample.xlsx ni o'qish (ExcelImporter; B2.6 da Client'ga ko'chadi) -->
-    <ProjectReference Include="..\..\src\Oylik.Data\Oylik.Data.csproj" />
   </ItemGroup>
 </Project>

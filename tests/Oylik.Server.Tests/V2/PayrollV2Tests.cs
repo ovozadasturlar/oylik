@@ -153,6 +153,29 @@ public abstract class PayrollV2Scenarios : IAsyncLifetime
         (await PageAsync(period.Id)).Lines.Single(l => l.EmployeeId == olim.EmployeeId).Total.Should().Be(6_000_000);
     }
 
+    /// <summary>TZ 5.7 «faqat xodimlar»: yangi xodim va karta (oklad/stavka) — oy, qator, avans yozilmaydi; ochiq oy bo'lsa ham.</summary>
+    protected async Task Import_employees_only_writes_cards_but_no_month_lines()
+    {
+        var res = await Ok<ImportResponse>(await _buxgalter.PostAsJsonAsync(ApiV2.Routes.Import, new ImportRequest(2026, 10,
+            [new("Нодир", 3_000_000, 100_000, 20, Advance: 500_000)], EmployeesOnly: true), Api.Json));
+        res.Should().Match<ImportResponse>(x => x.EmployeesCreated == 1 && x.LinesWritten == 0 && x.Skipped == 0);
+        (await _buxgalter.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Should().BeEmpty("oy yaratilmaydi");
+        var employees = (await _buxgalter.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!;
+        employees.Should().ContainSingle(e => e.FullName == "Нодир" && e.MonthlySalary == 3_000_000 && e.DailyRate == 100_000);
+
+        var period = await CreatePeriodAsync(2026, 10);
+        var before = await PageAsync(period.Id);
+        res = await Ok<ImportResponse>(await _buxgalter.PostAsJsonAsync(ApiV2.Routes.Import, new ImportRequest(2026, 10,
+            [new("НОДИР", 3_600_000, 120_000, 25, Advance: 700_000), new("Гайрат", 2_000_000, 66_667, 10)], EmployeesOnly: true), Api.Json));
+        res.Should().Match<ImportResponse>(x => x.EmployeesCreated == 1 && x.EmployeesUpdated == 1 && x.LinesWritten == 0);
+        var after = await PageAsync(period.Id);
+        after.Summary.TotalAdvance.Should().Be(before.Summary.TotalAdvance, "avans yozilmaydi");
+        after.Lines.Should().NotContain(l => l.FullName == "Гайрат" && l.DaysWorked != 0, "kun yozilmaydi");
+        after.Lines.Where(l => l.FullName == "Нодир").Should().OnlyContain(l => l.DaysWorked == 0 && l.AdvanceTotal == 0);
+        (await _buxgalter.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!
+            .Should().ContainSingle(e => e.FullName == "Нодир" && e.MonthlySalary == 3_600_000 && e.DailyRate == 120_000, "karta yangilandi, dublikat bog'landi");
+    }
+
     protected async Task Roles_guard_payroll_endpoints()
     {
         var period = await CreatePeriodAsync(2026, 10);
@@ -291,6 +314,9 @@ public sealed class PayrollV2Tests : PayrollV2Scenarios
     public Task Roles_guard_payroll_endpoints_() => Roles_guard_payroll_endpoints();
 
     [Fact]
+    public Task Import_employees_only_writes_cards_but_no_month_lines_() => Import_employees_only_writes_cards_but_no_month_lines();
+
+    [Fact]
     public Task R5_R7_R10_open_period_exists_closed_month_and_line_removal_() => R5_R7_R10_open_period_exists_closed_month_and_line_removal();
 
     [Fact]
@@ -325,6 +351,9 @@ public sealed class PayrollV2PostgresTests : PayrollV2Scenarios
 
     [PostgresFact]
     public Task Roles_guard_payroll_endpoints_() => Roles_guard_payroll_endpoints();
+
+    [PostgresFact]
+    public Task Import_employees_only_writes_cards_but_no_month_lines_() => Import_employees_only_writes_cards_but_no_month_lines();
 
     [PostgresFact]
     public Task R5_R7_R10_open_period_exists_closed_month_and_line_removal_() => R5_R7_R10_open_period_exists_closed_month_and_line_removal();
