@@ -8,7 +8,8 @@ public enum PeriodStatus
     Closed = 1,
 }
 
-public sealed record PeriodDto(Guid Id, int Year, int Month, PeriodStatus Status, DateTimeOffset? ClosedAt, string RowVersion);
+/// <summary><paramref name="Summary"/> — faqat GET /periods ro'yxatida (TZ 5.5 ustunlari: xodimlar, jami, avans, qoldiq); boshqa javoblarda null.</summary>
+public sealed record PeriodDto(Guid Id, int Year, int Month, PeriodStatus Status, DateTimeOffset? ClosedAt, string RowVersion, PayrollSummaryDto? Summary = null);
 
 public sealed record CreatePeriodRequest(int Year, int Month);
 
