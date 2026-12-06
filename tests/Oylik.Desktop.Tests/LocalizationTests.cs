@@ -103,6 +103,8 @@ public sealed partial class LocalizationTests : IDisposable
             yield return ($"ExcusedName.{kind}", Strings.ExcusedName(kind));
         foreach (var role in Enum.GetValues<UserRole>())
             yield return ($"RoleName.{role}", Strings.RoleName(role));
+        foreach (var role in Enum.GetValues<Oylik.Contracts.V2.UserRole>())
+            yield return ($"RoleNameV2.{role}", Strings.RoleNameV2(role));
         foreach (var mode in Enum.GetValues<PayMode>())
             yield return ($"PayModeName.{mode}", Strings.PayModeName(mode));
         // Agent tray matnlari — Agent loyihasida (AgentStringsTests), desktop Strings'da agent turi yo'q (ArchitectureTests)
@@ -128,6 +130,7 @@ public sealed partial class LocalizationTests : IDisposable
         type == typeof(int) ? 3 :
         type == typeof(decimal) ? 47.5m :
         type == typeof(UserRole) ? UserRole.Accountant :
+        type == typeof(Oylik.Contracts.V2.UserRole) ? Oylik.Contracts.V2.UserRole.Buxgalter :
         type == typeof(DateTimeOffset) ? At :
         type == typeof(DateTimeOffset?) ? At :
         type == typeof(DateOnly) ? new DateOnly(2026, 10, 12) :

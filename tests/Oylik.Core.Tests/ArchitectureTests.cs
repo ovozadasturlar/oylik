@@ -30,6 +30,15 @@ public sealed class ArchitectureTests
     private static string Desktop => AssemblyPath("Oylik.Desktop", "Oylik");
     private static string Agent => AssemblyPath("Oylik.Agent", "Oylik.Agent");
     private static string Server => AssemblyPath("Oylik.Server", "Oylik.Server");
+    private static string Client => AssemblyPath("Oylik.Client", "Oylik.Client");
+
+    private static List<string> ReferencedAssemblies(string path) => TypeReferences(path).Select(t => t.Assembly).Distinct().ToList();
+
+    private static bool IsDatabaseOrUi(string assembly) =>
+        assembly.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
+        || assembly.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal)
+        || assembly.StartsWith("Npgsql", StringComparison.Ordinal)
+        || assembly.StartsWith("Avalonia", StringComparison.Ordinal);
 
     /// <summary>Assembly murojaat qiladigan tashqi turlar: (assembly, to'liq nom). Ichki (nested) turlar — tashqi tur nomi bilan.</summary>
     private static List<(string Assembly, string Type)> TypeReferences(string path)
@@ -116,6 +125,48 @@ public sealed class ArchitectureTests
             .Distinct()
             .ToList();
         used.Should().BeEmpty("agent o'z agent.db si bilan ishlaydi — desktop bazasi va oylik xizmati agentda yo'q");
+    }
+
+    // ---------- B2: yupqa klient chegaralari ----------
+
+    [Fact]
+    public void Client_layer_has_no_database_ui_or_server()
+    {
+        var refs = ReferencedAssemblies(Client);
+        refs.Should().NotContain(["Oylik.Data", "Oylik.Server", "Oylik", "Oylik.Agent"], "klient faqat Contracts + Core ustida");
+        refs.Where(IsDatabaseOrUi).Should().BeEmpty("klientda baza (EF/SQLite/PG) va UI yo'q");
+    }
+
+    [Fact]
+    public void Desktop_never_links_the_server_or_ef_directly()
+    {
+        var refs = ReferencedAssemblies(Desktop);
+        refs.Should().NotContain("Oylik.Server", "server desktopga faqat testlarda (in-process) ulanadi");
+        refs.Where(a => a.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) || a.StartsWith("Npgsql", StringComparison.Ordinal))
+            .Should().BeEmpty("desktop EF'ni to'g'ridan-to'g'ri ishlatmaydi (B2.8 da Oylik.Data ham ketadi)");
+    }
+
+    [Fact]
+    public void Agent_does_not_use_the_desktop_client()
+    {
+        ReferencedAssemblies(Agent).Should().NotContain("Oylik.Client", "agent o'z HttpAgentServer'i bilan ishlaydi");
+    }
+
+    /// <summary>v2 qobiq fayllari lokal bazaga tegmaydi (aralash holat yo'q): Oylik.Data, PayrollService, AppPaths.Database ishlatilmaydi.</summary>
+    [Fact]
+    public void V2_shell_sources_do_not_touch_the_local_database()
+    {
+        var root = Path.Combine(Repo(), "src", "Oylik.Desktop");
+        var files = Directory.EnumerateFiles(Path.Combine(root, "V2"), "*.*", SearchOption.AllDirectories)
+            .Append(Path.Combine(root, "App.V2.cs"))
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".axaml", StringComparison.Ordinal))
+            .ToList();
+        files.Should().NotBeEmpty();
+        files.Where(f => File.ReadAllText(f) is var text
+                         && (text.Contains("Oylik.Data", StringComparison.Ordinal) || text.Contains("PayrollService", StringComparison.Ordinal)
+                             || text.Contains("AppPaths", StringComparison.Ordinal) || text.Contains("OylikDbContext", StringComparison.Ordinal)))
+            .Select(f => Path.GetRelativePath(root, f))
+            .Should().BeEmpty();
     }
 
     [Fact]

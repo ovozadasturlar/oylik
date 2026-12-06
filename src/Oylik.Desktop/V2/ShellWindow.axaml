@@ -1,0 +1,148 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v2="using:Oylik.Desktop.V2"
+        xmlns:r="using:Oylik.Desktop.Resources"
+        x:Class="Oylik.Desktop.V2.ShellWindow"
+        x:DataType="v2:ShellViewModel"
+        Title="{x:Static r:Strings.AppName}"
+        Icon="/Assets/oylik.ico"
+        Width="1280" Height="760" MinWidth="1100" MinHeight="620"
+        WindowStartupLocation="CenterScreen" WindowState="Maximized"
+        Background="{DynamicResource GroundBrush}">
+
+  <Window.DataTemplates>
+    <DataTemplate DataType="v2:PlaceholderPage">
+      <StackPanel Margin="32,28" Spacing="8">
+        <TextBlock Text="{Binding Title}" FontSize="22" FontWeight="Bold" />
+        <TextBlock Text="{Binding Hint}" Classes="muted" />
+      </StackPanel>
+    </DataTemplate>
+  </Window.DataTemplates>
+
+  <Grid ColumnDefinitions="232,*">
+
+    <!-- Chap navigatsiya: rol bo'yicha bo'limlar (Qorovul — faqat Bugun) -->
+    <Border Classes="v2sidebar" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="12,20">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="10,0,0,20">
+          <Image Source="/Assets/oylik-256.png" Width="34" Height="34" RenderOptions.BitmapInterpolationMode="HighQuality" />
+          <TextBlock Text="{x:Static r:Strings.AppName}" FontWeight="Bold" FontSize="16" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="10,12,0,0">
+          <Separator Margin="-10,0,0,6" />
+          <DockPanel Margin="0,0,0,4" IsVisible="{Binding HasWorkspace}">
+            <Button DockPanel.Dock="Right" Classes="link" Content="{r:T V2SignOut}" Command="{Binding SignOutCommand}" x:Name="SignOutButton" />
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding UserText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding UserText}" />
+              <TextBlock Text="{Binding RoleText}" Classes="muted" />
+            </StackPanel>
+          </DockPanel>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="-6,0,0,4">
+            <ComboBox Classes="lang" ItemsSource="{Binding LanguageShortOptions}" SelectedIndex="{Binding LanguageIndex}"
+                      HorizontalAlignment="Stretch" ToolTip.Tip="{r:T LanguageSection}" />
+            <Button Grid.Column="1" Classes="themetoggle" Command="{Binding ToggleThemeCommand}" ToolTip.Tip="{Binding ThemeToggleTip}">
+              <Panel Width="16" Height="16">
+                <Path Classes="icon" Stroke="{Binding $parent[Button].Foreground}" IsVisible="{Binding !IsDarkActual}"
+                      Data="M20,14.5 A8,8 0 1 1 9.5,4 A6.5,6.5 0 0 0 20,14.5 Z" />
+                <Path Classes="icon" Stroke="{Binding $parent[Button].Foreground}" IsVisible="{Binding IsDarkActual}"
+                      Data="M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 M12,2 V4 M12,20 V22 M2,12 H4 M20,12 H22 M4.9,4.9 L6.3,6.3 M17.7,17.7 L19.1,19.1 M4.9,19.1 L6.3,17.7 M17.7,6.3 L19.1,4.9" />
+              </Panel>
+            </Button>
+          </Grid>
+        </StackPanel>
+
+        <ItemsControl ItemsSource="{Binding Nav}" x:Name="NavList">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Spacing="2" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="v2:NavItem">
+              <Button Classes="nav" Classes.active="{Binding IsActive}" HorizontalAlignment="Stretch"
+                      Command="{Binding $parent[Window].((v2:ShellViewModel)DataContext).NavigateCommand}" CommandParameter="{Binding Page}">
+                <TextBlock Text="{Binding Title}" />
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </DockPanel>
+    </Border>
+
+    <!-- Ish maydoni: qatlam ostida ham xotirada qoladi (ochiq forma yo'qolmaydi) -->
+    <ContentControl Grid.Column="1" Content="{Binding CurrentPage}" />
+
+    <!-- Ulanish -->
+    <Border Grid.ColumnSpan="2" Background="{DynamicResource GroundBrush}" IsVisible="{Binding IsConnecting}" ZIndex="10">
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+        <Image Source="/Assets/oylik-256.png" Width="48" Height="48" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        <TextBlock Text="{r:T V2Connecting}" Classes="muted" HorizontalAlignment="Center" />
+      </StackPanel>
+    </Border>
+
+    <!-- Server yo'q: sabab, manzil, o'zi qayta ulanadi; ish maydoni ostida saqlanadi -->
+    <Border Grid.ColumnSpan="2" Background="{DynamicResource GroundBrush}" Opacity="0.97" IsVisible="{Binding IsServerMissing}" ZIndex="10"
+            x:Name="ServerMissingOverlay">
+      <Border Classes="card" Padding="32" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="12">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Ellipse Width="12" Height="12" Fill="{DynamicResource NegativeBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{r:T ServerMissingTitle}" FontWeight="Bold" FontSize="18" TextWrapping="Wrap" />
+          </StackPanel>
+          <TextBlock Text="{r:T ServerMissingHint}" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding AddressText}" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding MissingReason}" Classes="muted" FontSize="12" TextWrapping="Wrap"
+                     IsVisible="{Binding MissingReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="{r:T ServerRetryNow}" Command="{Binding RetryNowCommand}" />
+            <TextBlock Text="{Binding RetryText}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+          </DockPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <!-- Protokol mos emas: dastur yoki server yangilansin -->
+    <Border Grid.ColumnSpan="2" Background="{DynamicResource GroundBrush}" IsVisible="{Binding IsUpdate}" ZIndex="10">
+      <Border Classes="card" Padding="32" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="12">
+          <TextBlock Text="{Binding UpdateTitle}" FontWeight="Bold" FontSize="18" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding UpdateHint}" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding ProtocolText}" Classes="muted" />
+          <TextBlock Text="{Binding AddressText}" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <!-- Kirish: login + parol/PIN, Enter -->
+    <Border Grid.ColumnSpan="2" Background="{DynamicResource GroundBrush}" IsVisible="{Binding IsLogin}" ZIndex="10" x:Name="LoginOverlay">
+      <Border Classes="card login" Padding="32" Width="380" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="14">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Image Source="/Assets/oylik-256.png" Width="34" Height="34" RenderOptions.BitmapInterpolationMode="HighQuality" />
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{x:Static r:Strings.AppName}" FontWeight="Bold" FontSize="16" />
+              <TextBlock Text="{r:T LoginTitle}" Classes="muted" />
+            </StackPanel>
+          </StackPanel>
+          <TextBlock Text="{r:T V2LoginHint}" Classes="muted" TextWrapping="Wrap" />
+          <StackPanel Spacing="4">
+            <TextBlock Text="{r:T V2LoginLabel}" Classes="muted" FontWeight="SemiBold" />
+            <TextBox x:Name="LoginBox" Text="{Binding Login}" MaxLength="64" Height="42" VerticalContentAlignment="Center" />
+          </StackPanel>
+          <StackPanel Spacing="4">
+            <TextBlock Text="{r:T V2PasswordLabel}" Classes="muted" FontWeight="SemiBold" />
+            <TextBox x:Name="PasswordBox" Text="{Binding Password}" PasswordChar="•" MaxLength="128" Height="42" VerticalContentAlignment="Center">
+              <TextBox.KeyBindings>
+                <KeyBinding Gesture="Enter" Command="{Binding SignInCommand}" />
+              </TextBox.KeyBindings>
+            </TextBox>
+          </StackPanel>
+          <TextBlock Text="{Binding LoginError}" Foreground="{DynamicResource DangerText}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding LoginError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <Button Content="{r:T LoginButton}" Command="{Binding SignInCommand}" IsEnabled="{Binding !IsBusy}"
+                  Theme="{DynamicResource SolidButton}" Classes="Primary" HorizontalAlignment="Stretch" Height="42" />
+          <TextBlock Text="{Binding AddressText}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</Window>

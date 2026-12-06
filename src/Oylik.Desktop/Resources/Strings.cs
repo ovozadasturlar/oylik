@@ -1066,6 +1066,45 @@ public static partial class Strings
             _ => ex.Message,
         };
     }
+
+    // ---------- Bosqich 7 B2: yupqa klient (server bilan kirish, aloqa, protokol) ----------
+    public static string RoleNameV2(Contracts.V2.UserRole role) => role switch
+    {
+        Contracts.V2.UserRole.Admin => RoleName(UserRole.Admin),
+        Contracts.V2.UserRole.Buxgalter => RoleName(UserRole.Accountant),
+        Contracts.V2.UserRole.Rahbar => RoleName(UserRole.Manager),
+        Contracts.V2.UserRole.Qorovul => RoleName(UserRole.Guard),
+        _ => role.ToString(),
+    };
+    public static string V2LoginHint => L("Login va parolingizni (yoki PIN) kiriting.", "Введите логин и пароль (или PIN).");
+    public static string V2LoginLabel => L("Login", "Логин");
+    public static string V2PasswordLabel => L("Parol / PIN", "Пароль / PIN");
+    public static string V2LoginWrong => L("Login yoki parol noto'g'ri.", "Неверный логин или пароль.");
+    public static string V2LoginEmpty => L("Login va parolni kiriting.", "Введите логин и пароль.");
+    public static string V2SessionExpired => L(
+        "Sessiya tugadi — qayta kiring. Ochiq oyna va kiritilganlar saqlanadi.",
+        "Сеанс истёк — войдите снова. Открытое окно и введённые данные сохранятся.");
+    public static string V2SignOut => L("Chiqish", "Выйти");
+    public static string V2Connecting => L("Serverga ulanmoqda…", "Подключение к серверу…");
+    public static string ServerMissingTitle => L("Server bilan aloqa yo'q", "Нет связи с сервером");
+    public static string ServerMissingHint => L(
+        "Kiritilgan ma'lumotlar yo'qolmaydi — aloqa tiklanishi bilan davom etasiz. Kompyuter tarmog'ini yoki serverni tekshiring.",
+        "Введённые данные не потеряются — продолжите, как только связь восстановится. Проверьте сеть компьютера или сервер.");
+    public static string ServerMissingAddress(string urls) => F($"Manzil: {urls}", $"Адрес: {urls}");
+    public static string ServerRetryIn(int seconds) => F($"{seconds} soniyadan keyin qayta ulanadi…", $"Повторное подключение через {seconds} с…");
+    public static string ServerRetrying => L("Ulanmoqda…", "Подключение…");
+    public static string ServerRetryNow => L("Hozir ulanish", "Подключиться сейчас");
+    public static string UpdateAppTitle => L("Dasturni yangilang", "Обновите программу");
+    public static string UpdateAppHint => L(
+        "Server yangiroq versiyada. Oylik dasturining yangi versiyasini o'rnating.",
+        "Сервер более новой версии. Установите новую версию программы Oylik.");
+    public static string UpdateServerTitle => L("Serverni yangilang", "Обновите сервер");
+    public static string UpdateServerHint => L(
+        "Server eski versiyada va bu dastur bilan ishlamaydi. Server administratoriga murojaat qiling.",
+        "Сервер старой версии и не работает с этой программой. Обратитесь к администратору сервера.");
+    public static string ProtocolDetail(int server, int app) => F($"Protokol: server {server}, dastur {app}", $"Протокол: сервер {server}, программа {app}");
+    public static string V2PageSoon => L("Bu bo'lim keyingi yangilanishda.", "Этот раздел — в следующем обновлении.");
+    public static string NavToday => L("Bugun", "Сегодня");
 }
 
 /// <summary>PDF izohidagi formula uchun qiymatlar (Strings.PdfScheduleExplanation).</summary>

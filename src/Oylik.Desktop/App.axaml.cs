@@ -21,6 +21,12 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime v2Desktop && Client.ClientHome.Default.IsV2)
+        {
+            StartV2(v2Desktop, Client.ClientHome.Default); // B2: server.json bor — lokal baza ochilmaydi
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             // Til va mavzu oyna yaratilishidan oldin — birinchi kadr to'g'ri tilda/mavzuda chiqadi (keyin jonli almashadi).

@@ -1,0 +1,453 @@
+using System.Collections.ObjectModel;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Oylik.Client;
+using Oylik.Contracts;
+using Oylik.Contracts.V2;
+using Oylik.Desktop.Resources;
+
+namespace Oylik.Desktop.V2;
+
+/// <summary>v2 qobiq bo'limlari. Qorovul — faqat <see cref="Today"/>.</summary>
+public enum V2Page
+{
+    Payroll,
+    Employees,
+    Attendance,
+    Periods,
+    Audit,
+    Settings,
+    Today,
+}
+
+/// <summary>Qobiq ustidagi qatlam: ish maydoni (<see cref="None"/>) yoki to'liq qoplovchi ekran.</summary>
+public enum ShellOverlay
+{
+    None,
+    Connecting,
+    ServerMissing,
+    UpdateApp,
+    UpdateServer,
+    Login,
+}
+
+public static class V2Permissions
+{
+    public static bool CanOpen(UserRole role, V2Page page) => role switch
+    {
+        UserRole.Admin => page != V2Page.Today,
+        UserRole.Buxgalter or UserRole.Rahbar => page is not (V2Page.Settings or V2Page.Today),
+        UserRole.Qorovul => page == V2Page.Today,
+        _ => false,
+    };
+
+    public static IReadOnlyList<V2Page> PagesFor(UserRole role) => Enum.GetValues<V2Page>().Where(p => CanOpen(role, p)).ToList();
+}
+
+public sealed partial class NavItem(V2Page page) : ObservableObject
+{
+    public V2Page Page { get; } = page;
+
+    [ObservableProperty] private bool _isActive;
+
+    public string Title => Page switch
+    {
+        V2Page.Payroll => Strings.NavPayroll,
+        V2Page.Employees => Strings.NavEmployees,
+        V2Page.Attendance => Strings.NavAttendance,
+        V2Page.Periods => Strings.NavPeriods,
+        V2Page.Audit => Strings.NavAudit,
+        V2Page.Settings => Strings.NavSettings,
+        _ => Strings.NavToday,
+    };
+
+    public void RefreshTexts() => OnPropertyChanged(nameof(Title));
+}
+
+/// <summary>B2.0: hali ko'chirilmagan bo'lim (keyingi bo'laklarda o'z ViewModel'i bilan almashtiriladi).</summary>
+public sealed partial class PlaceholderPage(V2Page page) : ObservableObject
+{
+    public V2Page Page { get; } = page;
+    public string Title => new NavItem(Page).Title;
+    public string Hint => Strings.V2PageSoon;
+
+    public void RefreshTexts()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Hint));
+    }
+}
+
+/// <summary>
+/// v2 qobiq (B2): server — yagona ma'lumot manbai. Holatlar: ulanish → (server yo'q | yangilansin | kirish) → ish maydoni.
+/// «Server yo'q» va «sessiya tugadi» — ish maydoni USTIDAN qatlam: ochiq bo'lim va kiritilganlar xotirada qoladi (diskka yozilmaydi),
+/// aloqa/kirish tiklanganda shu joydan davom etiladi. Qayta ulanish — o'zi, ortib boruvchi oraliq bilan.
+/// </summary>
+public sealed partial class ShellViewModel : ObservableObject, IDisposable
+{
+    /// <summary>Qayta ulanish oraliqlari (soniya): oxirgisi takrorlanadi.</summary>
+    public static readonly int[] RetryDelays = [2, 5, 10, 20, 30];
+
+    private readonly IOylikApi _api;
+    private readonly TimeProvider _clock;
+    private readonly Action<Action> _ui;
+    private readonly Dictionary<V2Page, object> _pages = [];
+    private CancellationTokenSource? _retry;
+    private int _retryIndex;
+    private bool _disposed;
+    private readonly ClientHome? _home;
+    private UiSettings _uiSettings;
+
+    /// <param name="home">ui.json (til, mavzu, oxirgi login) shu yerga; null — saqlanmaydi (snapshot).</param>
+    /// <param name="ui">UI oqimiga o'tkazish (testlarda — darhol); null — Avalonia dispatcher.</param>
+    public ShellViewModel(IOylikApi api, ServerSettings settings, ClientHome? home = null, TimeProvider? clock = null, Action<Action>? ui = null)
+    {
+        _api = api;
+        Settings = settings;
+        _home = home;
+        _uiSettings = home is null ? new UiSettings() : UiSettings.Read(home);
+        _theme = _uiSettings.Theme;
+        _login = _uiSettings.LastLogin ?? "";
+        _clock = clock ?? TimeProvider.System;
+        _ui = ui ?? (a => Dispatcher.UIThread.Post(a));
+        _api.StateChanged += state => _ui(() => OnApiState(state));
+        _api.SessionExpired += () => _ui(OnSessionExpired);
+        Strings.LanguageChanged += RefreshTexts;
+    }
+
+    public ServerSettings Settings { get; }
+    public IOylikApi Api => _api;
+
+    public ObservableCollection<NavItem> Nav { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsConnecting), nameof(IsServerMissing), nameof(IsUpdate), nameof(IsLogin), nameof(IsWorkspaceVisible))]
+    private ShellOverlay _overlay = ShellOverlay.Connecting;
+
+    [ObservableProperty] private object? _currentPage;
+    [ObservableProperty] private V2Page? _currentPageKind;
+    /// <summary>Kirgan foydalanuvchi ismi va roli (sidebar pastida, ikki qator).</summary>
+    [ObservableProperty] private string _userText = "";
+    [ObservableProperty] private string _roleText = "";
+
+    // kirish
+    [ObservableProperty] private string _login = "";
+    [ObservableProperty] private string _password = "";
+    [ObservableProperty] private string? _loginError;
+    [ObservableProperty] private bool _isBusy;
+
+    // server yo'q
+    [ObservableProperty] private string? _missingReason;
+    [ObservableProperty] private string _retryText = "";
+
+    // protokol
+    [ObservableProperty] private string _protocolText = "";
+
+    public bool IsConnecting => Overlay == ShellOverlay.Connecting;
+    public bool IsServerMissing => Overlay == ShellOverlay.ServerMissing;
+    public bool IsUpdate => Overlay is ShellOverlay.UpdateApp or ShellOverlay.UpdateServer;
+    public bool IsLogin => Overlay == ShellOverlay.Login;
+
+    /// <summary>Ish maydoni ko'rinadimi (qatlam yo'q). Sessiya bo'lsa, qatlam ostida ham u xotirada saqlanadi.</summary>
+    public bool IsWorkspaceVisible => Overlay == ShellOverlay.None;
+
+    public string UpdateTitle => Overlay == ShellOverlay.UpdateApp ? Strings.UpdateAppTitle : Strings.UpdateServerTitle;
+    public string UpdateHint => Overlay == ShellOverlay.UpdateApp ? Strings.UpdateAppHint : Strings.UpdateServerHint;
+
+    public string AddressText => Strings.ServerMissingAddress(string.Join(" · ", new[] { Settings.LocalUrl, Settings.GlobalUrl }.Where(u => u is not null)));
+
+    /// <summary>Kirgan foydalanuvchi bormi (ish maydoni qurilgan).</summary>
+    public bool HasWorkspace => Nav.Count > 0;
+
+    /// <summary>Ishga tushish: server tekshiruvi → kirish (yoki tegishli qatlam).</summary>
+    public Task StartAsync() => ConnectAsync();
+
+    private async Task ConnectAsync()
+    {
+        try
+        {
+            await _api.CheckAsync();
+            StopRetry();
+            _retryIndex = 0;
+            Overlay = _api.Session is not null ? ShellOverlay.None : ShellOverlay.Login;
+        }
+        catch (ProtocolMismatchException ex)
+        {
+            ShowProtocol(ex);
+        }
+        catch (ServerUnavailableException ex)
+        {
+            ShowMissing(ex.Message);
+        }
+    }
+
+    private void ShowProtocol(ProtocolMismatchException ex)
+    {
+        StopRetry();
+        ProtocolText = Strings.ProtocolDetail(ex.ServerProtocol ?? 1, ApiV2.Protocol);
+        Overlay = ex.ClientIsOlder ? ShellOverlay.UpdateApp : ShellOverlay.UpdateServer;
+        OnPropertyChanged(nameof(UpdateTitle));
+        OnPropertyChanged(nameof(UpdateHint));
+    }
+
+    /// <summary>«Server yo'q» qatlami va orqa fonda qayta ulanish (ochiq bo'lim saqlanadi).</summary>
+    public void ShowMissing(string? reason)
+    {
+        MissingReason = reason;
+        Overlay = ShellOverlay.ServerMissing;
+        if (_retry is null)
+            _ = RetryLoopAsync();
+    }
+
+    private async Task RetryLoopAsync()
+    {
+        var cts = _retry = new CancellationTokenSource();
+        try
+        {
+            while (!cts.IsCancellationRequested && Overlay == ShellOverlay.ServerMissing)
+            {
+                var delay = RetryDelays[Math.Min(_retryIndex, RetryDelays.Length - 1)];
+                _retryIndex++;
+                for (var left = delay; left > 0; left--)
+                {
+                    RetryText = Strings.ServerRetryIn(left);
+                    await Task.Delay(TimeSpan.FromSeconds(1), _clock, cts.Token);
+                }
+                RetryText = Strings.ServerRetrying;
+                await TryReconnectAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_retry, cts))
+                _retry = null;
+            cts.Dispose();
+        }
+    }
+
+    private void StopRetry()
+    {
+        _retry?.Cancel();
+        _retry = null;
+    }
+
+    [RelayCommand]
+    public async Task RetryNowAsync()
+    {
+        RetryText = Strings.ServerRetrying;
+        await TryReconnectAsync();
+    }
+
+    private async Task TryReconnectAsync()
+    {
+        try
+        {
+            await _api.CheckAsync();
+            StopRetry();
+            _retryIndex = 0;
+            MissingReason = null;
+            Overlay = _api.Session is not null ? ShellOverlay.None : ShellOverlay.Login;
+        }
+        catch (ProtocolMismatchException ex)
+        {
+            ShowProtocol(ex);
+        }
+        catch (ServerUnavailableException ex)
+        {
+            MissingReason = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    public async Task SignInAsync()
+    {
+        if (IsBusy)
+            return;
+        if (string.IsNullOrWhiteSpace(Login) || string.IsNullOrEmpty(Password))
+        {
+            LoginError = Strings.V2LoginEmpty;
+            return;
+        }
+        IsBusy = true;
+        try
+        {
+            var previous = SignedInUser;
+            var session = await _api.LoginAsync(Login, Password);
+            Password = "";
+            LoginError = null;
+            SaveUi(_uiSettings with { LastLogin = session.User.Login });
+            OnSignedIn(session, keepWorkspace: previous is { } p && p.Id == session.User.Id);
+        }
+        catch (InvalidCredentialsException)
+        {
+            Password = "";
+            LoginError = Strings.V2LoginWrong;
+        }
+        catch (ProtocolMismatchException ex)
+        {
+            ShowProtocol(ex);
+        }
+        catch (ServerUnavailableException ex)
+        {
+            ShowMissing(ex.Message);
+        }
+        catch (ApiException ex)
+        {
+            Password = "";
+            LoginError = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Oxirgi kirgan foydalanuvchi — sessiya tugab, o'sha odam qayta kirsa ish maydoni (ochiq bo'lim) saqlanadi.</summary>
+    public UserDto? SignedInUser { get; private set; }
+
+    private void OnSignedIn(UserSession session, bool keepWorkspace)
+    {
+        SignedInUser = session.User;
+        UserText = session.User.Name;
+        RoleText = Strings.RoleNameV2(session.User.Role);
+        if (!keepWorkspace)
+            BuildWorkspace(session.User.Role);
+        Overlay = ShellOverlay.None;
+    }
+
+    private void BuildWorkspace(UserRole role)
+    {
+        _pages.Clear();
+        Nav.Clear();
+        foreach (var page in V2Permissions.PagesFor(role))
+            Nav.Add(new NavItem(page));
+        OnPropertyChanged(nameof(HasWorkspace));
+        Navigate(Nav.First().Page);
+    }
+
+    [RelayCommand]
+    public void Navigate(V2Page page)
+    {
+        if (Nav.FirstOrDefault(n => n.Page == page) is not { } item)
+            return; // rol ruxsat bermaydi
+        foreach (var n in Nav)
+            n.IsActive = ReferenceEquals(n, item);
+        if (!_pages.TryGetValue(page, out var vm))
+            _pages[page] = vm = new PlaceholderPage(page);
+        CurrentPage = vm;
+        CurrentPageKind = page;
+    }
+
+    [RelayCommand]
+    public async Task SignOutAsync()
+    {
+        await _api.LogoutAsync();
+        SignedInUser = null;
+        UserText = "";
+        RoleText = "";
+        _pages.Clear();
+        Nav.Clear();
+        CurrentPage = null;
+        CurrentPageKind = null;
+        OnPropertyChanged(nameof(HasWorkspace));
+        Password = "";
+        LoginError = null;
+        Overlay = ShellOverlay.Login;
+    }
+
+    // ---------- Til va mavzu (ui.json) ----------
+
+    /// <summary>App mavzuni qo'llaydi (Avalonia ThemeVariant).</summary>
+    public Action<Oylik.Core.Domain.UiTheme>? ApplyTheme { get; set; }
+
+    [ObservableProperty] private Oylik.Core.Domain.UiTheme _theme;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ThemeToggleTip))]
+    private bool _isDarkActual;
+
+    public string ThemeToggleTip => IsDarkActual ? Strings.ThemeToLight : Strings.ThemeToDark;
+
+    public IReadOnlyList<string> LanguageShortOptions => Strings.LanguageShortNames;
+
+    public int LanguageIndex
+    {
+        get => (int)Strings.Language;
+        set
+        {
+            if (value < 0 || value == (int)Strings.Language)
+                return;
+            Strings.SetLanguage((UiLanguage)value);
+            SaveUi(_uiSettings with { Language = UiLanguages.Code((UiLanguage)value) });
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleTheme()
+    {
+        Theme = IsDarkActual ? Oylik.Core.Domain.UiTheme.Light : Oylik.Core.Domain.UiTheme.Dark;
+        ApplyTheme?.Invoke(Theme);
+        SaveUi(_uiSettings with { Theme = Theme });
+    }
+
+    private void SaveUi(UiSettings settings)
+    {
+        _uiSettings = settings;
+        if (_home is null)
+            return;
+        try
+        {
+            settings.Write(_home);
+        }
+        catch (IOException)
+        {
+            // afzallik — ma'lumot emas; yozilmasa ham ish davom etadi
+        }
+    }
+
+    private void OnApiState(ApiState state)
+    {
+        if (_disposed)
+            return;
+        if (state == ApiState.Unavailable && Overlay is ShellOverlay.None or ShellOverlay.Login)
+            ShowMissing(MissingReason);
+    }
+
+    private void OnSessionExpired()
+    {
+        if (_disposed)
+            return;
+        Password = "";
+        LoginError = Strings.V2SessionExpired;
+        if (Overlay == ShellOverlay.None)
+            Overlay = ShellOverlay.Login;
+    }
+
+    private void RefreshTexts()
+    {
+        foreach (var n in Nav)
+            n.RefreshTexts();
+        foreach (var p in _pages.Values.OfType<PlaceholderPage>())
+            p.RefreshTexts();
+        if (SignedInUser is { } u)
+            RoleText = Strings.RoleNameV2(u.Role);
+        OnPropertyChanged(nameof(UpdateTitle));
+        OnPropertyChanged(nameof(UpdateHint));
+        OnPropertyChanged(nameof(AddressText));
+        OnPropertyChanged(nameof(LanguageIndex));
+        OnPropertyChanged(nameof(ThemeToggleTip));
+        if (LoginError is not null)
+            LoginError = null; // eski til matni — keyingi urinishda yangisi
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        StopRetry();
+        Strings.LanguageChanged -= RefreshTexts;
+    }
+}

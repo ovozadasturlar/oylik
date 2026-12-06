@@ -23,5 +23,6 @@
     <ProjectReference Include="..\..\src\Oylik.Desktop\Oylik.Desktop.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\..\src\Oylik.Agent\Oylik.Agent.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\..\src\Oylik.Server\Oylik.Server.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\src\Oylik.Client\Oylik.Client.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 </Project>

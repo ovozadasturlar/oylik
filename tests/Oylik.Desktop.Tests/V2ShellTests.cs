@@ -1,0 +1,334 @@
+using System.Net;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Microsoft.AspNetCore.Http.Connections;
+using Oylik.Client;
+using Oylik.Contracts.V2;
+using Oylik.Data;
+using Oylik.Desktop.Resources;
+using Oylik.Desktop.V2;
+using Oylik.Server.Tests;
+using UserRole = Oylik.Contracts.V2.UserRole;
+
+namespace Oylik.Desktop.Tests;
+
+/// <summary>
+/// B2.0: v2 qobiq haqiqiy server bilan (in-process): kirish (login + parol/PIN), rol bo'yicha menyu (Qorovul — faqat Bugun),
+/// «Server yo'q» (ish maydoni xotirada, qaytganda davom), sessiya tugashi (shu bo'lim saqlanadi), protokol ekranlari,
+/// AppData'da faqat server.json/ui.json/logs, 3 tilda matnlar kesilmaydi.
+/// </summary>
+public sealed class V2ShellTests : IAsyncLifetime
+{
+    private const string Url = "https://oylik.example";
+    private readonly TestServer _server = new();
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "oylik-v2shell-" + Guid.NewGuid().ToString("N"));
+    private readonly List<OylikApi> _apis = [];
+    private readonly List<ShellViewModel> _shells = [];
+    private readonly List<Window> _windows = [];
+    private string _apiKey = "";
+    private string _password = "";
+    private bool _online = true;
+
+    public async Task InitializeAsync() => (_, _, _apiKey, _password) = await _server.RegisterV2Async();
+
+    public async Task DisposeAsync()
+    {
+        foreach (var w in _windows)
+            w.Close();
+        foreach (var s in _shells)
+            s.Dispose();
+        foreach (var a in _apis)
+            await a.DisposeAsync();
+        _server.Dispose();
+        Strings.SetLanguage(UiLanguage.UzLatn);
+        try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
+    }
+
+    private ServerSettings Settings(string? device = null) => ServerSettings.Create(null, Url, _apiKey, Guid.NewGuid(), deviceName: device);
+
+    private OylikApi Api(ServerSettings settings, HttpMessageHandler? fake = null)
+    {
+        var api = new OylikApi(settings, _server.Clock,
+            _ => fake is not null ? new HttpClient(fake) : _online ? _server.CreateClient() : new HttpClient(new DeadHandler()),
+            _ => _server.Server.CreateHandler(), HttpTransportType.LongPolling);
+        _apis.Add(api);
+        return api;
+    }
+
+    private ShellViewModel Shell(OylikApi? api = null, ClientHome? home = null, string? device = null)
+    {
+        var settings = Settings(device);
+        var shell = new ShellViewModel(api ?? Api(settings), settings, home, ui: a => a());
+        _shells.Add(shell);
+        return shell;
+    }
+
+    private async Task SignInAsync(ShellViewModel shell, string login, string password)
+    {
+        shell.Login = login;
+        shell.Password = password;
+        await shell.SignInAsync();
+    }
+
+    private async Task<OylikApi> AdminAsync()
+    {
+        var admin = Api(Settings("admin-pc"));
+        await admin.LoginAsync("admin", _password);
+        return admin;
+    }
+
+    [AvaloniaFact]
+    public async Task Login_shows_menu_by_role_and_guard_sees_only_today()
+    {
+        var shell = Shell();
+        await shell.StartAsync();
+        shell.Overlay.Should().Be(ShellOverlay.Login);
+
+        await shell.SignInAsync();
+        shell.LoginError.Should().Be(Strings.V2LoginEmpty);
+
+        await SignInAsync(shell, "admin", "noto'g'ri");
+        shell.LoginError.Should().Be(Strings.V2LoginWrong);
+        shell.Password.Should().BeEmpty("xato paroldan keyin maydon tozalanadi");
+        shell.Overlay.Should().Be(ShellOverlay.Login);
+
+        await SignInAsync(shell, "admin", _password);
+        shell.Overlay.Should().Be(ShellOverlay.None);
+        shell.Nav.Select(n => n.Page).Should().Equal(V2Page.Payroll, V2Page.Employees, V2Page.Attendance, V2Page.Periods, V2Page.Audit, V2Page.Settings);
+        shell.CurrentPageKind.Should().Be(V2Page.Payroll);
+        shell.RoleText.Should().Be(Strings.RoleNameV2(UserRole.Admin));
+
+        var admin = await AdminAsync();
+        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("qorovul", "Нодир", UserRole.Qorovul, "4321"));
+        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+
+        var guard = Shell();
+        await guard.StartAsync();
+        await SignInAsync(guard, "qorovul", "4321");
+        guard.Nav.Select(n => n.Page).Should().Equal(V2Page.Today);
+        guard.Navigate(V2Page.Payroll);
+        guard.CurrentPageKind.Should().Be(V2Page.Today, "rol ruxsat bermagan bo'limga o'tilmaydi");
+
+        var boss = Shell();
+        await boss.StartAsync();
+        await SignInAsync(boss, "rahbar", "1234");
+        boss.Nav.Select(n => n.Page).Should().NotContain([V2Page.Settings, V2Page.Today]);
+
+        await boss.SignOutAsync();
+        boss.Overlay.Should().Be(ShellOverlay.Login);
+        boss.Nav.Should().BeEmpty();
+        boss.CurrentPage.Should().BeNull();
+    }
+
+    [AvaloniaFact]
+    public async Task Server_missing_overlays_the_workspace_and_resumes_in_place()
+    {
+        _online = false;
+        var shell = Shell();
+        await shell.StartAsync();
+        shell.Overlay.Should().Be(ShellOverlay.ServerMissing);
+        shell.MissingReason.Should().NotBeNullOrEmpty();
+        shell.AddressText.Should().Contain(Url);
+
+        _online = true;
+        await shell.RetryNowAsync();
+        shell.Overlay.Should().Be(ShellOverlay.Login);
+
+        await SignInAsync(shell, "admin", _password);
+        shell.Navigate(V2Page.Employees);
+        var page = shell.CurrentPage;
+
+        _online = false;
+        await FluentActions.Awaiting(() => shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<ServerUnavailableException>();
+        shell.Overlay.Should().Be(ShellOverlay.ServerMissing);
+        shell.CurrentPage.Should().BeSameAs(page, "ochiq bo'lim xotirada qoladi");
+
+        await shell.RetryNowAsync();
+        shell.Overlay.Should().Be(ShellOverlay.ServerMissing, "server hali yo'q");
+
+        _online = true;
+        await shell.RetryNowAsync();
+        shell.Overlay.Should().Be(ShellOverlay.None, "sessiya bor — to'g'ri ish maydoniga");
+        shell.CurrentPage.Should().BeSameAs(page);
+        shell.CurrentPageKind.Should().Be(V2Page.Employees);
+    }
+
+    [AvaloniaFact]
+    public async Task Expired_session_asks_to_sign_in_again_and_keeps_the_open_page()
+    {
+        var shell = Shell(device: "PC-1");
+        await shell.StartAsync();
+        await SignInAsync(shell, "admin", _password);
+        shell.Navigate(V2Page.Periods);
+        var page = shell.CurrentPage;
+
+        var admin = await AdminAsync();
+        var sessions = await admin.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions);
+        await admin.DeleteAsync(ApiV2.Routes.Session(sessions.Single(s => s.DeviceName == "PC-1").Id));
+
+        await FluentActions.Awaiting(() => shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<SessionExpiredException>();
+        shell.Overlay.Should().Be(ShellOverlay.Login);
+        shell.LoginError.Should().Be(Strings.V2SessionExpired);
+        shell.Login.Should().Be("admin", "login eslab qolinadi — faqat parol so'raladi");
+
+        await SignInAsync(shell, "admin", _password);
+        shell.Overlay.Should().Be(ShellOverlay.None);
+        shell.CurrentPage.Should().BeSameAs(page, "o'sha foydalanuvchi — ish maydoni saqlanadi");
+
+        // boshqa foydalanuvchi kirsa — ish maydoni yangidan (oldingi kiritilganlar unga ko'rinmaydi)
+        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "5555"));
+        await admin.DeleteAsync(ApiV2.Routes.Session((await admin.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions)).Single(s => s.DeviceName == "PC-1").Id));
+        await FluentActions.Awaiting(() => shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<SessionExpiredException>();
+        await SignInAsync(shell, "buxgalter", "5555");
+        shell.CurrentPage.Should().NotBeSameAs(page);
+        shell.CurrentPageKind.Should().Be(V2Page.Payroll);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(null, ShellOverlay.UpdateServer)]
+    [InlineData(3, ShellOverlay.UpdateApp)]
+    public async Task Protocol_mismatch_shows_who_must_update(int? protocol, ShellOverlay expected)
+    {
+        var settings = Settings();
+        var shell = Shell(Api(settings, new HealthOnly(protocol)));
+        await shell.StartAsync();
+        shell.Overlay.Should().Be(expected);
+        shell.ProtocolText.Should().Be(Strings.ProtocolDetail(protocol ?? 1, ApiV2.Protocol));
+        shell.UpdateTitle.Should().Be(expected == ShellOverlay.UpdateApp ? Strings.UpdateAppTitle : Strings.UpdateServerTitle);
+    }
+
+    [AvaloniaFact]
+    public async Task V2_home_holds_only_server_json_ui_json_and_logs()
+    {
+        var home = new ClientHome(_root);
+        var settings = Settings();
+        settings.Write(home);
+        DesktopHome.Prepare(home, new AppPaths(_root));
+
+        var shell = new ShellViewModel(Api(settings), settings, home, ui: a => a());
+        _shells.Add(shell);
+        await shell.StartAsync();
+        await SignInAsync(shell, "admin", _password);
+        shell.LanguageIndex = (int)UiLanguage.Ru;
+        foreach (var page in shell.Nav.Select(n => n.Page).ToList())
+            shell.Navigate(page);
+
+        Directory.EnumerateFileSystemEntries(_root, "*", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(_root, p))
+            .Should().BeEquivalentTo("server.json", "ui.json", "logs");
+        var serverJson = File.ReadAllText(home.ServerFile);
+        if (OperatingSystem.IsWindows())
+            serverJson.Should().NotContain(_apiKey, "kalit DPAPI bilan");
+        ServerSettings.Read(home)!.ApiKey.Should().Be(_apiKey);
+        File.ReadAllText(home.UiFile).Should().NotContain(_password);
+        UiSettings.Read(home).Should().Be(new UiSettings("ru", Core.Domain.UiTheme.Light, null, "admin"));
+
+        // server.json yo'q — eski qobiq (baza papkalari bilan) B2.8 gacha
+        var legacyRoot = Path.Combine(_root, "legacy");
+        DesktopHome.Prepare(new ClientHome(legacyRoot), new AppPaths(legacyRoot));
+        Directory.Exists(Path.Combine(legacyRoot, "backups")).Should().BeTrue();
+    }
+
+    // ---------- Kesilmaydi: 3 tilda har qatlam va menyu (haqiqiy NotoSans o'lchovi) ----------
+
+    [AvaloniaTheory]
+    [InlineData(UiLanguage.UzLatn)]
+    [InlineData(UiLanguage.UzCyrl)]
+    [InlineData(UiLanguage.Ru)]
+    public async Task No_text_is_cut_on_any_overlay_or_in_the_menu(UiLanguage language)
+    {
+        Strings.SetLanguage(language);
+        var shell = Shell();
+        var window = Show(shell);
+        await shell.StartAsync();
+        shell.LoginError = Strings.V2SessionExpired; // eng uzun xato matni
+        AssertNothingCut(window, "Login");
+
+        await SignInAsync(shell, "admin", _password);
+        AssertNothingCut(window, "Workspace");
+
+        shell.ShowMissing("Connection refused (192.0.2.10:5000)");
+        shell.RetryText = Strings.ServerRetryIn(30);
+        AssertNothingCut(window, "ServerMissing");
+
+        foreach (var protocol in new int?[] { null, 3 })
+        {
+            var update = Shell(Api(Settings(), new HealthOnly(protocol)));
+            var w = Show(update);
+            await update.StartAsync();
+            AssertNothingCut(w, $"Update-{protocol}");
+        }
+    }
+
+    private ShellWindow Show(ShellViewModel shell)
+    {
+        var window = new ShellWindow { DataContext = shell, Width = 1280, Height = 760, WindowState = WindowState.Normal };
+        _windows.Add(window);
+        window.Show();
+        return window;
+    }
+
+    /// <summary>
+    /// Bir qatorli (o'ralmaydigan, «…»siz) har ko'rinadigan matn o'z kartasi / menyu paneli ichiga sig'adi: chap chekka + haqiqiy
+    /// shrift kengligi ≤ konteyner kengligi − o'ng ichki chekka.
+    /// </summary>
+    private static void AssertNothingCut(Window window, string where)
+    {
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        var checkedCount = 0;
+        foreach (var tb in window.GetVisualDescendants().OfType<TextBlock>())
+        {
+            if (!tb.IsEffectivelyVisible || string.IsNullOrEmpty(tb.Text) || tb.TextWrapping != TextWrapping.NoWrap
+                || tb.TextTrimming != TextTrimming.None || tb.FindAncestorOfType<ComboBox>() is not null)
+                continue;
+            if (tb.GetVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("card") || b.Classes.Contains("v2sidebar")) is not { } box)
+                continue;
+            var left = tb.TranslatePoint(new Point(0, 0), box)!.Value.X;
+            var width = TextWidth(tb.Text!, tb.FontSize, tb.FontWeight);
+            (left + width).Should().BeLessThanOrEqualTo(box.Bounds.Width - box.Padding.Right - box.BorderThickness.Right + 0.5,
+                $"{where}: «{tb.Text}» ({Strings.Language}) kesilmasin");
+            checkedCount++;
+        }
+        checkedCount.Should().BePositive(where);
+    }
+
+    private static string Repo([System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
+
+    private static readonly Dictionary<string, SkiaSharp.SKTypeface> Faces = [];
+
+    private static double TextWidth(string text, double size, FontWeight weight)
+    {
+        var file = (int)weight >= 700 ? "NotoSans-Bold.ttf" : (int)weight >= 600 ? "NotoSans-SemiBold.ttf" : "NotoSans-Regular.ttf";
+        SkiaSharp.SKTypeface face;
+        lock (Faces)
+        {
+            if (!Faces.TryGetValue(file, out face!))
+                Faces[file] = face = SkiaSharp.SKTypeface.FromFile(Path.Combine(Repo(), "src", "Oylik.Desktop", "Assets", "Fonts", file));
+        }
+        using var paint = new SkiaSharp.SKPaint { Typeface = face, TextSize = (float)size };
+        return paint.MeasureText(text);
+    }
+
+    private sealed class DeadHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused (192.0.2.10:5000)");
+    }
+
+    private sealed class HealthOnly(int? protocol) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(
+                new Contracts.HealthResponse("ok", DateTimeOffset.UnixEpoch, "1.0", Guid.NewGuid(), null, protocol), Contracts.Api.Json);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+        }
+    }
+}
