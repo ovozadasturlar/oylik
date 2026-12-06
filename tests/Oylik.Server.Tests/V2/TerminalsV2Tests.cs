@@ -156,6 +156,60 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Tap_without_face_match_is_skipped_and_not_recorded()
+    {
+        var noFace = Tap("SN-IN", _olim, At(12, 8)) with { FaceOk = false };
+        (await PostTapsAsync(_agent, noFace)).Skipped.Should().Equal(noFace.SerialNo);
+        (await PostTapsAsync(_agent, noFace)).Skipped.Should().Equal([noFace.SerialNo], "yozilmagan — takror emas, yana o'tkaziladi");
+        (await EventsAsync(_olim.Id)).Should().BeEmpty();
+    }
+
+    private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
+
+    [Fact]
+    public async Task V2_commands_accept_only_upload_face_from_desktop_and_agent_completes_it()
+    {
+        var upload = new CreateTerminalCommandRequest(TerminalCommandType.UploadFace, _olim.Id, Convert.ToBase64String(Jpeg));
+        var created = await _bux.PostAsJsonAsync(ApiV2.Routes.TerminalCommands, upload, Api.Json);
+        created.StatusCode.Should().Be(HttpStatusCode.OK, await created.Content.ReadAsStringAsync());
+        var command = (await created.Content.ReadFromJsonAsync<TerminalCommandDto>(Api.Json))!;
+
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.TerminalCommands, new CreateTerminalCommandRequest(TerminalCommandType.CaptureFace, _olim.Id), Api.Json),
+            HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.TerminalCommands, new CreateTerminalCommandRequest(TerminalCommandType.PushAll), Api.Json),
+            HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        (await _bux.PostAsJsonAsync(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Rahbar", UserRole.Rahbar, "parol-123"), Api.Json)).EnsureSuccessStatusCode();
+        var (rahbar, _) = await _server.LoginV2Async(_apiKey, "rahbar", "parol-123");
+        await ProblemAsync(await rahbar.PostAsJsonAsync(ApiV2.Routes.TerminalCommands, upload, Api.Json), HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+        await ProblemAsync(await _desktop.GetAsync(ApiV2.Routes.TerminalCommands + "?pending=true"), HttpStatusCode.Forbidden);
+
+        // Agent oladi (payload bilan), natija yozadi → yuz serverda
+        var pending = (await _agent.GetFromJsonAsync<List<TerminalCommandDto>>(ApiV2.Routes.TerminalCommands + "?pending=true", Api.Json))!;
+        pending.Should().ContainSingle(c => c.Id == command.Id && c.PayloadBase64 == Convert.ToBase64String(Jpeg));
+        (await _agent.PostAsJsonAsync(ApiV2.Routes.TerminalCommandResult(command.Id), new TerminalCommandResultRequest(), Api.Json)).EnsureSuccessStatusCode();
+        (await _bux.GetByteArrayAsync(ApiV2.Routes.EmployeeFace(_olim.Id))).Should().Equal(Jpeg);
+        var audit = (await _bux.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?employeeId={_olim.Id}", Api.Json))!;
+        audit.Items.Should().Contain(a => a.Action == "TerminalCommand.UploadFace" && a.UserLogin == "admin");
+    }
+
+    [Fact]
+    public async Task V1_desktop_commands_get_426_after_migration_but_agent_keeps_working()
+    {
+        using var server = new TestServer(legacyDesktopSync: false);
+        var (desktop, installation) = await server.RegisterAsync();
+        var desktopKey = desktop.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).Single();
+        var code = (await new ServerClient("http://localhost", desktopKey, server.CreateClient()).CreateJoinCodeAsync(installation)).Code;
+        var joined = await new ServerClient("http://localhost", null, server.CreateClient()).JoinAsync(installation, code, "Agent", ClientKind.Agent);
+        var agent = server.CreateClient();
+        agent.DefaultRequestHeaders.Add(Api.ApiKeyHeader, joined.ApiKey);
+
+        (await desktop.PostAsJsonAsync(Api.Routes.TerminalCommands, new CreateTerminalCommandRequest(TerminalCommandType.PushAll), Api.Json))
+            .StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
+        (await desktop.GetAsync(Api.Routes.TerminalCommands)).StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
+        (await agent.GetAsync(Api.Routes.TerminalCommands + "?pending=true")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Event_written_by_an_old_agent_via_v1_is_not_duplicated()
     {
         // O'tish davri: eski agent v1 /api/attendance/events bilan (o'z Id formulasi, shu qurilma) yozgan

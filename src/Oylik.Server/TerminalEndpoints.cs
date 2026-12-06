@@ -25,9 +25,16 @@ public static class TerminalEndpoints
 
     public static void Map(WebApplication app)
     {
-        app.MapPost(Api.Routes.TerminalCommands, CreateCommand).RequireCaller(CallerKind.Desktop);
-        app.MapGet(Api.Routes.TerminalCommands, GetCommands).RequireCaller(CallerKind.Desktop | CallerKind.Agent);
+        // v1 desktop buyruqlari: LegacyDesktopSync=false (o'tkazilgan) bo'lsa 426; agent uchun o'zgarmaydi
+        var legacy = new LegacyDesktopGate();
+        app.MapPost(Api.Routes.TerminalCommands, CreateCommand).RequireCaller(CallerKind.Desktop).AddEndpointFilter(legacy);
+        app.MapGet(Api.Routes.TerminalCommands, GetCommands).RequireCaller(CallerKind.Desktop | CallerKind.Agent).AddEndpointFilter(legacy);
         app.MapPost("/api/terminal/commands/{id:guid}/result", PostResult).RequireCaller(CallerKind.Agent);
+
+        // v2 (docs/api-v2.md §6): desktopdan faqat UploadFace (Admin/Buxgalter); navbat va natija — agent kaliti
+        V2.V2AuthExtensions.RequireUser(app.MapPost(Contracts.V2.ApiV2.Routes.TerminalCommands, CreateCommandV2), V2.PayrollEndpoints.Writers);
+        app.MapGet(Contracts.V2.ApiV2.Routes.TerminalCommands, GetCommands).RequireCaller(CallerKind.Agent);
+        app.MapPost(Contracts.V2.ApiV2.Routes.TerminalCommands + "/{id:guid}/result", PostResult).RequireCaller(CallerKind.Agent);
         app.MapPut(Api.Routes.TerminalStatus, PutStatus).RequireCaller(CallerKind.Agent);
         app.MapGet(Api.Routes.TerminalStatus, GetStatus).RequireCaller(CallerKind.Desktop);
         app.MapGet("/api/employees/{id:guid}/face", GetFace).RequireCaller(CallerKind.Desktop | CallerKind.Agent);
@@ -61,37 +68,54 @@ public static class TerminalEndpoints
 
     private static async Task<IResult> CreateCommand(CreateTerminalCommandRequest req, HttpContext http, ServerDb db, TimeProvider clock, SyncNotifier sync)
     {
-        var caller = Caller.Get(http);
+        var (command, error) = await CreateCoreAsync(Caller.Get(http).InstallationId, req, db, clock, sync);
+        return command is null ? Problem(StatusCodes.Status400BadRequest, error!) : Results.Ok(ToDto(command, forAgent: false));
+    }
+
+    /// <summary>v2: yuz rasmini hamma terminalga tarqatish (UploadFace); boshqa buyruqlar — agent tray UI'da.</summary>
+    private static async Task<IResult> CreateCommandV2(CreateTerminalCommandRequest req, HttpContext http, ServerDb db, TimeProvider clock, SyncNotifier sync)
+    {
+        if (req.Type != TerminalCommandType.UploadFace)
+            return V2.V2Results.Validation("Bu buyruq agentda bajariladi (desktopdan faqat yuz rasmini yuklash).");
+        var caller = V2.V2Caller.Get(http);
+        var (command, error) = await CreateCoreAsync(caller.InstallationId, req, db, clock, sync,
+            c => V2.V2Audit.Add(db, caller, c.CreatedAt, "TerminalCommand", c.Id, "UploadFace", null, $"{c.Payload!.Length} bayt", employeeId: c.EmployeeId));
+        return command is null ? V2.V2Results.Validation(error!) : Results.Ok(ToDto(command, forAgent: false));
+    }
+
+    private static async Task<(TerminalCommand? Command, string? Error)> CreateCoreAsync(Guid installationId, CreateTerminalCommandRequest req,
+        ServerDb db, TimeProvider clock, SyncNotifier sync, Action<TerminalCommand>? audit = null)
+    {
         if (!Enum.IsDefined(req.Type))
-            return Problem(StatusCodes.Status400BadRequest, "Buyruq turi noto'g'ri.");
+            return (null, "Buyruq turi noto'g'ri.");
         if (NeedsEmployee(req.Type))
         {
             if (req.EmployeeId is not { } employeeId
-                || !await db.Employees.AnyAsync(e => e.InstallationId == caller.InstallationId && e.EmployeeId == employeeId))
-                return Problem(StatusCodes.Status400BadRequest, "Xodim topilmadi.");
+                || !await db.Employees.AnyAsync(e => e.InstallationId == installationId && e.EmployeeId == employeeId))
+                return (null, "Xodim topilmadi.");
         }
         if (req.TargetAgentId is { } target
-            && !await db.ApiKeys.AnyAsync(k => k.Id == target && k.InstallationId == caller.InstallationId && k.Kind == ClientKind.Agent))
-            return Problem(StatusCodes.Status400BadRequest, "Agent (terminal) topilmadi.");
+            && !await db.ApiKeys.AnyAsync(k => k.Id == target && k.InstallationId == installationId && k.Kind == ClientKind.Agent))
+            return (null, "Agent (terminal) topilmadi.");
         byte[]? payload = null;
         if (req.Type == TerminalCommandType.UploadFace)
         {
             payload = Decode(req.PayloadBase64);
             if (payload is null || !IsJpeg(payload))
-                return Problem(StatusCodes.Status400BadRequest, "Rasm (JPEG, 1 MB gacha) kerak.");
+                return (null, "Rasm (JPEG, 1 MB gacha) kerak.");
         }
         else if (req.Type == TerminalCommandType.SetMode)
         {
             payload = Decode(req.PayloadBase64);
             if (payload is null || Encoding.UTF8.GetString(payload) is not ("true" or "false"))
-                return Problem(StatusCodes.Status400BadRequest, "Rejim qiymati \"true\" yoki \"false\" (base64) bo'lishi kerak.");
+                return (null, "Rejim qiymati \"true\" yoki \"false\" (base64) bo'lishi kerak.");
         }
 
         var now = clock.GetUtcNow();
         var command = new TerminalCommand
         {
             Id = Guid.NewGuid(),
-            InstallationId = caller.InstallationId,
+            InstallationId = installationId,
             Type = req.Type,
             EmployeeId = NeedsEmployee(req.Type) ? req.EmployeeId : null,
             Payload = payload,
@@ -101,9 +125,10 @@ public static class TerminalEndpoints
             TargetAgentId = req.TargetAgentId,
         };
         db.TerminalCommands.Add(command);
+        audit?.Invoke(command);
         await db.SaveChangesAsync();
-        sync.Nudge(caller.InstallationId, SyncTopic.Commands);
-        return Results.Ok(ToDto(command, forAgent: false));
+        sync.Nudge(installationId, SyncTopic.Commands);
+        return (command, null);
     }
 
     /// <summary>

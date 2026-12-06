@@ -259,6 +259,12 @@ public static class TerminalV2Endpoints
                     duplicate.Add(tap.SerialNo);
                     continue;
                 }
+                if (!tap.FaceOk)
+                {
+                    seen.Remove((serial, tap.SerialNo, tap.OccurredAt.UtcTicks)); // davomat faqat yuz bilan — yozilmaydi
+                    skipped.Add(tap.SerialNo);
+                    continue;
+                }
                 if (Resolve(tap.EmployeeNo) is not { } employee)
                 {
                     seen.Remove((serial, tap.SerialNo, tap.OccurredAt.UtcTicks)); // yozilmaydi: xodim keyin qo'shilsa qayta yuboriladi
