@@ -49,6 +49,7 @@ public static class ApiV2
         public static string EmployeeSchedule(Guid id) => $"{Employees}/{id}/schedule";
         public static string EmployeeDay(Guid id, DateOnly date) => $"{Employees}/{id}/days/{date:yyyy-MM-dd}";
         public const string Branches = Prefix + "/branches";
+        /// <summary>PATCH — nom/tartib; DELETE — xodimi yo'q tarmoq (xodimi bo'lsa 409 VALIDATION: avval xodimlarni boshqa tarmoqqa).</summary>
         public static string Branch(Guid id) => $"{Branches}/{id}";
         public const string Schedules = Prefix + "/schedules";
         public static string Schedule(Guid id) => $"{Schedules}/{id}";

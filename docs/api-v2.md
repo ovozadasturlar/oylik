@@ -55,7 +55,7 @@ server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/inst
 |---|---|---|---|
 | GET | `/api/v2/employees?includeInactive=` · POST · PATCH `/{id}` · DELETE `/{id}` | Buxgalter | 3.1, 5.4 (tarixli xodim o'chmaydi — `EMPLOYEE_HAS_HISTORY`, nofaol qilinadi); tabel diapazoni serverda |
 | GET | `/api/v2/employees/{id}/face` · PUT (jpeg) · DELETE | Buxgalter | yuz (server → agent → terminallar) |
-| GET/POST/PATCH | `/api/v2/branches` | Buxgalter | 3.9 |
+| GET/POST/PATCH/DELETE | `/api/v2/branches` | Buxgalter | 3.9; DELETE — faqat xodimi yo'q tarmoq (aks holda 409 VALIDATION) |
 | GET/POST/PATCH/DELETE | `/api/v2/schedules` | Buxgalter | 5.10, H1–H3 |
 | PUT | `/api/v2/employees/{id}/schedule` `{scheduleId?, fromDate, firstWorkDay?}` | Buxgalter | biriktirish (H9) |
 | PUT/DELETE | `/api/v2/employees/{id}/days/{date}` `{kind: off\|shift\|excused, paid?, start?, durationMin?, note?}` | Buxgalter | dam / boshqa smena / sababli kun (H8, 8) |
