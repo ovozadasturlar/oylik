@@ -112,22 +112,34 @@ Bazada `__EFMigrationsHistory`, `Installations`, `ApiKeys`, `Employees`, `Events
 
 Eski SQLite `oylik-data` docker volume'i endi ishlatilmaydi. Prod'da ko'chiriladigan ma'lumot bo'lmagani uchun uni `docker volume rm` bilan o'chirish mumkin.
 
-## 4. Tiklash (desktop bazasi yo'qolganda)
+## 4. Tiklash va operator buyruqlari (B4, 0.3.0 dan)
 
-Desktop kompyuterining bazasi (`%LOCALAPPDATA%\Oylik`) yo'qolsa yoki desktop yangi kompyuterga ko'chirilsa, server
-ma'lumoti saqlanib qoladi. Shu o'rnatmaga qayta ulanish uchun:
+Desktop hech narsa saqlamaydi — kompyuter yo'qolsa yoki almashtirilsa, ma'lumot serverda qoladi. Yangi kompyuter odatda
+**Admin yaratgan ulanish kodi** bilan qo'shiladi: Sozlamalar → «Ulanish kodi» → «Kompyuter uchun kod» → yangi `Oylik.exe` →
+«Mavjud o'rnatmaga ulanish». Eski kompyuter kaliti — Sozlamalar → «Kompyuterlar» → «Bekor qilish».
 
-1. Sozlamalar → Server: server manzil(lar)i, **ro'yxatdan o'tish kaliti** (`OYLIK_REGISTRATION_KEY`) va
-   **«Mavjud o'rnatma ID (tiklash)»** maydoniga eski o'rnatma ID'sini kiriting (u serverdagi `Installations.Id`,
-   eski desktopning «Kompyuter ID»si yoki agent/telefon ulanishida ishlatilgan ID).
-2. **[Serverga ulash]**: server o'rnatma mavjudligini ko'radi va unga **yangi desktop API kaliti** beradi.
-   O'rnatma nomi o'zgarmaydi. **Eski kalitlar bekor qilinmaydi**, chunki boshqa desktop yoki agent ularni ishlatayotgan
-   bo'lishi mumkin. Server logida `O'rnatma qayta kalitlandi: <id>` yoziladi.
-3. Desktop shu o'rnatma ID'siga o'tadi, kursorlarni 0 qiladi va serverdan xodimlar hamda davomatni to'liq tortadi.
-   Lokal bazada xodim bo'lsa, avval tasdiq so'raladi.
+Hech bir Admin kira olmasa (parol unutilgan, birinchi yangi kompyuter) — **faqat server operatori**, server kompyuterida,
+ishlab turgan konteyner ichida (veb-server to'xtamaydi, migratsiya qayta qo'llanmaydi; har amal `AuditLog` ga
+`server-cli` nomi bilan yoziladi):
 
-Kalitsiz yoki noto'g'ri kalit bilan mavjud o'rnatmaga ulanib bo'lmaydi (403). Ro'yxatdan o'tish kaliti — o'rnatmaga to'liq
-kirish huquqi, uni maxfiy saqlang. Agent bazasini tiklash — `docs/agent.md` → «Tiklash».
+```powershell
+docker exec <konteyner> dotnet Oylik.Server.dll admin list
+docker exec <konteyner> dotnet Oylik.Server.dll admin reset-password --installation <o'rnatma Id>
+docker exec <konteyner> dotnet Oylik.Server.dll admin join-code --installation <o'rnatma Id> --kind desktop   # yoki agent
+```
+
+- `list` — o'rnatmalar: Id, nom, yaratilgan sana, xodim/voqea/oy/hisob soni, kalitlar (desktop/agent). Xodim ismlari chiqmaydi.
+- `reset-password` — `admin` hisobi yo'q bo'lsa yaratadi, bor bo'lsa yangi parol beradi va faollashtiradi; admin sessiyalari
+  yopiladi. Parol faqat konsolga chiqadi — foydalanuvchiga og'zaki/ekranda beriladi, hech qayerga yozilmaydi.
+- `join-code` — 6 xonali kod (10 daqiqa, bir martalik); tur (`desktop`/`agent`) kodga yoziladi, boshqa turdagi mashina u bilan
+  ulana olmaydi (`JOIN_KIND_MISMATCH`).
+- Noto'g'ri foydalanish — chiqish kodi 2 va yordam matni, hech narsa o'zgarmaydi.
+
+**Ro'yxatdan o'tish kaliti** (`OYLIK_REGISTRATION_KEY`) faqat YANGI o'rnatma yaratadi: mavjud o'rnatma Id'si bilan qayta
+ro'yxat → `409` (audit, kalit berilmaydi); `POST /api/v2/admin/bootstrap` faqat birorta hisob yo'q o'rnatmada ishlaydi. Kalit
+mijoz xodimiga aytilmaydi. Agent bazasini tiklash — `docs/agent.md` → «Tiklash».
+
+Bosqich 7 gacha bo'lgan tiklash (Sozlamalar → «Mavjud o'rnatma ID (tiklash)» + ro'yxat kaliti) endi ishlamaydi.
 
 **Yuzlar:** agent terminaldagi xodim yuzini (`HikTerminalClient.DownloadFaceAsync`) serverga yoza oladi
 (`PUT /api/employees/{id}/face`, agent kaliti). Bu faqat serverda shu xodim yuzi **yo'q** bo'lsa ishlaydi. Yuz bor bo'lsa,
@@ -155,7 +167,7 @@ Testlar:
 - Mavjud bazalardan alohida, vaqtinchalik konteyner bilan ishga tushirish mumkin:
 
 ```powershell
-docker run -d --rm --name oylik-pg-test -p 127.0.0.1:55433:5432 -e POSTGRES_USER=oylik_test -e POSTGRES_PASSWORD=<vaqtinchalik> postgres:latest
+docker run -d --rm --name oylik-pg-test -p 127.0.0.1:55433:5432 -e POSTGRES_USER=oylik_test -e POSTGRES_PASSWORD=<vaqtinchalik> postgres:17-alpine
 $env:OYLIK_TEST_PG = "Host=127.0.0.1;Port=55433;Database=postgres;Username=oylik_test;Password=<vaqtinchalik>"
 dotnet test tests/Oylik.Server.Tests --filter FullyQualifiedName~Postgres   # PostgresTests + PostgresMigrationTests
 docker stop oylik-pg-test   # --rm: konteyner va anonim volume o'chadi
