@@ -387,13 +387,30 @@ Bitta server (bitta baza, bitta ApiKey) ikki manzil orqali: **lokal — asosiy**
 
 ---
 
-### 6.2 Tiklash (ma'lumot yo'qolganda)
+### 6.2 Tiklash (ma'lumot yo'qolganda) — B (0.3.0) dan
 
-Manbalar: **server** — xodimlar, davomat voqealari, yuz rasmlari (`EmployeeFaces`), qurilmalar; **desktop** — oylar, kunlar, avanslar, jadvallar, tarmoqlar, rollar (faqat backup'dan tiklanadi, 5.2 Backup); **terminal** — foydalanuvchilar (tabel + ism + yuz) va voqealar jurnali. Yo'llar (mijoz talabi, 2026-12-03):
-- **Desktop bazasi yo'qolgan:** Sozlamalar → Server → ro'yxatdan o'tish kaliti + **Mavjud o'rnatma ID (tiklash)** → server o'sha o'rnatmaga yangi Desktop ApiKey beradi (`RegisterInstallation`, mavjud id + to'g'ri kalit → 200; eski kalitlar bekor bo'lmaydi, nom o'zgarmaydi, log «O'rnatma qayta kalitlandi»); `InstallationId` almashadi, kursorlar 0 → xodimlar va butun davomat tortib olinadi. Oylik tarixi — backup fayldan (dastur yopiq holda `oylik.db` ustiga).
-- **Agent bazasi yo'qolgan / yangi agent:** JOIN (Agent) → terminalga birinchi ulanishda avval terminal foydalanuvchilari import qilinadi (serverda yo'q tabel → faol xodim), keyin oxirgi 30 kun (`InitialLookBack`) voqealari olinadi; voqea Id deterministik — serverda borlari Duplicate bo'lib yetkazilgan sanaladi, faqat bo'shliq to'ladi. Server yo'q bo'lsa dastlabki import keyinga qoladi (kursor 0).
-- **Yuzlar:** terminalda bor, serverda yo'q xodim yuzi agent orqali serverga ko'chiriladi (`DownloadFaceAsync` → PUT face, Agent); agent serverdagi mavjud yuz ustiga yozmaydi (desktop yozadi). Tiklashda terminaldagi yuz ustiga serverdagi eski yuz qayta yozilmaydi.
-- **Server bazasi yo'qolgan (yangi server / yangi `ServerId`):** desktopda hamma narsa bor. Boshqa serverga o'tish tasdiqlanib ro'yxatdan o'tilganda (`SwitchServer` yoki `ServerId` boshqa server bilan yangi ro'yxat) desktop BARCHA xodimlarni (`SyncHash` tozalanadi) va BARCHA lokal voqealarni (`PendingPush`, `ServerSeq = null`, 500 talab) qayta yuboradi; voqea Id o'zgarmaydi; telefon/terminal qurilma belgisi yangi serverda yo'qoladi (qo'lda kiritilgan sifatida ko'rinadi). O'sha serverga qayta kalit (tiklash, `ServerId` o'sha) — faqat pull, qayta yuborish yo'q. Yuzlar: terminaldagilar agent orqali serverga qaytadi. Server bazasi `oylik-pgdata` volume — zaxiralash alohida (docs/server-postgres.md).
+Manbalar: **server** — hamma ma'lumot (oylar, qatorlar, avanslar, jadvallar, hisoblar, xodimlar, davomat, yuzlar, qurilmalar,
+terminallar), zaxirasi `pg_dump` (compose backup + offsite, `docs/server-postgres.md`); **terminal** — foydalanuvchilar (tabel + ism +
+yuz) va voqealar jurnali; **desktop** — hech narsa saqlamaydi. Yo'llar (mijoz talabi 2026-12-03, B4 tekshiruvi 2026-12-07):
+- **Kompyuter yo'qolgan / almashtirildi:** yangi `Oylik.exe` → «Mavjud o'rnatmaga ulanish»; kodni Admin boshqa kompyuterda yaratadi
+  (Sozlamalar → «Ulanish kodi», turi — Kompyuter yoki Agent; tur kodni yaratuvchidan). Eski kompyuter kaliti Sozlamalar →
+  «Kompyuterlar» → «Bekor qilish» (o'g'irlangan noutbuk, ishdan ketgan xodim); o'sha kalit sessiyalari yopiladi.
+- **Hech bir Admin kira olmaydi / birinchi kompyuter:** faqat **server operatori** (server kompyuterida konsol, audit bilan):
+  `docker exec <konteyner> dotnet Oylik.Server.dll admin reset-password --installation <id>` (yangi parol faqat konsolga, admin
+  sessiyalari yopiladi) va `admin join-code --installation <id> --kind desktop`. **Ro'yxatdan o'tish kaliti mavjud o'rnatmaga kalit
+  bermaydi va parol tiklamaydi** — faqat YANGI o'rnatma yaratadi (urinishlar cheklangan); mijoz xodimiga aytilmaydi.
+- **Agent bazasi yo'qolgan / yangi agent:** JOIN (Agent turidagi kod) → terminal foydalanuvchilari importi (serverda yo'q tabel → faol
+  xodim), keyin `initialLookBackDays` (0..30, sukut 30) kun voqealari; voqea Id deterministik — serverda borlari Duplicate. **Boshqa
+  o'rnatmaga qayta ulash** kursorlarni saqlaydi (eski tanishlar qayta yuborilmaydi), ulashdan oldin tabel ↔ ism tekshiruvi.
+- **Yuzlar:** terminalda bor, serverda yo'q xodim yuzi agent orqali serverga ko'chiriladi (`DownloadFaceAsync` → PUT face, Agent);
+  agent serverdagi mavjud yuz ustiga yozmaydi (desktop yozadi). Tiklashda terminaldagi yuz ustiga serverdagi eski yuz yozilmaydi.
+- **Server bazasi yo'qolgan:** oxirgi `pg_dump` dan tiklanadi. Zaxiradan keyingi terminal voqealari terminal jurnalida qoladi — yangi
+  `agent.db` + `initialLookBackDays` bilan qayta olinadi (Duplicate zararsiz). Zaxiradan keyin telefon yuborgan voqealar va desktopda
+  qilingan yozuvlar yo'qoladi — shuning uchun zaxira kunlik + offsite, tiklash mashqi muntazam.
+- **Ikki o'rnatma (xato ro'yxatdan o'tish):** operator `admin merge-installation --from <A> --to <B> [--events-since] [--dry-run]` —
+  xodimlar tabel bo'yicha, voqealar/yuzlar/qurilmalar B ga, A kalitlari bekor; avval dry-run hisobot, keyin foydalanuvchi tasdig'i.
+
+Bosqich 7 gacha (eski desktop, lokal `oylik.db`, ro'yxat kaliti bilan qayta kalitlash) tiklash yo'llari — git tarixida (`docs/TZ.md`, 6.2).
 
 ### 6.3 Ko'p terminal, rejimlar, agent xizmati (8-bosqich)
 
