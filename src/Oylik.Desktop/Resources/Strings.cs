@@ -1115,6 +1115,25 @@ public static partial class Strings
     public static string ConflictApplyMine => L("Meniki yozilsin", "Записать моё");
     public static string LineValues(string salary, string daily, string days) => $"{ColSalary} {salary}, {ColDaily} {daily}, {ColDays} {days}";
     public static string SaveFailed(string reason) => F($"Saqlanmadi: {reason}", $"Не сохранено: {reason}");
+
+    // B2.2: Xodimlar ekrani (server) — o'chirish/nofaol, yuz (faqat rasm yuklash)
+    public static string MakeInactive => L("Nofaol qilish", "Сделать неактивным");
+    public static string EmployeeValues(string name, string salary, string daily, string status) => $"{name}; {FieldSalary} {salary}, {FieldDaily} {daily}, {status}";
+    public static string FaceTitle(string name) => F($"{name} — yuz rasmi", $"{name} — фото лица");
+    public static string FaceHasPrompt => L(
+        "Serverda yuz rasmi bor (terminallarga agent orqali yuboriladi).",
+        "На сервере есть фото лица (на терминалы отправляется через агент).");
+    public static string FaceNonePrompt => L(
+        "Yuz rasmi yo'q. Rasm yuklang (JPEG/PNG; 1 MB gacha qilib siqiladi).",
+        "Фото лица нет. Загрузите фото (JPEG/PNG; сжимается до 1 МБ).");
+    public static string FaceShow => L("Ko'rish", "Показать");
+    public static string FaceRemove => L("Yuzni o'chirish", "Удалить лицо");
+    public static string FaceUploaded => L("Yuz rasmi yuklandi.", "Фото лица загружено.");
+    public static string ImageUnreadable => L("Rasmni o'qib bo'lmadi (JPEG yoki PNG kerak).", "Не удалось прочитать фото (нужен JPEG или PNG).");
+    public static string ConfirmFaceRemove(string name) => F($"{name}: yuz rasmi o'chirilsinmi?", $"{name}: удалить фото лица?");
+    public static string FaceTip(bool has) => has
+        ? L("Yuz bor — ko'rish, almashtirish yoki o'chirish", "Лицо есть — показать, заменить или удалить")
+        : L("Yuz yo'q — rasm yuklash", "Лица нет — загрузить фото");
 }
 
 /// <summary>PDF izohidagi formula uchun qiymatlar (Strings.PdfScheduleExplanation).</summary>

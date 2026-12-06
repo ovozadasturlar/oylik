@@ -84,7 +84,8 @@ public partial class App
             foreach (var item in shell.Nav.ToList())
             {
                 shell.Navigate(item.Page);
-                await Task.Delay(700);
+                await Task.WhenAny(shell.FirstLoadAsync(item.Page), Task.Delay(TimeSpan.FromSeconds(15)));
+                await Task.Delay(400);
                 Render(window, Path.Combine(folder, $"V2-{item.Page}.png"));
             }
             shell.ShowMissing("Connection refused (192.0.2.10:5000)");

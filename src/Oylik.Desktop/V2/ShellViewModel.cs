@@ -94,6 +94,10 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     private readonly TimeProvider _clock;
     private readonly Action<Action> _ui;
     private readonly Dictionary<V2Page, object> _pages = [];
+    private readonly Dictionary<V2Page, Task> _firstLoads = [];
+
+    /// <summary>Bo'limning birinchi yuklanishi (snapshot rejimi kutadi; bo'lim ochilmagan bo'lsa — tugagan).</summary>
+    public Task FirstLoadAsync(V2Page page) => _firstLoads.GetValueOrDefault(page) ?? Task.CompletedTask;
     private CancellationTokenSource? _retry;
     private int _retryIndex;
     private bool _disposed;
@@ -324,6 +328,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     private void BuildWorkspace(UserRole role)
     {
         _pages.Clear();
+        _firstLoads.Clear();
         Nav.Clear();
         foreach (var page in V2Permissions.PagesFor(role))
             Nav.Add(new NavItem(page));
@@ -353,8 +358,12 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         {
             case V2Page.Payroll when SignedInUser is { } user:
                 var payroll = new PayrollPageViewModel(_api, user.Role, () => Dialogs, Navigate);
-                _ = payroll.LoadAsync();
+                _firstLoads[page] = payroll.LoadAsync();
                 return payroll;
+            case V2Page.Employees when SignedInUser is { } user:
+                var employees = new EmployeesPageViewModel(_api, user.Role, () => Dialogs);
+                _firstLoads[page] = employees.LoadAsync();
+                return employees;
             default:
                 return new PlaceholderPage(page);
         }
@@ -367,6 +376,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             return;
         if (_pages.GetValueOrDefault(V2Page.Payroll) is PayrollPageViewModel payroll)
             _ = payroll.OnNudge(nudge);
+        if (_pages.GetValueOrDefault(V2Page.Employees) is EmployeesPageViewModel employees)
+            _ = employees.OnNudge(nudge);
     }
 
     [RelayCommand]
@@ -377,6 +388,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         UserText = "";
         RoleText = "";
         _pages.Clear();
+        _firstLoads.Clear();
         Nav.Clear();
         CurrentPage = null;
         CurrentPageKind = null;
@@ -461,6 +473,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         foreach (var p in _pages.Values.OfType<PlaceholderPage>())
             p.RefreshTexts();
         foreach (var p in _pages.Values.OfType<PayrollPageViewModel>())
+            p.RefreshTexts();
+        foreach (var p in _pages.Values.OfType<EmployeesPageViewModel>())
             p.RefreshTexts();
         if (SignedInUser is { } u)
             RoleText = Strings.RoleNameV2(u.Role);

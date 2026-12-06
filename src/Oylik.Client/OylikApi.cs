@@ -50,6 +50,11 @@ public interface IOylikApi
     Task<T> PutAsync<T>(string path, object? body, CancellationToken ct = default);
     Task<T> PatchAsync<T>(string path, object? body, CancellationToken ct = default);
     Task DeleteAsync(string path, CancellationToken ct = default);
+
+    /// <summary>Ikkilik javob (yuz JPEG); 404 — null.</summary>
+    Task<byte[]?> GetBytesAsync(string path, CancellationToken ct = default);
+
+    Task PutBytesAsync(string path, byte[] content, string contentType, CancellationToken ct = default);
 }
 
 public sealed class OylikApi : IOylikApi, IAsyncDisposable
@@ -146,6 +151,12 @@ public sealed class OylikApi : IOylikApi, IAsyncDisposable
 
     public Task DeleteAsync(string path, CancellationToken ct = default) =>
         RunAsync(async c => { await c.SendAsync(HttpMethod.Delete, path, null, ct); return true; }, ct);
+
+    public Task<byte[]?> GetBytesAsync(string path, CancellationToken ct = default) =>
+        RunAsync(c => c.GetBytesAsync(path, ct), ct);
+
+    public Task PutBytesAsync(string path, byte[] content, string contentType, CancellationToken ct = default) =>
+        RunAsync(async c => { await c.SendBytesAsync(HttpMethod.Put, path, content, contentType, ct); return true; }, ct);
 
     /// <summary>Hamma so'rov shu yerdan: zaxira manzil (ServerConnection), xato turlari, holat va sessiya hodisalari.</summary>
     private async Task<T> RunAsync<T>(Func<ServerClient, Task<T>> action, CancellationToken ct)

@@ -13,67 +13,19 @@ namespace Oylik.Desktop.V2;
 /// <see cref="Line"/> — ko'rinish: tasdiqlangan + hali javobi kelmagan optimistik o'zgarishlar (navbat tartibida).
 /// Tahrirdagi katak <see cref="GridRowViewModel.IsEditing"/> bilan himoyalanadi (turtki terilayotgan matnni yo'qotmaydi).
 /// </summary>
-public sealed partial class PayrollLineRow : GridRowViewModel
+public sealed partial class PayrollLineRow : OptimisticRow<PayrollLineDto>
 {
     private static readonly IBrush Ink = Palette.Get("InkBrush");
     private static readonly IBrush Negative = Palette.Get("NegativeBrush");
     private static readonly IBrush NameAbsent = Palette.Get("NameAbsentBrush");
 
     private readonly PayrollPageViewModel _parent;
-    private readonly List<(object Token, Func<PayrollLineDto, PayrollLineDto> Apply)> _pending = [];
 
-    public PayrollLineRow(PayrollPageViewModel parent, PayrollLineDto line)
-    {
-        _parent = parent;
-        Confirmed = line;
-        Line = line;
-    }
+    public PayrollLineRow(PayrollPageViewModel parent, PayrollLineDto line) : base(line) => _parent = parent;
 
     public Guid EmployeeId => Confirmed.EmployeeId;
-    public PayrollLineDto Confirmed { get; private set; }
-    public PayrollLineDto Line { get; private set; }
-
-    /// <summary>Shu qatorning oxirgi yozuvi (keyingisi undan keyin yuboriladi — RowVersion zanjiri).</summary>
-    internal Task Tail { get; set; } = Task.CompletedTask;
-
-    public bool HasPendingSaves => _pending.Count > 0;
 
     [ObservableProperty] private int _no;
-
-    internal object Push(Func<PayrollLineDto, PayrollLineDto> apply)
-    {
-        var token = new object();
-        _pending.Add((token, apply));
-        Recompute();
-        return token;
-    }
-
-    /// <summary>Yozuv tugadi: <paramref name="server"/> — yangi tasdiqlangan holat (null — xato, o'zgarish qaytariladi).</summary>
-    internal void Pop(object token, PayrollLineDto? server)
-    {
-        _pending.RemoveAll(p => p.Token == token);
-        if (server is not null)
-            Confirmed = server;
-        Recompute();
-    }
-
-    /// <summary>Serverdan yangi holat (sahifa qayta o'qildi / to'qnashuv): navbatdagi optimistik o'zgarishlar ustida qoladi.</summary>
-    internal void Accept(PayrollLineDto server)
-    {
-        Confirmed = server;
-        Recompute();
-    }
-
-    private void Recompute()
-    {
-        var line = Confirmed;
-        foreach (var (_, apply) in _pending)
-            line = apply(line);
-        Line = line;
-        Refresh();
-    }
-
-    public void RefreshAll() => Refresh();
 
     // ---------- Ko'rinish ----------
 

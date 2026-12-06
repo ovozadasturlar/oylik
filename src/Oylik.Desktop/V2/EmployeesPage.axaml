@@ -1,0 +1,125 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Oylik.Desktop.ViewModels"
+             xmlns:v2="using:Oylik.Desktop.V2"
+             xmlns:r="using:Oylik.Desktop.Resources"
+             xmlns:v="using:Oylik.Desktop.Views"
+             x:Class="Oylik.Desktop.V2.EmployeesPage"
+             x:DataType="v2:EmployeesPageViewModel">
+  <UserControl.Styles>
+    <!-- Rahbar — faqat ko'rish: katak ichidagi tanlov/belgilar o'chiq -->
+    <Style Selector="DataGrid.readonly ComboBox.cell, DataGrid.readonly CheckBox, DataGrid.readonly Button.schedule">
+      <Setter Property="IsEnabled" Value="False" />
+    </Style>
+    <!-- Izoh bitta qatorda: uzun bo'lsa «…», to'liq matn ToolTip'da (ism kabi) -->
+    <Style Selector="DataGrid.employees DataGridCell.note TextBlock">
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="DataGrid.employees DataGridCell.note" x:DataType="v2:EmployeeRow">
+      <Setter Property="ToolTip.Tip" Value="{Binding NoteText}" />
+    </Style>
+    <Style Selector="DataGrid.employees DataGridCell.name" x:DataType="v2:EmployeeRow">
+      <Setter Property="ToolTip.Tip" Value="{Binding Name}" />
+    </Style>
+  </UserControl.Styles>
+  <DockPanel Margin="24,20,24,16">
+    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,16" ItemSpacing="12" LineSpacing="10">
+      <TextBlock Text="{r:T NavEmployees}" Classes="h1" VerticalAlignment="Center" Margin="0,0,8,0" />
+      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <ToggleButton Content="{Binding CountActive}" IsChecked="{Binding IsFilterActive, Mode=OneWay}"
+                      Command="{Binding SetFilterCommand}" CommandParameter="{x:Static vm:EmployeeFilter.Active}" />
+        <ToggleButton Content="{Binding CountInactive}" IsChecked="{Binding IsFilterInactive, Mode=OneWay}"
+                      Command="{Binding SetFilterCommand}" CommandParameter="{x:Static vm:EmployeeFilter.Inactive}" />
+        <ToggleButton Content="{r:T FilterAll}" IsChecked="{Binding IsFilterAll, Mode=OneWay}"
+                      Command="{Binding SetFilterCommand}" CommandParameter="{x:Static vm:EmployeeFilter.All}" />
+      </StackPanel>
+      <ComboBox ItemsSource="{Binding BranchFilters}" SelectedItem="{Binding BranchFilter}" Height="40" MinWidth="160"
+                VerticalContentAlignment="Center" IsVisible="{Binding HasBranches}" />
+      <TextBox x:Name="SearchBox" Text="{Binding SearchText}" Watermark="{r:T SearchNameOrNote}" Width="240" Height="40" VerticalContentAlignment="Center" />
+    </WrapPanel>
+
+    <Border DockPanel.Dock="Top" Classes="card" Padding="14,8" Margin="0,0,0,12"
+            IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Classes="link" Content="✕" Command="{Binding DismissErrorCommand}" />
+        <TextBlock Text="{Binding Error}" Foreground="{DynamicResource NegativeBrush}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+      </DockPanel>
+    </Border>
+
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+      <Button Content="{r:T AddEmployee}" Command="{Binding NewEmployeeCommand}" IsVisible="{Binding CanEdit}" />
+      <TextBlock Text="{r:T EmployeesKeyboardHint}" Classes="muted" VerticalAlignment="Center" Margin="16,0,0,0" TextWrapping="Wrap" />
+    </DockPanel>
+
+    <Border Classes="card" ClipToBounds="True">
+      <DataGrid x:Name="Grid" Classes="payroll employees" Classes.readonly="{Binding IsReadOnly}" IsReadOnly="{Binding IsReadOnly}"
+                ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}"
+                AutoGenerateColumns="False" CanUserSortColumns="False" CanUserReorderColumns="False"
+                CanUserResizeColumns="True" SelectionMode="Single" GridLinesVisibility="All"
+                HeadersVisibility="Column" RowHeight="38">
+        <DataGrid.Columns>
+          <DataGridTextColumn Header="{r:T ColTabelNo}" Binding="{Binding TabelNo}" IsReadOnly="True" Width="94" MinWidth="94" CellStyleClasses="center" x:DataType="v2:EmployeeRow" />
+          <DataGridTextColumn Header="{r:T FieldName}" Tag="name" Binding="{Binding NameText, UpdateSourceTrigger=LostFocus}" Width="2*" MinWidth="180" CellStyleClasses="name" x:DataType="v2:EmployeeRow" />
+          <DataGridTemplateColumn Header="{r:T ColBranch}" Width="160" MinWidth="160">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="v2:EmployeeRow">
+                <!-- Uzun tarmoq nomi — «…» bilan, to'liq nomi ToolTip'da -->
+                <ComboBox Classes="cell branch" ItemsSource="{Binding BranchChoices}" SelectedItem="{Binding Branch}" ToolTip.Tip="{Binding Branch.Name}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="v2:BranchOption">
+                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="{r:T Note}" Tag="note" Binding="{Binding NoteText, UpdateSourceTrigger=LostFocus}" Width="*" MinWidth="126" CellStyleClasses="note" x:DataType="v2:EmployeeRow" />
+          <DataGridTextColumn Header="{r:T FieldSalary}" Binding="{Binding SalaryText, UpdateSourceTrigger=LostFocus}" Width="120" MinWidth="120" CellStyleClasses="num" x:DataType="v2:EmployeeRow" />
+          <DataGridTextColumn Header="{r:T FieldDaily}" Binding="{Binding DailyText, UpdateSourceTrigger=LostFocus}" Width="132" MinWidth="132" CellStyleClasses="num daily" x:DataType="v2:EmployeeRow" />
+          <DataGridTemplateColumn Header="{r:T ColPayMode}" Width="160" MinWidth="160">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="v2:EmployeeRow">
+                <ComboBox Classes="cell" ItemsSource="{Binding PayModeChoices}" SelectedIndex="{Binding PayModeIndex}" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="{r:T ColSchedule}" Tag="schedule" Width="1.2*" MinWidth="94">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="v2:EmployeeRow">
+                <Button Classes="link schedule" Margin="12,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                        Command="{Binding OpenScheduleCommand}" ToolTip.Tip="{Binding ScheduleText}">
+                  <TextBlock Text="{Binding ScheduleText}" TextTrimming="CharacterEllipsis"
+                             Foreground="{DynamicResource ManualBrush}" Opacity="{Binding IsSchedule, Converter={x:Static v:Converters.ScheduleOpacity}}" />
+                </Button>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="{r:T ColStatus}" Width="100" MinWidth="100">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="v2:EmployeeRow">
+                <CheckBox IsChecked="{Binding IsActive}" Content="{r:T IsActive}" Margin="12,0,0,0" VerticalAlignment="Center" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Width="84" MinWidth="84" IsReadOnly="True">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="v2:EmployeeRow">
+                <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,0" VerticalAlignment="Center">
+                  <Button Classes="link face" Padding="4" Command="{Binding FaceCommand}" ToolTip.Tip="{Binding FaceTip}">
+                    <PathIcon Width="15" Height="15" Foreground="{Binding FaceBrush}"
+                              Data="M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z" />
+                  </Button>
+                  <Button Classes="link" Content="✕" Foreground="{DynamicResource NegativeBrush}" Command="{Binding DeleteCommand}"
+                          ToolTip.Tip="{r:T DeleteEmployeeTip}"
+                          IsVisible="{Binding $parent[DataGrid].((v2:EmployeesPageViewModel)DataContext).CanEdit}" />
+                </StackPanel>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+      </DataGrid>
+    </Border>
+  </DockPanel>
+</UserControl>

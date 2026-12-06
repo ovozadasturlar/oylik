@@ -20,6 +20,9 @@
     <DataTemplate DataType="v2:PayrollPageViewModel">
       <v2:PayrollPage />
     </DataTemplate>
+    <DataTemplate DataType="v2:EmployeesPageViewModel">
+      <v2:EmployeesPage />
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Grid ColumnDefinitions="232,*">

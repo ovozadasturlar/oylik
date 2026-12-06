@@ -30,6 +30,8 @@ internal sealed class ScriptedDialogs : IDialogs
     public Queue<int> Choices { get; } = new();
     public List<string> Messages { get; } = [];
     public int Shown { get; private set; }
+    public string? Image { get; set; }
+    public List<byte[]> Images { get; } = [];
 
     public Task<bool> ConfirmAsync(string message, string? yes = null, string? no = null, bool defaultNo = false)
     {
@@ -50,7 +52,13 @@ internal sealed class ScriptedDialogs : IDialogs
     }
 
     public Task<string?> PickOpenExcelAsync() => Task.FromResult<string?>(null);
-    public Task<string?> PickImageAsync() => Task.FromResult<string?>(null);
+    public Task<string?> PickImageAsync() => Task.FromResult(Image);
+
+    public Task ShowImageAsync(string title, byte[] image)
+    {
+        Images.Add(image);
+        return Task.CompletedTask;
+    }
     public Task<string?> PickSaveExcelAsync(string suggestedName) => Task.FromResult<string?>(null);
     public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
 
@@ -523,6 +531,8 @@ public sealed class V2PayrollLayoutTests : IDisposable
         public Task<T> PutAsync<T>(string path, object? body, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<T> PatchAsync<T>(string path, object? body, CancellationToken ct = default) => throw new NotSupportedException();
         public Task DeleteAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<byte[]?> GetBytesAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task PutBytesAsync(string path, byte[] content, string contentType, CancellationToken ct = default) => throw new NotSupportedException();
     }
 }
 

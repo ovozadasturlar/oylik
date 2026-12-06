@@ -114,6 +114,26 @@ public sealed class ServerClient
         return await res.Content.ReadFromJsonAsync<T>(Api.Json, ct);
     }
 
+    /// <summary>Ikkilik javob (masalan, yuz JPEG). 404 — null.</summary>
+    public async Task<byte[]?> GetBytesAsync(string path, CancellationToken ct = default)
+    {
+        using var res = await _http.SendAsync(Request(HttpMethod.Get, path), ct);
+        if (res.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        await EnsureSuccessAsync(res, ct);
+        return await res.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    /// <summary>Ikkilik tana (masalan, yuz JPEG — <paramref name="contentType"/> image/jpeg).</summary>
+    public async Task SendBytesAsync(HttpMethod method, string path, byte[] content, string contentType, CancellationToken ct = default)
+    {
+        using var req = Request(method, path);
+        req.Content = new ByteArrayContent(content);
+        req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        using var res = await _http.SendAsync(req, ct);
+        await EnsureSuccessAsync(res, ct);
+    }
+
     /// <summary>Javobsiz (204) chaqiruv.</summary>
     public async Task SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
     {
