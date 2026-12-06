@@ -3,7 +3,7 @@
 Avval `docs/TZ.md` ni o'qi. Qoidalar (4-bo'lim: R, A, H) o'zgartirilmaydi — savol bo'lsa so'ra.
 
 - Build: `dotnet build Oylik.sln` · Test: `dotnet test Oylik.sln`
-- Migratsiya: `dotnet tool restore` keyin `dotnet ef migrations add <Name> -p src/Oylik.Data -s src/Oylik.Data --context OylikDbContext` (Data'da ikkita DbContext bor: desktop `OylikDbContext` va agent `agent.db`; agentniki migratsiyasiz — EnsureCreated+SchemaVersion)
+- Desktop (Bosqich 7, B) — yupqa klient: lokal baza yo'q, hamma ma'lumot serverda (`src/Oylik.Client` API klienti, `docs/api-v2.md`). Eski desktop steki (`OylikDbContext`, migratsiyalar, `PayrollService`, eski sinxron) — `src/Oylik.Legacy` (publish qilinmaydi; faqat `tools/Oylik.LegacyExport` va testlar uchun): `dotnet ef migrations add <Name> -p src/Oylik.Legacy -s src/Oylik.Legacy` — yangi migratsiya odatda kerak emas. Agent bazasi `agent.db` (`src/Oylik.Data/Agent`) migratsiyasiz — EnsureCreated+SchemaVersion.
 - Pul — `long` (so'm), Kun — `decimal`, vaqt — `DateTimeOffset` (UTC saqlanadi).
 - UI matnlari: desktop — `src/Oylik.Desktop/Resources/Strings.cs`, agent — `src/Oylik.Agent/Resources/AgentStrings.cs` (3 til, alohida; arxitektura testi desktop↔agent chegarasini tekshiradi).
 - Namuna Excel: `docs/sample.xlsx` — sintetik (o'ylab topilgan ismlar), mijoz Excel tuzilmasida; `docs/make_sample.py` yasaydi. Haqiqiy mijoz fayli `docs/namuna.xlsx` faqat lokal (.gitignore) — repoga va kodga mijoz xodimlari ismlari kirmasin (repo public).
@@ -13,7 +13,7 @@ Avval `docs/TZ.md` ni o'qi. Qoidalar (4-bo'lim: R, A, H) o'zgartirilmaydi — sa
 - Mobil: `Oylik.Mobile.sln`; APK: `dotnet publish src/Oylik.Mobile/App/Oylik.Mobile.csproj -c Release -f net10.0-android` → `src/Oylik.Mobile/publish/`. Imzo kaliti `src/Oylik.Mobile/App/signing/` — yo'qotilmasin (yangilanishlar shu kalit bilan).
 - Publish: desktop `dotnet publish src/Oylik.Desktop -c Release -r win-x64 -o publish` → bitta `Oylik.exe`; agent `dotnet publish src/Oylik.Agent -c Release -r win-x64 -o publish/agent` → `Oylik.Agent.exe` (tray, Startup'ga qo'yiladi).
 - Sinov ma'lumotlari: `OYLIK_HOME=<papka>` muhit o'zgaruvchisi `%LOCALAPPDATA%\Oylik` o'rniga ishlatiladi.
-- UI'ni ko'rish: `Oylik.exe --snapshot <papka> [--seed docs/sample.xlsx] [--lang uz-Latn|uz-Cyrl|ru] [--theme light|dark] [--switch-lang ru] [--switch-theme dark]` — har ekranni PNG ga chizadi va chiqadi (`OYLIK_HOME` bilan ishlating).
+- UI'ni ko'rish: `dotnet run --project tools/Oylik.DemoServer -- --seed docs/sample.xlsx --now 2026-10-13T10:30:00+05:00 --snapshot <papka> [--lang uz-Latn|uz-Cyrl|ru] [--theme light|dark] [--setup]` — in-process server + vaqtinchalik home, har ekran PNG; `--snapshot`siz demo server ishlab turadi (video uchun). Agent oynasi: `Oylik.Agent.exe --home <scratch> --snapshot <papka>`.
 
 ## Ish taqsimoti (sessiyalar)
 
@@ -22,4 +22,4 @@ Avval `docs/TZ.md` ni o'qi. Qoidalar (4-bo'lim: R, A, H) o'zgartirilmaydi — sa
 - `oy-agent` (4-bosqich) — faqat `src/Oylik.Agent` va `src/Oylik.Data/Agent` (tray «Sozlamalar…»: JOIN + Terminal; terminaldan avtomatik import). `HikTerminalClient`/`PayrollService` o'zgarishi — `oy-exe`dan so'raladi. Reja: `docs/reja-agent-terminal.md`.
 - `oy-apk` — faqat `src/Oylik.Mobile` (.NET MAUI Android). Alohida yechim: `Oylik.Mobile.sln` (Contracts + Mobile). `Oylik.sln` ga QO'SHILMAYDI — desktop build/test sekinlashmasin.
 - Boshqa sessiyaning papkasidagi fayllarni tahrirlamang; kerak bo'lsa `oy` ga yozing.
-- Haqiqiy baza (`%LOCALAPPDATA%\Oylik`) va `demo\data` ga tegmang; sinov uchun `OYLIK_HOME` = scratch papka.
+- Haqiqiy baza (`%LOCALAPPDATA%\Oylik`, mijoz `oylik.db`/`server.json`/`agent.json`) va `demo\data` ga tegmang; sinov uchun `OYLIK_HOME` = scratch papka.
