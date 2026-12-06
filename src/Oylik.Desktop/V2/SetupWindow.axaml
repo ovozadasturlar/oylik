@@ -11,6 +11,10 @@
       <StackPanel Spacing="14">
         <TextBlock Text="{r:T SetupTitle}" Classes="h1" />
         <TextBlock Text="{r:T SetupHint}" Classes="muted" TextWrapping="Wrap" />
+        <!-- B2.8: eski lokal baza qolgan (B2.7 gacha versiyadan yangilangan) -->
+        <Border x:Name="LegacyWarning" Classes="warn" Padding="14,10" IsVisible="{Binding HasLegacyDatabase}">
+          <TextBlock Text="{r:T SetupLegacyDatabase}" TextWrapping="Wrap" />
+        </Border>
 
         <!-- Ro'yxatdan o'tgach: admin paroli bir marta -->
         <StackPanel Spacing="12" IsVisible="{Binding HasPassword}">

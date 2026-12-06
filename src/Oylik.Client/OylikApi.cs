@@ -158,6 +158,20 @@ public sealed class OylikApi : IOylikApi, IAsyncDisposable
     public Task PutBytesAsync(string path, byte[] content, string contentType, CancellationToken ct = default) =>
         RunAsync(async c => { await c.SendBytesAsync(HttpMethod.Put, path, content, contentType, ct); return true; }, ct);
 
+    // ---------- B2.8: o'rnatma kaliti bilan v1 endpointlar (Sozlamalar, faqat Admin ko'radi) ----------
+
+    /// <summary>Agent yoki ikkinchi kompyuter uchun bir martalik JOIN kodi (POST /api/installations/{id}/join-codes).</summary>
+    public Task<JoinCodeResponse> CreateJoinCodeAsync(CancellationToken ct = default) =>
+        RunAsync(c => c.CreateJoinCodeAsync(Settings.InstallationId), ct);
+
+    /// <summary>Telefon bog'lash kodi (QR ichida).</summary>
+    public Task<PairingCodeResponse> CreatePairingCodeAsync(CancellationToken ct = default) =>
+        RunAsync(c => c.CreatePairingCodeAsync(Settings.InstallationId), ct);
+
+    public Task<List<DeviceDto>> GetDevicesAsync(CancellationToken ct = default) => RunAsync(c => c.GetDevicesAsync(), ct);
+
+    public Task<DeviceDto> DeactivateDeviceAsync(Guid id, CancellationToken ct = default) => RunAsync(c => c.DeactivateDeviceAsync(id), ct);
+
     /// <summary>Hamma so'rov shu yerdan: zaxira manzil (ServerConnection), xato turlari, holat va sessiya hodisalari.</summary>
     private async Task<T> RunAsync<T>(Func<ServerClient, Task<T>> action, CancellationToken ct)
     {

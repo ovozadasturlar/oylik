@@ -208,7 +208,7 @@ public sealed class V2ShellTests : IAsyncLifetime
         var home = new ClientHome(_root);
         var settings = Settings();
         settings.Write(home);
-        DesktopHome.Prepare(home, new AppPaths(_root));
+        DesktopHome.Prepare(home);
 
         var shell = new ShellViewModel(Api(settings), settings, home, ui: a => a());
         _shells.Add(shell);
@@ -228,10 +228,10 @@ public sealed class V2ShellTests : IAsyncLifetime
         File.ReadAllText(home.UiFile).Should().NotContain(_password);
         UiSettings.Read(home).Should().Be(new UiSettings("ru", Core.Domain.UiTheme.Light, null, "admin"));
 
-        // server.json yo'q — eski qobiq (baza papkalari bilan) B2.8 gacha
-        var legacyRoot = Path.Combine(_root, "legacy");
-        DesktopHome.Prepare(new ClientHome(legacyRoot), new AppPaths(legacyRoot));
-        Directory.Exists(Path.Combine(legacyRoot, "backups")).Should().BeTrue();
+        // B2.8: server.json yo'q (yangi o'rnatish) — ham faqat logs; baza/zaxira papkasi yaratilmaydi
+        var freshRoot = Path.Combine(_root, "fresh");
+        DesktopHome.Prepare(new ClientHome(freshRoot));
+        Directory.EnumerateFileSystemEntries(freshRoot).Select(Path.GetFileName).Should().Equal("logs");
     }
 
     // ---------- Kesilmaydi: 3 tilda har qatlam va menyu (haqiqiy NotoSans o'lchovi) ----------

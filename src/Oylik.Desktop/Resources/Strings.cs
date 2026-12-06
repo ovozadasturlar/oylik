@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Oylik.Core.Domain;
-using Oylik.Data;
 
 namespace Oylik.Desktop.Resources;
 
@@ -246,30 +245,25 @@ public static partial class Strings
     public static string ReadFileFailed(string error) => F($"Faylni o'qib bo'lmadi: {error}", $"Не удалось прочитать файл: {error}");
     public static string ImportPeriodClosed(string month) => F($"{month} yopilgan — import qilib bo'lmaydi.", $"{month} закрыт — импорт невозможен.");
 
-    /// <summary>Import ogohlantirishi/xatosi (Data → ImportIssue).</summary>
-    public static string ImportIssueText(ImportIssue issue) => issue.Kind switch
+    /// <summary>Import ogohlantirishi/xatosi (Excel klientda — Oylik.Client.Excel).</summary>
+    public static string ImportIssueText(Client.Excel.ImportIssue issue) => issue.Kind switch
     {
-        ImportIssueKind.SalaryEmpty => F(
+        Client.Excel.ImportIssueKind.SalaryEmpty => F(
             $"Оклад bo'sh, Сумма {NumberText.Money(issue.Daily)} → Oklad 0, kunlik qo'lda",
             $"Оклад пуст, Сумма {NumberText.Money(issue.Daily)} → оклад 0, ставка вручную"),
-        ImportIssueKind.SalaryAndDailyEmpty => L("Оклад va Сумма bo'sh → 0", "Оклад и Сумма пустые → 0"),
-        ImportIssueKind.DailyComputed => F(
+        Client.Excel.ImportIssueKind.SalaryAndDailyEmpty => L("Оклад va Сумма bo'sh → 0", "Оклад и Сумма пустые → 0"),
+        Client.Excel.ImportIssueKind.DailyComputed => F(
             $"Сумма bo'sh → {NumberText.Money(issue.Salary)} ÷ {issue.DaysInMonth} = {NumberText.Money(issue.Daily)}",
             $"Сумма пуста → {NumberText.Money(issue.Salary)} ÷ {issue.DaysInMonth} = {NumberText.Money(issue.Daily)}"),
-        ImportIssueKind.InvalidDays => F(
+        Client.Excel.ImportIssueKind.InvalidDays => F(
             $"{issue.Row}-qator: Кун noto'g'ri ({issue.Value}) — 0 olindi",
             $"Строка {issue.Row}: неверное значение Кун ({issue.Value}) — взят 0"),
         _ => F(
             $"{issue.Row}-qator: {issue.Column} raqam emas («{issue.Text}») — e'tiborsiz qoldirildi",
             $"Строка {issue.Row}: {issue.Column} — не число («{issue.Text}»), пропущено"),
     };
-    public static string ImportError(ImportIssue issue) => F($"Xato: {ImportIssueText(issue)}", $"Ошибка: {ImportIssueText(issue)}");
+    public static string ImportError(Client.Excel.ImportIssue issue) => F($"Xato: {ImportIssueText(issue)}", $"Ошибка: {ImportIssueText(issue)}");
 
-    // B2.6: v2 import — Excel klientda (Oylik.Client.Excel); matnlar eski qobiq bilan bir xil
-    public static string ImportIssueText(Client.Excel.ImportIssue issue) => ImportIssueText(ToLegacy(issue));
-    public static string ImportError(Client.Excel.ImportIssue issue) => ImportError(ToLegacy(issue));
-    private static ImportIssue ToLegacy(Client.Excel.ImportIssue i) =>
-        new((ImportIssueKind)(int)i.Kind, i.Row, i.Column, i.Text, i.Value, i.Salary, i.Daily, i.DaysInMonth);
     /// <summary>B2.6: v2 eksport — jadvalli qator Жами izohi (ExportRowDto: ishlangan soat va soatbay stavka).</summary>
     public static string ExcelScheduleCommentV2(Contracts.V2.ExportRowDto row) => F(
         $"Soatbay: ishlangan {HoursMinutes(row.WorkedMinutes)}, stavka {NumberText.Money(row.HourlyRate ?? 0)} so'm/soat",
@@ -352,6 +346,11 @@ public static partial class Strings
     public static string SetupHint => L(
         "Dastur ma'lumotni faqat serverda saqlaydi. Server manzilini kiriting, so'ng mavjud o'rnatmaga ulaning yoki yangisini ro'yxatdan o'tkazing.",
         "Программа хранит данные только на сервере. Укажите адрес сервера, затем подключитесь к существующей установке или зарегистрируйте новую.");
+    public static string SetupLegacyDatabase => L(
+        "Bu kompyuterda eski lokal baza topildi. Yangi versiya uni ochmaydi — ma'lumot serverga ko'chirilgan bo'lishi kerak (o'tkazish yo'riqnomasi). " +
+        "Ulangach eski baza zaxira papkasiga ko'chiriladi (o'chirilmaydi). Odatda mavjud o'rnatmaga ulanish kodi bilan ulaniladi.",
+        "На этом компьютере найдена старая локальная база. Новая версия её не открывает — данные должны быть перенесены на сервер (инструкция по переходу). " +
+        "После подключения старая база переносится в папку резервных копий (не удаляется). Обычно подключаются к существующей установке по коду подключения.");
     public static string SetupCheck => L("Tekshirish", "Проверить");
     public static string SetupCheckOk(bool? local, bool? global)
     {
@@ -360,8 +359,8 @@ public static partial class Strings
     }
     public static string SetupModeJoin => L("Mavjud o'rnatmaga ulanish", "Подключиться к существующей установке");
     public static string SetupModeJoinHint => L(
-        "Asosiy kompyuterda: Sozlamalar → Server → «Ulanish kodi» — kompyuter ID va kodni shu yerga kiriting.",
-        "На основном компьютере: Настройки → Сервер → «Код подключения» — введите сюда ID компьютера и код.");
+        "Asosiy kompyuterda: Sozlamalar → «Ulanish kodi» → «Ulanish kodi yaratish» — Kompyuter ID va kodni shu yerga kiriting.",
+        "На основном компьютере: Настройки → «Код подключения» → «Создать код подключения» — введите сюда ID компьютера и код.");
     public static string SetupModeRegister => L("Yangi o'rnatma (ro'yxatdan o'tish)", "Новая установка (регистрация)");
     public static string SetupModeRegisterHint => L(
         "Birinchi kompyuter: server administratori bergan ro'yxatdan o'tish kaliti bilan.",
@@ -575,36 +574,21 @@ public static partial class Strings
     public static string PollingIntervalRange(int min, int max) =>
         F($"{min}–{max} soniya. Tezkor aloqa ulangan paytda ham har 5 daqiqada bir nazorat tekshiruvi bo'ladi.",
           $"{min}–{max} секунд. Даже при мгновенной связи каждые 5 минут выполняется контрольная проверка.");
-    public static string SyncIndicatorText(Oylik.Data.Sync.SyncIndicator indicator) => indicator switch
-    {
-        Oylik.Data.Sync.SyncIndicator.Realtime => L("Tezkor aloqa ulangan", "Мгновенная связь подключена"),
-        Oylik.Data.Sync.SyncIndicator.Polling => L("Davriy tekshiruv", "Периодическая проверка"),
-        Oylik.Data.Sync.SyncIndicator.Offline => L("Oflayn", "Офлайн"),
-        Oylik.Data.Sync.SyncIndicator.Connecting => L("Ulanmoqda…", "Подключение…"),
-        Oylik.Data.Sync.SyncIndicator.Stale => L("Sinxron eskirgan", "Синхронизация устарела"),
-        _ => "",
-    };
     // Bosqich 4 #5: kalit boshqa Windows foydalanuvchisi uchun shifrlangan (DPAPI) — ro'yxat formasi o'rniga aniq xabar
     public static string ApiKeyForeignUser =>
         L("Server kaliti kompyuterning boshqa foydalanuvchisi uchun saqlangan. Dasturni sozlagan foydalanuvchi nomidan oching yoki serverdan uzib, qayta ulang.",
           "Ключ сервера сохранён для другого пользователя компьютера. Откройте программу от имени пользователя, который её настроил, или отключитесь от сервера и подключитесь заново.");
     public static string SaveServerAddresses => L("Manzillarni saqlash", "Сохранить адреса");
 
-    /// <summary>`Server: ulangan · lokal · oxirgi 10:41 · Qorovul-1 (10:40)`</summary>
-    public static string ServerStatus(Oylik.Data.Sync.ServerRoute route, DateTimeOffset? lastSync, string? device, DateTimeOffset? deviceSeen)
-    {
-        var text = route switch
-        {
-            Oylik.Data.Sync.ServerRoute.Local => L("Server: ulangan · lokal", "Сервер: подключён · локально"),
-            Oylik.Data.Sync.ServerRoute.Global => L("Server: ulangan · internet orqali", "Сервер: подключён · через интернет"),
-            _ => L("Server: ulanmagan", "Сервер: нет связи"),
-        };
-        if (lastSync is { } at)
-            text += F($" · oxirgi {at:HH:mm}", $" · последняя {at:HH:mm}");
-        if (device is not null && deviceSeen is { } seen)
-            text += $" · {device} ({seen:HH:mm})";
-        return text;
-    }
+
+    // B2.8: v2 Sozlamalar — ulanish kodi
+    public static string JoinCodeSectionV2 => L("Ulanish kodi (agent, boshqa kompyuter)", "Код подключения (агент, другой компьютер)");
+    public static string JoinCodeHintV2 => L(
+        "Yangi kompyuterda Oylik birinchi ekranida yoki agent sozlamalarida «Mavjud o'rnatmaga ulanish»: shu Kompyuter ID va kodni kiriting. Kod bir martalik, 10 daqiqa amal qiladi; har kompyuter o'z kalitini oladi.",
+        "На новом компьютере на первом экране Oylik или в настройках агента выберите «Подключиться к существующей установке» и введите этот ID компьютера и код. Код одноразовый, действует 10 минут; каждый компьютер получает свой ключ.");
+    public static string JoinCodeValidUntil(DateTimeOffset until) => F($"{until:HH:mm} gacha, bir martalik", $"до {until:HH:mm}, одноразовый");
+    public static string JoinCopyText(string installationId, string code) => F(
+        $"Kompyuter ID: {installationId}\nUlanish kodi: {code}", $"ID компьютера: {installationId}\nКод подключения: {code}");
 
     public static string PhonesSection => L("Telefonlar", "Телефоны");
     public static string PhonesHint => L(

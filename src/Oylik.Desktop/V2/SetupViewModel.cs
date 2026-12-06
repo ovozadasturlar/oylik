@@ -20,13 +20,22 @@ public sealed partial class SetupViewModel : ObservableObject
     private readonly ClientHome _home;
     private readonly Func<string, HttpClient?>? _http;
     private readonly string _deviceName;
+    private readonly TimeProvider _clock;
 
-    public SetupViewModel(ClientHome home, Func<string, HttpClient?>? http = null, string? deviceName = null)
+    public SetupViewModel(ClientHome home, Func<string, HttpClient?>? http = null, string? deviceName = null, TimeProvider? clock = null)
     {
         _home = home;
         _http = http;
         _deviceName = deviceName ?? Environment.MachineName;
+        _clock = clock ?? TimeProvider.System;
+        HasLegacyDatabase = LegacyDatabase.Exists(home);
     }
+
+    /// <summary>B2.8: eski lokal baza (oylik.db) qolgan — ogohlantirish; ulangach zaxiraga ko'chiriladi.</summary>
+    public bool HasLegacyDatabase { get; }
+
+    /// <summary>Ko'chirilgan eski baza papkasi (ulangach); xato bo'lsa — null va <see cref="Message"/>.</summary>
+    public string? LegacyBackupFolder { get; private set; }
 
     [ObservableProperty] private string _localUrl = "";
     [ObservableProperty] private string _globalUrl = "";
@@ -205,6 +214,7 @@ public sealed partial class SetupViewModel : ObservableObject
                 adminPassword = res.AdminPassword;
             }
             settings.Write(_home);
+            MoveLegacyDatabase();
             RegistrationKey = "";
             JoinCode = "";
             if (adminPassword is not null)
@@ -240,6 +250,24 @@ public sealed partial class SetupViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Eski bazani zaxiraga (server.json yozilgandan keyin — ulanish asosiy; ko'chmasa ham v2 ishlaydi, baza shunchaki o'qilmaydi).
+    /// </summary>
+    private void MoveLegacyDatabase()
+    {
+        if (!HasLegacyDatabase)
+            return;
+        try
+        {
+            LegacyBackupFolder = LegacyDatabase.MoveToBackup(_home, _clock.GetLocalNow());
+            Serilog.Log.Information("Eski baza zaxiraga ko'chirildi: {Folder}", LegacyBackupFolder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Serilog.Log.Warning(ex, "Eski baza ko'chmadi");
         }
     }
 

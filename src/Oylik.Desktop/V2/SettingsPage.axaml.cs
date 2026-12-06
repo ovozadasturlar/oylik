@@ -6,7 +6,16 @@ namespace Oylik.Desktop.V2;
 
 public partial class SettingsPage : UserControl
 {
-    public SettingsPage() => InitializeComponent();
+    public SettingsPage()
+    {
+        InitializeComponent();
+        // B2.8: ulanish kodini buferga — oynaning Clipboard'i (VM UI'siz)
+        DataContextChanged += (_, _) =>
+        {
+            if (DataContext is SettingsPageViewModel vm)
+                vm.CopyToClipboard = text => TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
+        };
+    }
 
     /// <summary>Tarmoq nomi: Enter — saqlash, Esc — bekor.</summary>
     private void OnBranchKeyDown(object? sender, KeyEventArgs e)

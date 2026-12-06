@@ -41,9 +41,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Oylik.Data\Oylik.Data.csproj" />
     <ProjectReference Include="..\Oylik.Contracts\Oylik.Contracts.csproj" />
-    <!-- B2: yupqa klient (server API). B2.8 da Oylik.Data bog'liqligi olib tashlanadi. -->
+    <!-- B2.8: yupqa klient — faqat server API (Client); lokal baza qatlami, EF Core va SQLite yo'q (ArchitectureTests). -->
     <ProjectReference Include="..\Oylik.Client\Oylik.Client.csproj" />
   </ItemGroup>
 </Project>

@@ -1,22 +1,16 @@
 using Avalonia;
-using Oylik.Data;
 using Serilog;
 
 namespace Oylik.Desktop;
 
-/// <summary>AppData tayyorlash (B2): v2 — faqat logs (server.json/ui.json fayllari); eski qobiq — baza, logs, backups.</summary>
+/// <summary>AppData tayyorlash (B2.8): faqat papka va logs — baza/zaxira papkasi yaratilmaydi (server.json, ui.json — keyin).</summary>
 public static class DesktopHome
 {
     /// <summary>Qaytaradi: log papkasi.</summary>
-    public static string Prepare(Client.ClientHome home, AppPaths legacy)
+    public static string Prepare(Client.ClientHome home)
     {
-        if (home.IsV2)
-        {
-            home.EnsureCreated();
-            return home.Logs;
-        }
-        legacy.EnsureCreated();
-        return legacy.Logs;
+        home.EnsureCreated();
+        return home.Logs;
     }
 }
 
@@ -25,12 +19,15 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        // Ko'chirish (Bosqich 7): faqat berilgan bazani o'qiydi va JSON yozadi — oyna ochilmaydi, %LOCALAPPDATA%\Oylik ga tegilmaydi.
+        // B2.8: eski bazani eksport qilish — alohida vosita (tools/Oylik.LegacyExport); bu yerda faqat yo'naltiruvchi xabar
         if (Array.IndexOf(args, "--export-legacy") >= 0)
-            return Data.Legacy.LegacyExporter.RunCliAsync(args, TimeProvider.System, Console.Out).GetAwaiter().GetResult();
+        {
+            Console.Error.WriteLine("Eski baza eksporti endi alohida vositada: Oylik.LegacyExport.exe <oylik.db> <chiqish.json>");
+            return 2;
+        }
 
-        // B2: server.json bor — v2 qobiq; AppData'da baza/zaxira papkasi yaratilmaydi (faqat server.json, ui.json, logs)
-        var logs = DesktopHome.Prepare(Client.ClientHome.Default, AppPaths.Default);
+        // AppData'da faqat server.json, ui.json, logs (baza/zaxira papkasi yaratilmaydi)
+        var logs = DesktopHome.Prepare(Client.ClientHome.Default);
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Information()
             .WriteTo.File(Path.Combine(logs, "oylik-.log"),

@@ -85,12 +85,10 @@ public sealed partial class LocalizationTests : IDisposable
             yield return ($"Domain.{error}", Strings.Domain(new DomainException(error, "", args)));
             yield return ($"Domain.{error}.1", Strings.Domain(new DomainException(error, "", args[0])));
         }
-        foreach (var kind in Enum.GetValues<ImportIssueKind>())
-            yield return ($"ImportIssue.{kind}", Strings.ImportError(new ImportIssue(kind, 7, "Оклад", "абв", 32, 6_000_000, 200_000, 30)));
+        foreach (var kind in Enum.GetValues<Oylik.Client.Excel.ImportIssueKind>())
+            yield return ($"ImportIssue.{kind}", Strings.ImportError(new Oylik.Client.Excel.ImportIssue(kind, 7, "Оклад", "абв", 32, 6_000_000, 200_000, 30)));
         foreach (var field in new[] { "DaysWorked", "DailyRate", "MonthlySalary", "FullName", "Amount", "Status", "IsActive", "Created", "Added", "Removed", "Deleted", "Note", "DailyRateIsManual" })
             yield return ($"AuditField.{field}", Strings.AuditField(field));
-        foreach (var route in Enum.GetValues<Oylik.Data.Sync.ServerRoute>())
-            yield return ($"ServerStatus.{route}", Strings.ServerStatus(route, At, "Қоровул-1", At));
         // 2.2: barcha holatlar va namuna shablonlar
         var weekly = new WorkSchedule { Id = WorkSchedule.SampleDaytimeId, Name = "Kunduzgi 08:00–17:00", WeekDays = WorkSchedule.MondayToSaturday, DurationMinutes = 540, BreakMinutes = 60 };
         yield return ("ScheduleSummary.Weekly", Strings.ScheduleSummary(weekly));
@@ -108,9 +106,6 @@ public sealed partial class LocalizationTests : IDisposable
         foreach (var mode in Enum.GetValues<PayMode>())
             yield return ($"PayModeName.{mode}", Strings.PayModeName(mode));
         // Agent tray matnlari — Agent loyihasida (AgentStringsTests), desktop Strings'da agent turi yo'q (ArchitectureTests)
-        // Bosqich 4: 🟢/🟡/🔴 (None — server sozlanmagan, matnsiz)
-        foreach (var indicator in Enum.GetValues<Oylik.Data.Sync.SyncIndicator>().Where(i => i != Oylik.Data.Sync.SyncIndicator.None))
-            yield return ($"SyncIndicatorText.{indicator}", Strings.SyncIndicatorText(indicator));
         // Bosqich 5: terminal buyruqlari va holati
         foreach (var t in Enum.GetValues<Oylik.Contracts.TerminalCommandType>())
             yield return ($"TerminalCommandName.{t}", Strings.TerminalCommandName(t));
@@ -353,14 +348,18 @@ public sealed partial class LocalizationTests : IDisposable
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Oylik.sln")))
             dir = dir.Parent;
         dir.Should().NotBeNull();
-        var views = Path.Combine(dir!.FullName, "src", "Oylik.Desktop", "Views");
-        var keys = Directory.GetFiles(views, "*.axaml")
+        // B2.8: eski Views/ ketdi — butun Desktop (V2/, App.axaml)
+        var desktop = Path.Combine(dir!.FullName, "src", "Oylik.Desktop");
+        var xamlFiles = Directory.GetFiles(desktop, "*.axaml", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .ToList();
+        var keys = xamlFiles
             .SelectMany(f => XamlKey().Matches(File.ReadAllText(f)).Select(m => (File: Path.GetFileName(f), Key: m.Groups[1].Value)))
             .ToList();
 
         keys.Should().HaveCountGreaterThan(100);
         keys.Where(k => !Loc.Has(k.Key)).Select(k => $"{k.File}: {k.Key}").Should().BeEmpty();
-        Directory.GetFiles(views, "*.axaml").Where(f => File.ReadAllText(f).Contains("x:Static r:Strings.") &&
+        xamlFiles.Where(f => File.ReadAllText(f).Contains("x:Static r:Strings.") &&
                 File.ReadAllText(f).Split("x:Static r:Strings.").Skip(1).Any(part => !part.StartsWith("Col") && !part.StartsWith("AppName")))
             .Should().BeEmpty("tarjima qilinadigan matnlar jonli bo'lishi uchun {r:T ...} bilan bog'lanadi");
     }
@@ -375,37 +374,5 @@ public sealed partial class LocalizationTests : IDisposable
     {
         UiLanguages.Parse(code).Should().Be(expected);
         UiLanguages.Parse(UiLanguages.Code(expected)).Should().Be(expected);
-    }
-
-    [Fact]
-    public async Task Ui_preferences_are_read_before_the_database_is_opened()
-    {
-        var home = Path.Combine(Path.GetTempPath(), "oylik-ui-tests-" + Guid.NewGuid().ToString("N"));
-        var paths = new AppPaths(home);
-        paths.EnsureCreated();
-        try
-        {
-            UiPreferences.Read(paths).Should().Be(UiPreferences.Default); // baza hali yo'q
-
-            using (var service = new PayrollService(paths, TimeProvider.System))
-            {
-                await service.InitializeAsync(dailyBackup: false);
-                service.Settings.Language.Should().Be("uz-Latn");
-                service.Settings.Theme.Should().Be(UiTheme.Light);
-                await service.SaveSettingsAsync(s =>
-                {
-                    s.Language = UiLanguages.Code(UiLanguage.Ru);
-                    s.Theme = UiTheme.Dark;
-                });
-            }
-            SqliteConnection.ClearAllPools();
-
-            UiPreferences.Read(paths).Should().Be(new UiPreferences("ru", UiTheme.Dark));
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            try { Directory.Delete(home, recursive: true); } catch (IOException) { }
-        }
     }
 }

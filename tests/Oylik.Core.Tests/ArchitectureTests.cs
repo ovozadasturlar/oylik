@@ -137,13 +137,34 @@ public sealed class ArchitectureTests
         refs.Where(IsDatabaseOrUi).Should().BeEmpty("klientda baza (EF/SQLite/PG) va UI yo'q");
     }
 
+    private static bool IsLocalDatabase(string name) =>
+        name == "Oylik.Data" || name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
+        || name.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) || name.StartsWith("SQLitePCLRaw", StringComparison.Ordinal)
+        || name.StartsWith("Npgsql", StringComparison.Ordinal);
+
     [Fact]
     public void Desktop_never_links_the_server_or_ef_directly()
     {
         var refs = ReferencedAssemblies(Desktop);
         refs.Should().NotContain("Oylik.Server", "server desktopga faqat testlarda (in-process) ulanadi");
-        refs.Where(a => a.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) || a.StartsWith("Npgsql", StringComparison.Ordinal))
-            .Should().BeEmpty("desktop EF'ni to'g'ridan-to'g'ri ishlatmaydi (B2.8 da Oylik.Data ham ketadi)");
+        refs.Where(IsLocalDatabase).Should().BeEmpty("B2.8: desktop yupqa klient — lokal baza qatlami, EF, SQLite yo'q");
+    }
+
+    /// <summary>
+    /// B2.8: tranzitiv ham — Oylik.deps.json (publish shundan yig'iladi) da Oylik.Data/EF/SQLite yo'q, csproj'da ham.
+    /// </summary>
+    [Fact]
+    public void Desktop_build_and_project_have_no_local_database_dependencies()
+    {
+        var deps = Path.ChangeExtension(Desktop, ".deps.json");
+        File.Exists(deps).Should().BeTrue(deps);
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(deps));
+        var libraries = json.RootElement.GetProperty("libraries").EnumerateObject().Select(p => p.Name.Split('/')[0]).ToList();
+        libraries.Should().Contain("Oylik.Client", "tekshiruv haqiqiy deps faylini o'qiyapti");
+        libraries.Where(IsLocalDatabase).Should().BeEmpty();
+
+        var csproj = File.ReadAllText(Path.Combine(Repo(), "src", "Oylik.Desktop", "Oylik.Desktop.csproj"));
+        csproj.Should().NotContain("Oylik.Data.csproj").And.NotContain("EntityFrameworkCore").And.NotContain("Sqlite");
     }
 
     [Fact]
@@ -152,16 +173,18 @@ public sealed class ArchitectureTests
         ReferencedAssemblies(Agent).Should().NotContain("Oylik.Client", "agent o'z HttpAgentServer'i bilan ishlaydi");
     }
 
-    /// <summary>v2 qobiq fayllari lokal bazaga tegmaydi (aralash holat yo'q): Oylik.Data, PayrollService, AppPaths.Database ishlatilmaydi.</summary>
+    /// <summary>B2.8: butun Desktop manbasi lokal bazaga tegmaydi: Oylik.Data, PayrollService, AppPaths, OylikDbContext so'zlari yo'q.</summary>
     [Fact]
-    public void V2_shell_sources_do_not_touch_the_local_database()
+    public void Desktop_sources_do_not_touch_the_local_database()
     {
         var root = Path.Combine(Repo(), "src", "Oylik.Desktop");
-        var files = Directory.EnumerateFiles(Path.Combine(root, "V2"), "*.*", SearchOption.AllDirectories)
-            .Append(Path.Combine(root, "App.V2.cs"))
+        var files = Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                        && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".axaml", StringComparison.Ordinal))
             .ToList();
-        files.Should().NotBeEmpty();
+        files.Should().HaveCountGreaterThan(40);
+        files.Should().Contain(f => f.EndsWith("App.axaml.cs", StringComparison.Ordinal));
         files.Where(f => File.ReadAllText(f) is var text
                          && (text.Contains("Oylik.Data", StringComparison.Ordinal) || text.Contains("PayrollService", StringComparison.Ordinal)
                              || text.Contains("AppPaths", StringComparison.Ordinal) || text.Contains("OylikDbContext", StringComparison.Ordinal)))

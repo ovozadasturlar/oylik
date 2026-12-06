@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.NetworkInformation;
-using Oylik.Data.Sync;
-using Oylik.Desktop.ViewModels;
+using Oylik.Client.Connection;
 
 namespace Oylik.Desktop.Tests;
 
@@ -50,15 +49,15 @@ public sealed class QrLanAddressTests
     public void Qr_payload_uses_the_lan_address_and_falls_back_to_global_only()
     {
         var id = Guid.NewGuid();
-        var both = SettingsViewModel.QrPayload("http://localhost:8080", "https://oylik.example.uz", id, "123456", Typical);
+        var both = LanAddress.PhoneQr("http://localhost:8080", "https://oylik.example.uz", id, "123456", Typical);
         both.Server.Should().Be("https://oylik.example.uz");
         both.LocalServer.Should().Be("http://192.168.1.20:8080");
 
-        var localOnly = SettingsViewModel.QrPayload("http://localhost:8080", null, id, "123456", Typical);
+        var localOnly = LanAddress.PhoneQr("http://localhost:8080", null, id, "123456", Typical);
         localOnly.Server.Should().Be("http://192.168.1.20:8080");
         localOnly.LocalServer.Should().BeNull();
 
-        var noLan = SettingsViewModel.QrPayload("http://localhost:8080", "https://oylik.example.uz", id, "123456", []);
+        var noLan = LanAddress.PhoneQr("http://localhost:8080", "https://oylik.example.uz", id, "123456", []);
         noLan.Server.Should().Be("https://oylik.example.uz");
         noLan.LocalServer.Should().BeNull("LAN IP topilmadi — faqat global (telefonga localhost berilmaydi)");
     }

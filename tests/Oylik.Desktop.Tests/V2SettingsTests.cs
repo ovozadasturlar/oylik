@@ -52,18 +52,18 @@ public sealed class V2SettingsTests : IAsyncLifetime
         _server.Dispose();
     }
 
-    private async Task<OylikApi> ApiAsync(string login, string password, string device)
+    private async Task<OylikApi> ApiAsync(string login, string password, string device, string? localUrl = null)
     {
-        var settings = ServerSettings.Create(null, "https://oylik.example", _apiKey, Guid.NewGuid(), deviceName: device);
+        var settings = ServerSettings.Create(localUrl, "https://oylik.example", _apiKey, _installation, deviceName: device);
         var api = new OylikApi(settings, _server.Clock, _ => _server.CreateClient(), _ => _server.Server.CreateHandler(), HttpTransportType.LongPolling);
         _apis.Add(api);
         await api.LoginAsync(login, password);
         return api;
     }
 
-    private async Task<SettingsPageViewModel> PageAsync()
+    private async Task<SettingsPageViewModel> PageAsync(string? localUrl = null)
     {
-        var api = await ApiAsync("admin", _password, "admin-pc");
+        var api = await ApiAsync("admin", _password, "admin-pc", localUrl);
         var vm = new SettingsPageViewModel(api, () => _dialogs, server: api.Settings, selfUserId: api.Session!.User.Id, zone: Uz);
         _pages.Add(vm);
         await vm.LoadAsync();
@@ -72,6 +72,78 @@ public sealed class V2SettingsTests : IAsyncLifetime
     }
 
     private async Task<SettingsDto> ServerSettingsAsync() => await _other.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
+
+    /// <summary>B2.8: «Ulanish kodi» — agent o'z Sozlamalar modeli bilan shu kod orqali haqiqiy serverga JOIN qiladi.</summary>
+    [AvaloniaFact]
+    public async Task Join_code_lets_the_agent_join_this_installation()
+    {
+        var vm = await PageAsync();
+        vm.HasKeyApi.Should().BeTrue();
+        vm.HasJoinCode.Should().BeFalse();
+        await vm.CreateJoinCodeCommand.ExecuteAsync(null);
+        vm.Error.Should().BeNull();
+        vm.JoinCodeValue.Should().MatchRegex("^[0-9]{6}$");
+        vm.JoinCodeUntil.Should().Be(Strings.JoinCodeValidUntil(TimeZoneInfo.ConvertTime(_server.Clock.GetUtcNow().AddMinutes(10), Uz)));
+        vm.InstallationIdText.Should().Be(_installation.ToString(), "kalit va ID shu o'rnatmaniki");
+
+        var copied = new List<string>();
+        vm.CopyToClipboard = t => { copied.Add(t); return Task.CompletedTask; };
+        await vm.CopyJoinCodeCommand.ExecuteAsync(null);
+        copied.Should().Equal(Strings.JoinCopyText(_installation.ToString(), vm.JoinCodeValue!));
+
+        var home = Path.Combine(Path.GetTempPath(), "oylik-v2-agent-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        try
+        {
+            using var store = new Oylik.Data.Agent.AgentStore(new Oylik.Data.AppPaths(home));
+            await store.OpenAsync();
+            var http = _server.CreateClient();
+            var model = new Oylik.Data.Agent.AgentSettingsModel(store, _server.Clock, serverHttp: _ => http);
+            await model.LoadAsync();
+            var url = http.BaseAddress!.ToString();
+            var joined = await model.JoinAsync(null, url, _installation.ToString(), vm.JoinCodeValue!);
+            joined.Ok.Should().BeTrue(joined.Error);
+            (await model.JoinAsync(null, url, _installation.ToString(), vm.JoinCodeValue!)).Outcome
+                .Should().Be(Oylik.Data.Agent.AgentJoinOutcome.CodeUsed, "kod bir martalik");
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(home, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>B2.8: telefon QR'i eski formatda (telefon ilovasi o'qiydi), bog'langan telefon ro'yxatda, «Uzish» tasdiq bilan.</summary>
+    [AvaloniaFact]
+    public async Task Phone_qr_pairs_a_phone_and_it_can_be_deactivated()
+    {
+        var vm = await PageAsync(localUrl: "http://192.0.2.10:5000");
+        vm.HasNoDevices.Should().BeTrue();
+        await vm.ShowPhoneQrCommand.ExecuteAsync(null);
+        vm.Error.Should().BeNull();
+        var qr = vm.LastPhoneQr!;
+        // Ikkala manzil: Server — global (eski telefon faqat shuni o'qiydi), LocalServer — LAN manzil
+        qr.Should().Match<PairingQrPayload>(p => p.Server == "https://oylik.example" && p.InstallationId == _installation
+                                                 && p.LocalServer == "http://192.0.2.10:5000");
+        System.Text.Json.JsonSerializer.Serialize(qr, Api.Json).Should().StartWith("{\"server\":\"https://oylik.example\",\"installationId\":", "telefon o'qiydigan format");
+
+        var pair = await _server.CreateClient().PostAsJsonAsync(Api.Routes.PairDevice, new PairDeviceRequest(qr.InstallationId, qr.Code, "Qorovul-1"), Api.Json);
+        pair.EnsureSuccessStatusCode();
+        await vm.OnNudge(new SyncNudge(SyncTopic.Devices));
+        var row = vm.Devices.Should().ContainSingle().Subject;
+        (row.Name, row.IsActive, vm.HasNoDevices).Should().Be(("Qorovul-1", true, false));
+
+        _dialogs.Confirm = false;
+        await row.DeactivateCommand.ExecuteAsync(null);
+        _dialogs.Messages.Should().Contain(Strings.ConfirmDeactivateDevice("Qorovul-1"));
+        vm.Devices.Single().IsActive.Should().BeTrue("«Yo'q» — o'zgarmaydi");
+
+        _dialogs.Confirm = true;
+        await vm.Devices.Single().DeactivateCommand.ExecuteAsync(null);
+        vm.Error.Should().BeNull();
+        vm.Devices.Single().IsActive.Should().BeFalse();
+        vm.Devices.Single().StateText.Should().Be(Strings.DeviceInactive);
+    }
 
     [AvaloniaFact]
     public async Task Company_and_policy_are_saved_with_row_version()

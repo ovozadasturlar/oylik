@@ -100,6 +100,53 @@ public sealed class V2SetupTests : IDisposable
         (await LoginAsync("admin", password!)).User.Login.Should().Be("admin");
     }
 
+    /// <summary>B2.8: eski lokal baza qolgan — ogohlantirish; ulangach baza (+ -wal) backups\pre-v2-… ga ko'chadi, o'chirilmaydi.</summary>
+    [Fact]
+    public async Task Legacy_database_is_warned_about_and_moved_to_backups_after_joining()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "oylik.db"), "eski");
+        File.WriteAllText(Path.Combine(_root, "oylik.db-wal"), "wal");
+        var (main, installation, _, _) = await _server.RegisterV2Async();
+        var vm = new SetupViewModel(Home, _ => _server.CreateClient(), "Kassa-PC", _server.Clock) { GlobalUrl = Url };
+        vm.HasLegacyDatabase.Should().BeTrue();
+        new SetupViewModel(new ClientHome(Path.Combine(_root, "bosh"))).HasLegacyDatabase.Should().BeFalse();
+
+        vm.InstallationIdText = installation.ToString();
+        vm.JoinCode = "000000";
+        await vm.SubmitCommand.ExecuteAsync(null);
+        File.Exists(Path.Combine(_root, "oylik.db")).Should().BeTrue("ulanmadi — baza joyida");
+
+        var res = await main.PostAsync(Api.Routes.JoinCodes(installation), null);
+        vm.JoinCode = (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
+        await vm.SubmitCommand.ExecuteAsync(null);
+        vm.Message.Should().BeNull();
+
+        File.Exists(Path.Combine(_root, "oylik.db")).Should().BeFalse();
+        var folder = vm.LegacyBackupFolder!;
+        Path.GetFileName(folder).Should().Be($"pre-v2-{_server.Clock.GetLocalNow():yyyyMMdd-HHmmss}");
+        Path.GetDirectoryName(folder).Should().Be(Path.Combine(_root, "backups"));
+        Directory.GetFiles(folder).Select(Path.GetFileName).Should().BeEquivalentTo("oylik.db", "oylik.db-wal");
+        File.ReadAllText(Path.Combine(folder, "oylik.db")).Should().Be("eski");
+        Home.IsV2.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Locked_legacy_file_is_rolled_back()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "oylik.db"), "eski");
+        File.WriteAllText(Path.Combine(_root, "oylik.db-wal"), "wal");
+        using (new FileStream(Path.Combine(_root, "oylik.db-wal"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var act = () => LegacyDatabase.MoveToBackup(Home, _server.Clock.GetLocalNow());
+            act.Should().Throw<IOException>();
+        }
+        File.Exists(Path.Combine(_root, "oylik.db")).Should().BeTrue();
+        Directory.GetDirectories(Path.Combine(_root, "backups")).Should().BeEmpty();
+        LegacyDatabase.MoveToBackup(new ClientHome(Path.Combine(_root, "bosh")), _server.Clock.GetLocalNow()).Should().BeNull();
+    }
+
     /// <summary>Reja §3.6: yangi o'rnatma faqat ogohlantirish + tasdiqdan keyin; «Yo'q» — serverga hech narsa yuborilmaydi.</summary>
     [Fact]
     public async Task New_installation_needs_confirmation()
@@ -163,6 +210,8 @@ public sealed class V2SetupTests : IDisposable
     public void Window_texts_fit(string lang)
     {
         Strings.SetLanguage(UiLanguages.Parse(lang));
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "oylik.db"), ""); // eski baza ogohlantirishi ham ko'rinadi (eng uzun holat)
         try
         {
             foreach (var mode in new[] { "join", "register", "password" })
@@ -194,6 +243,7 @@ public sealed class V2SetupTests : IDisposable
                     checkedBlocks++;
                 }
                 checkedBlocks.Should().BeGreaterThan(mode == "password" ? 2 : 4, mode);
+                window.FindControl<Border>("LegacyWarning")!.IsEffectivelyVisible.Should().BeTrue();
                 // Gorizontal aylantirish yo'q — karta oynaga sig'adi
                 window.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("card")).Bounds.Width.Should().BeLessThanOrEqualTo(window.Bounds.Width);
                 window.Close();

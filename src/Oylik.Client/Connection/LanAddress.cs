@@ -32,6 +32,17 @@ public static class LanAddress
         && (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Telefon ulash QR'i (eski format — telefon o'qiydi): Server — global (faqat lokal bo'lsa — lokal);
+    /// LocalServer — ikkalasi bo'lsa lokal (localhost o'rniga LAN IPv4; eski telefon faqat Server'ni o'qiydi).
+    /// </summary>
+    public static Contracts.PairingQrPayload PhoneQr(string? localUrl, string? globalUrl, Guid installationId, string code, IEnumerable<NetInterface> interfaces)
+    {
+        var local = localUrl is null ? null : ForPhone(localUrl, interfaces) ?? (globalUrl is null ? localUrl : null);
+        var both = local is not null && globalUrl is not null;
+        return new Contracts.PairingQrPayload(globalUrl ?? local!, installationId, code, both ? local : null);
+    }
+
+    /// <summary>
     /// Telefon uchun lokal manzil: xost loopback bo'lsa — LAN IPv4 bilan almashtiriladi (port/yo'l saqlanadi); topilmasa — null.
     /// Loopback bo'lmasa — o'zgarishsiz.
     /// </summary>

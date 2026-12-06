@@ -230,6 +230,63 @@
         </StackPanel>
       </Border>
 
+      <!-- B2.8: ulanish kodi — agent va ikkinchi kompyuter uchun -->
+      <Border x:Name="JoinCodeCard" Classes="card" Padding="24" IsVisible="{Binding HasKeyApi}">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{r:T JoinCodeSectionV2}" Classes="section" />
+          <TextBlock Text="{r:T JoinCodeHintV2}" Classes="muted" TextWrapping="Wrap" />
+          <WrapPanel ItemSpacing="12" LineSpacing="8">
+            <Button x:Name="CreateJoinCodeButton" Content="{r:T CreateJoinCode}" Command="{Binding CreateJoinCodeCommand}" />
+          </WrapPanel>
+          <Border Classes="warn" Padding="14,10" IsVisible="{Binding HasJoinCode}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="{r:T SetupCopy}" Command="{Binding CopyJoinCodeCommand}" VerticalAlignment="Center" Margin="12,0,0,0" />
+              <StackPanel Spacing="4">
+                <TextBlock Text="{r:T InstallationId}" Classes="label" />
+                <SelectableTextBlock Text="{Binding InstallationIdText}" FontFamily="Consolas, monospace" TextWrapping="Wrap" />
+                <TextBlock Text="{r:T JoinCodeLabel}" Classes="label" Margin="0,6,0,0" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                  <SelectableTextBlock x:Name="JoinCodeText" Text="{Binding JoinCodeValue}" FontFamily="Consolas, monospace" FontSize="22" FontWeight="Bold" />
+                  <TextBlock Text="{Binding JoinCodeUntil}" Classes="muted" VerticalAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+
+      <!-- B2.8: telefonlar (qorovul ilovasi) -->
+      <Border x:Name="PhonesCard" Classes="card" Padding="24" IsVisible="{Binding HasKeyApi}">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{r:T PhonesSection}" Classes="section" />
+          <TextBlock Text="{r:T PhonesHint}" Classes="muted" TextWrapping="Wrap" />
+          <WrapPanel ItemSpacing="12" LineSpacing="8">
+            <Button x:Name="ShowPhoneQrButton" Content="{r:T ShowQr}" Command="{Binding ShowPhoneQrCommand}" />
+          </WrapPanel>
+          <TextBlock Text="{r:T NoDevices}" FontStyle="Italic" IsVisible="{Binding HasNoDevices}" TextWrapping="Wrap" />
+          <ItemsControl ItemsSource="{Binding Devices}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="v2:DeviceRowV2">
+                <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,8">
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="{r:T DeactivateDevice}" Command="{Binding DeactivateCommand}" IsVisible="{Binding IsActive}"
+                            VerticalAlignment="Center" Margin="12,0,0,0" />
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                      <WrapPanel ItemSpacing="12">
+                        <TextBlock Text="{Binding StateText}" Classes="muted" />
+                        <TextBlock Text="{Binding PairedText}" Classes="muted" />
+                        <TextBlock Text="{Binding LastSeenText}" Classes="muted" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
       <!-- Server ulanishi (6.1) — «Yangi rejimga o'tish» B2.7 da -->
       <Border x:Name="ServerCard" Classes="card" Padding="24">
         <StackPanel Spacing="12">

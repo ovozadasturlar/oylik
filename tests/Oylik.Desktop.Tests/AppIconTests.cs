@@ -18,8 +18,8 @@ public sealed class AppIconTests
             stream.Length.Should().BeGreaterThan(50_000, "9 o'lchamli .ico (16–256 px)");
         AppIcon.Get().Should().NotBeNull();
 
-        var window = new MainWindow();
-        window.Icon.Should().NotBeNull("sarlavha va vazifalar panelidagi ikona");
+        new V2.ShellWindow().Icon.Should().NotBeNull("sarlavha va vazifalar panelidagi ikona");
+        new V2.SetupWindow().Icon.Should().NotBeNull("birinchi ekran");
         new DialogWindow().Icon.Should().NotBeNull();
     }
 

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Oylik.Client;
@@ -137,6 +138,19 @@ public sealed class TerminalRowV2(TerminalViewDto view, TimeZoneInfo zone)
     public bool HasDrift => DriftText is not null;
     /// <summary>A12: 60 s dan ortiq farq — ogohlantirish rangi.</summary>
     public bool DriftWarn => View.Status?.ClockDriftSec is { } d && Math.Abs(d) > 60;
+}
+
+/// <summary>B2.8: bog'langan telefon (v1 /api/devices, o'rnatma kaliti bilan).</summary>
+public sealed class DeviceRowV2(DeviceDto dto, TimeZoneInfo zone, Func<DeviceRowV2, Task> deactivate)
+{
+    public DeviceDto Dto { get; } = dto;
+    public string Name => Dto.Name is { Length: > 0 } n ? n : Strings.UnknownDevice;
+    public string PairedText => Strings.DevicePaired(TimeZoneInfo.ConvertTime(Dto.PairedAt, zone));
+    public string LastSeenText => Dto.LastSeenAt is { } at ? Strings.DeviceLastSeen(TimeZoneInfo.ConvertTime(at, zone)) : "";
+    public bool IsActive => Dto.IsActive;
+    public string StateText => Dto.IsActive ? Strings.DeviceActive : Strings.DeviceInactive;
+    private IAsyncRelayCommand? _deactivate;
+    public IAsyncRelayCommand DeactivateCommand => _deactivate ??= new AsyncRelayCommand(() => deactivate(this));
 }
 
 /// <summary>
@@ -550,6 +564,78 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
 
     private Task ReloadTerminalsAsync() => RunAsync(async () => ShowTerminals(await _api.GetAsync<List<TerminalViewDto>>(ApiV2.Routes.Terminals)));
 
+    // ---------- B2.8: Ulanish kodi (agent, ikkinchi kompyuter) va telefonlar — o'rnatma kaliti bilan v1 endpointlar ----------
+
+    /// <summary>Kalitli so'rovlar faqat haqiqiy klientda (test soxtalarida — bloklar yashirin).</summary>
+    private OylikApi? KeyApi => _api as OylikApi;
+    public bool HasKeyApi => KeyApi is not null;
+
+    /// <summary>Buferga nusxalash (SettingsPage beradi — TopLevel.Clipboard; testda soxtasi).</summary>
+    public Func<string, Task>? CopyToClipboard { get; set; }
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasJoinCode))] private string? _joinCodeValue;
+    [ObservableProperty] private string? _joinCodeUntil;
+    public bool HasJoinCode => JoinCodeValue is not null;
+
+    [RelayCommand]
+    private Task CreateJoinCodeAsync() => RunAsync(async () =>
+    {
+        if (KeyApi is not { } api)
+            return;
+        var res = await api.CreateJoinCodeAsync();
+        JoinCodeValue = res.Code;
+        JoinCodeUntil = Strings.JoinCodeValidUntil(TimeZoneInfo.ConvertTime(res.ExpiresAt, _zone));
+    });
+
+    [RelayCommand]
+    private async Task CopyJoinCodeAsync()
+    {
+        if (JoinCodeValue is { } code && CopyToClipboard is { } copy)
+            await copy(Strings.JoinCopyText(InstallationIdText, code));
+    }
+
+    public ObservableCollection<DeviceRowV2> Devices { get; } = [];
+    [ObservableProperty] private bool _hasNoDevices = true;
+
+    /// <summary>Oxirgi ko'rsatilgan telefon QR'i (test va jurnal uchun).</summary>
+    public PairingQrPayload? LastPhoneQr { get; private set; }
+
+    private void ShowDevices(IEnumerable<DeviceDto> devices)
+    {
+        Devices.Clear();
+        foreach (var d in devices.OrderByDescending(d => d.IsActive).ThenBy(d => d.PairedAt))
+            Devices.Add(new DeviceRowV2(d, _zone, DeactivateDeviceAsync));
+        HasNoDevices = Devices.Count == 0;
+    }
+
+    private Task ReloadDevicesAsync() => KeyApi is { } api
+        ? RunAsync(async () => { var list = await api.GetDevicesAsync(); _ui(() => ShowDevices(list)); })
+        : Task.CompletedTask;
+
+    /// <summary>Telefonni bog'lash: 10 daqiqalik kod → QR (eski format — telefon ilovasi o'qiydi), so'ng ro'yxat yangilanadi.</summary>
+    [RelayCommand]
+    private async Task ShowPhoneQrAsync()
+    {
+        if (KeyApi is not { } api || _server is null)
+            return;
+        PairingCodeResponse? code = null;
+        if (!await RunAsync(async () => code = await api.CreatePairingCodeAsync()) || code is null)
+            return;
+        var payload = LanAddress.PhoneQr(_server.LocalUrl, _server.GlobalUrl, _server.InstallationId, code.Code, LanAddress.Current());
+        LastPhoneQr = payload;
+        if (_dialogs() is { } dialogs)
+            await dialogs.ShowDialogAsync(new Views.PairingQrWindow(JsonSerializer.Serialize(payload, Api.Json), payload, code.ExpiresAt));
+        await ReloadDevicesAsync();
+    }
+
+    private async Task DeactivateDeviceAsync(DeviceRowV2 row)
+    {
+        if (KeyApi is not { } api || _dialogs() is not { } dialogs || !await dialogs.ConfirmAsync(Strings.ConfirmDeactivateDevice(row.Name), defaultNo: true))
+            return;
+        if (await RunAsync(() => api.DeactivateDeviceAsync(row.Dto.Id)))
+            await ReloadDevicesAsync();
+    }
+
     // ---------- Server ulanishi (6.1) ----------
 
     public string LocalUrl => _server?.LocalUrl is { Length: > 0 } u ? u : Strings.NotSet;
@@ -580,9 +666,11 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             var users = _api.GetAsync<List<UserDto>>(ApiV2.Routes.Users);
             var sessions = _api.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions);
             var terminals = _api.GetAsync<List<TerminalViewDto>>(ApiV2.Routes.Terminals);
-            await Task.WhenAll(settings, branches, schedules, users, sessions, terminals);
+            var devices = KeyApi?.GetDevicesAsync() ?? Task.FromResult(new List<DeviceDto>());
+            await Task.WhenAll(settings, branches, schedules, users, sessions, terminals, devices);
             if (version != _version)
                 return;
+            ShowDevices(devices.Result);
             ShowSettings(settings.Result);
             ShowBranches(branches.Result);
             ShowSchedules(schedules.Result);
@@ -596,7 +684,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
         SyncTopic.Settings => Task.WhenAll(LoadSettingsAsync(force: false), ReloadBranchesAsync()),
         SyncTopic.Schedules => ReloadSchedulesAsync(),
         SyncTopic.Users => ReloadUsersAsync(),
-        SyncTopic.Terminals or SyncTopic.Terminal or SyncTopic.Devices => ReloadTerminalsAsync(),
+        SyncTopic.Devices => Task.WhenAll(ReloadTerminalsAsync(), ReloadDevicesAsync()),
+        SyncTopic.Terminals or SyncTopic.Terminal => ReloadTerminalsAsync(),
         SyncTopic.All => LoadAsync(),
         _ => Task.CompletedTask,
     };
@@ -614,6 +703,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             u.RefreshTexts();
         ShowSchedules(Schedules.Select(s => s.Dto).ToList());
         ShowTerminals(Terminals.Select(t => t.View).ToList());
+        ShowDevices(Devices.Select(d => d.Dto).ToList());
         OnPropertyChanged(nameof(LanguageIndex));
         OnPropertyChanged(nameof(ServerStateText));
         OnPropertyChanged(nameof(RealtimeText));

@@ -10,6 +10,7 @@ public partial class ShellWindow : Window
     public ShellWindow()
     {
         InitializeComponent();
+        Views.NativeWindowIcon.Attach(this); // taskbar: exe ikonasi tizim o'lchamida (Avalonia 24 px ICON_BIG o'rniga)
         // Login maydonida Enter — parolga o'tish (parolda Enter — kirish, KeyBinding)
         LoginBox.KeyDown += (_, e) =>
         {
