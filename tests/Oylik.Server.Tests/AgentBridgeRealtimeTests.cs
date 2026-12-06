@@ -12,8 +12,8 @@ namespace Oylik.Server.Tests;
 /// Bosqich 5 (zanjir, uchidan-uchiga): haqiqiy server + SignalR hub + agent sikli (<see cref="AgentBridge.RunAsync"/>) + soxta
 /// terminal. Desktop xodim qo'shadi → Nudge(Employees) → agent terminalga yozadi; desktop buyruq beradi → Nudge(Commands) →
 /// agent darhol bajaradi → desktop natijani ko'radi. Agent sikli faqat turtki bilan uyg'onadi (poll 10 s / 5 s — zaxira).
-/// Vaqt: kutishlar monoton (Stopwatch), chegara yuklama uchun keng; hub «Connected» bo'lgach server ulanishni guruhga keyin
-/// qo'shadi — shu oynada turtki yo'qolishi mumkin, shuning uchun avval turtki yetib kelishi idempotent PUT bilan isbotlanadi.
+/// Kutishlar hodisa bilan (tick/holat), poll yo'q; hub «Connected» faqat server ulanishni guruhga qo'shib Ready javob bergach
+/// (SyncHubMethods.Ready) — shuning uchun undan keyingi har turtki yetib keladi, qayta yuborish kerak emas.
 /// </summary>
 public sealed class AgentBridgeRealtimeTests : IAsyncLifetime
 {
@@ -138,21 +138,14 @@ public sealed class AgentBridgeRealtimeTests : IAsyncLifetime
         await WaitConnectedAsync(bridge.Realtime, "server javob berdi — hub ochiladi");
         bridge.Status.ServerConfigured.Should().BeTrue();
 
-        // Desktop: yangi xodim → Nudge(Employees) → agent terminalga yozadi. Hub «Connected» bo'lgach server ulanishni guruhga keyin
-        // qo'shadi — shu oynada turtki yo'qolishi mumkin: PUT idempotent — tick kelmasa 2 s dan keyin qayta yuboriladi (chegara 30 s).
+        // Desktop: yangi xodim → Nudge(Employees) → agent terminalga yozadi. Connected = guruhda (Ready) — turtki bir marta yetarli.
         var sanjar = TestServer.Employee("Санжар") with { TabelNo = "2" };
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (true)
-        {
-            await TestServer.PutEmployeesAsync(main, sanjar);
-            if (_terminal.Users.ContainsKey("2") || await ticks.NextAsync(_ => _terminal.Users.ContainsKey("2"), TimeSpan.FromSeconds(2)) is not null)
-                break;
-            sw.Elapsed.Should().BeLessThan(Budget, "turtki orqali xodim terminalga yoziladi");
-        }
+        await TestServer.PutEmployeesAsync(main, sanjar);
+        (await ticks.NextAsync(_ => _terminal.Users.ContainsKey("2"), Budget)).Should().NotBeNull("turtki orqali xodim terminalga yoziladi");
         _terminal.Users["2"].Name.Should().Be("Санжар");
 
-        // Desktop: buyruq → Nudge(Commands) → agent uyg'onadi, bajaradi, natija → desktop. Guruh a'zoligi yuqorida isbotlangan —
-        // turtki yo'qolmaydi; tick tugashi (natija yuborilgan, holat hisoboti ham shu tick'da) hodisa bilan kutiladi.
+        // Desktop: buyruq → Nudge(Commands) → agent uyg'onadi, bajaradi, natija → desktop; tick tugashi (natija yuborilgan,
+        // holat hisoboti ham shu tick'da) hodisa bilan kutiladi.
         var cmd = await desktop.CreateCommandAsync(new CreateTerminalCommandRequest(TerminalCommandType.SetMode,
             PayloadBase64: Convert.ToBase64String("true"u8.ToArray())));
         var ran = await ticks.NextAsync(t => t.CommandsRun >= 1, Budget);
