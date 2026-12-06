@@ -275,6 +275,40 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
         audit.Items.Should().OnlyContain(a => a.UserLogin == "bux" || a.Action.StartsWith("Employee"));
     }
 
+    /// <summary>
+    /// B4 (2b): «boshqa smena» istisnosi tanaffussiz (0) yozilardi — shablon vaqtidagi istisno rejani 60 daqiqaga oshirardi.
+    /// BreakMinutes null — shablon tanaffusi (H13.3), 0 — tanaffussiz, aniq qiymat — o'sha; smenadan uzun — 400.
+    /// </summary>
+    [Fact]
+    public async Task Shift_override_keeps_the_template_break_unless_one_is_given()
+    {
+        var period = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        var schedule = await Ok<ScheduleDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Schedules,
+            new SaveScheduleRequest("Du–Ju 09:00", ScheduleKind.Weekly, "09:00", 9 * 60, 60, [1, 2, 3, 4, 5]), Api.Json));
+        var employee = await CreateAsync("Sinov Xodim", CalcMode.Schedule);
+        (await _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeSchedule(employee.Id), new AssignScheduleRequest(schedule.Id, new DateOnly(2026, 10, 1)), Api.Json))
+            .EnsureSuccessStatusCode();
+        async Task<int> PlanAsync() =>
+            (await _rahbar.GetFromJsonAsync<PaySheetDto>(ApiV2.Routes.Sheet(period.Id), Api.Json))!.Rows.Single().PlannedMinutes;
+        Task<HttpResponseMessage> ShiftAsync(int? breakMinutes) =>
+            _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeDay(employee.Id, new DateOnly(2026, 10, 15)),
+                new DayOverrideRequest(DayOverrideKind.Shift, Start: "09:00", DurationMinutes: 9 * 60, Note: "almashdi", BreakMinutes: breakMinutes), Api.Json);
+
+        (await PlanAsync()).Should().Be(10_560, "22 ish kuni × (9 soat − 1 soat tanaffus)");
+
+        (await ShiftAsync(null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await PlanAsync()).Should().Be(10_560, "shablon vaqtidagi istisno — tanaffus shablondan, reja o'zgarmaydi");
+
+        (await ShiftAsync(0)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await PlanAsync()).Should().Be(10_620, "aniq tanaffussiz");
+
+        (await ShiftAsync(30)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await PlanAsync()).Should().Be(10_590);
+
+        (await ProblemAsync(await ShiftAsync(9 * 60), HttpStatusCode.BadRequest, ProblemCodes.Validation)).Detail.Should().Be("InvalidSchedule");
+        (await PlanAsync()).Should().Be(10_590, "rad etilgan so'rov hech narsani o'zgartirmaydi");
+    }
+
     [Fact]
     public async Task Absent_after_minutes_is_saved_validated_and_moves_today_from_late_to_absent()
     {

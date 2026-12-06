@@ -353,7 +353,8 @@ public static class EmployeeEndpoints
                     if (req.Kind == DayOverrideKind.Shift && !TryTime(req.Start, out start))
                         return V2Results.Validation("Boshlanish vaqti HH:mm bo'lsin.");
                     var o = engine.SetOverride(employee, day, req.Kind == DayOverrideKind.Off,
-                        req.Kind == DayOverrideKind.Shift ? start : null, req.DurationMinutes, req.Kind == DayOverrideKind.Shift ? 0 : null, req.Note);
+                        req.Kind == DayOverrideKind.Shift ? start : null, req.DurationMinutes,
+                        req.Kind == DayOverrideKind.Shift ? req.BreakMinutes : null, req.Note); // B4 (2b): null — shablon tanaffusi (H13.3)
                     foreach (var old in ws.Overrides.Where(x => x.EmployeeId == id && x.Date == day).ToList())
                         ws.Remove(old);
                     ws.Add(o);

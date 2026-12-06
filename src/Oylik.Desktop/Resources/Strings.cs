@@ -603,6 +603,9 @@ public static partial class Strings
     public static string FieldWorkDays => L("Ish kunlari", "Рабочих дней");
     public static string FieldOffDays => L("Dam kunlari", "Выходных дней");
     public static string InvalidDuration => L("Davomiylik 0:30–24:00 bo'lishi kerak (masalan 9:00)", "Длительность — от 0:30 до 24:00 (например 9:00)");
+    public static string InvalidBreak => L("Tanaffus smenadan qisqa bo'lishi kerak.", "Перерыв должен быть короче смены.");
+    /// <summary>B4 (2b): «Boshqa vaqt» oynasida tanaffus bo'sh — jadval shablonidagi tanaffus.</summary>
+    public static string BreakFromScheduleWatermark => L("jadvaldagidek", "как в графике");
 
     /// <summary>`Du–Sh · 08:00–17:00 · tanaffus 1:00` / `1/1 · 08:00–08:00 (24:00)`.</summary>
     public static string ScheduleSummary(WorkSchedule s)
@@ -936,7 +939,7 @@ public static partial class Strings
             {
                 "Name" => L("Jadval nomi bo'sh bo'lmasligi kerak.", "Название графика не может быть пустым."),
                 "Duration" => InvalidDuration + ".",
-                "Break" => L("Tanaffus smenadan qisqa bo'lishi kerak.", "Перерыв должен быть короче смены."),
+                "Break" => InvalidBreak,
                 "WeekDays" => L("Kamida bitta hafta kunini tanlang.", "Выберите хотя бы один день недели."),
                 _ => L("Ish/dam kunlari noto'g'ri (ish ≥ 1, jami ≤ 31).", "Неверные дни работы/отдыха (работа ≥ 1, всего ≤ 31)."),
             },

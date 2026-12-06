@@ -654,7 +654,8 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
             return;
         var (start, minutes) = ParsePlanned(cell.Day.Planned);
         var values = await dialogs.PromptFieldsAsync(Strings.OtherTimeTitle, Strings.NoteRequiredPrompt(Strings.DayLine(cell.Row.Name, cell.Date)),
-            (Strings.FieldStart, start, "08:00"), (Strings.FieldDuration, Strings.HoursMinutes(minutes), "9:00"), (Strings.Note, "", Strings.NoteWatermark));
+            (Strings.FieldStart, start, "08:00"), (Strings.FieldDuration, Strings.HoursMinutes(minutes), "9:00"),
+            (Strings.FieldBreak, "", Strings.BreakFromScheduleWatermark), (Strings.Note, "", Strings.NoteWatermark));
         if (values is null)
             return;
         if (!TimeInput.TryParseTime(values[0], out var t))
@@ -667,12 +668,23 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
             Error = Strings.InvalidDuration;
             return;
         }
-        if (string.IsNullOrWhiteSpace(values[2]))
+        // B4 (2b): tanaffus (daqiqa) — bo'sh: jadvaldagidek (server shablondan), 0: tanaffussiz
+        int? breakMinutes = null;
+        if (values[2].Trim() is { Length: > 0 } breakText)
+        {
+            if (!int.TryParse(breakText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var b) || b >= duration)
+            {
+                Error = Strings.InvalidBreak;
+                return;
+            }
+            breakMinutes = b;
+        }
+        if (string.IsNullOrWhiteSpace(values[3]))
         {
             Error = Strings.NoteRequired;
             return;
         }
-        await DayChangeAsync(() => V2EmployeeDays.SetShiftAsync(_api, cell.Row.EmployeeId, cell.Date, t, duration, values[2].Trim()));
+        await DayChangeAsync(() => V2EmployeeDays.SetShiftAsync(_api, cell.Row.EmployeeId, cell.Date, t, duration, breakMinutes, values[3].Trim()));
     }
 
     /// <summary>«08:00–20:00» → boshlanish va davomiylik (tungi smena — ertasi kun); yo'q bo'lsa 08:00 · 9 soat.</summary>

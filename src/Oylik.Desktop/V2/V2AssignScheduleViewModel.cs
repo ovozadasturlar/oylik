@@ -76,9 +76,10 @@ public static class V2EmployeeDays
     public static Task SetOffAsync(IOylikApi api, Guid employeeId, DateOnly date, string note) =>
         api.PutAsync<object>(ApiV2.Routes.EmployeeDay(employeeId, date), new DayOverrideRequest(DayOverrideKind.Off, Note: note));
 
-    public static Task SetShiftAsync(IOylikApi api, Guid employeeId, DateOnly date, TimeOnly start, int durationMinutes, string note) =>
+    /// <param name="breakMinutes">null — jadval shablonidagi tanaffus (B4 2b), 0 — tanaffussiz.</param>
+    public static Task SetShiftAsync(IOylikApi api, Guid employeeId, DateOnly date, TimeOnly start, int durationMinutes, int? breakMinutes, string note) =>
         api.PutAsync<object>(ApiV2.Routes.EmployeeDay(employeeId, date),
-            new DayOverrideRequest(DayOverrideKind.Shift, Start: start.ToString("HH:mm"), DurationMinutes: durationMinutes, Note: note));
+            new DayOverrideRequest(DayOverrideKind.Shift, Start: start.ToString("HH:mm"), DurationMinutes: durationMinutes, Note: note, BreakMinutes: breakMinutes));
 
     public static Task SetExcusedAsync(IOylikApi api, Guid employeeId, DateOnly date, bool paid, string note) =>
         api.PutAsync<object>(ApiV2.Routes.EmployeeDay(employeeId, date), new DayOverrideRequest(DayOverrideKind.Excused, Paid: paid, Note: note));

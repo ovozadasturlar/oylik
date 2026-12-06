@@ -21,6 +21,14 @@ namespace Oylik.Desktop.Tests;
 public sealed class V2AttendanceTests : IAsyncLifetime
 {
     internal static readonly TimeZoneInfo Uz = TimeZoneInfo.CreateCustomTimeZone("UZ+5", TimeSpan.FromHours(5), "UZ+5", "UZ+5");
+    /// <summary>Serverda saqlangan kun istisnosi (Sardor, oktyabr).</summary>
+    private Core.Domain.ScheduleOverride Override(int day)
+    {
+        using var scope = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.CreateScope(_server.Services);
+        var db = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Server.ServerDb>(scope.ServiceProvider);
+        return db.ScheduleOverrides.Single(o => o.EmployeeId == _sardor && o.Date == new DateOnly(2026, 10, day));
+    }
+
     private static DateTimeOffset At(int day, int hour, int minute = 0) => new(2026, 10, day, hour, minute, 0, TimeSpan.FromHours(5));
 
     private readonly TestServer _server = new();
@@ -267,14 +275,23 @@ public sealed class V2AttendanceTests : IAsyncLifetime
         Cell(vm, _sardor, 17).Should().Match<AttendanceCellV2>(c => c.Day.Status == DayStatus.Excused && c.Text == Strings.ExcusedMark(Core.Domain.ExcusedKind.Unpaid)
                                                                      && c.Tip!.Contains(Strings.ExcusedTip(false)));
 
-        _dialogs.Fields.Enqueue(d => [d[0], d[1], ""]); // izohsiz — rad
+        _dialogs.Fields.Enqueue(d => [d[0], d[1], d[2], ""]); // izohsiz — rad
         await vm.SetOtherTimeAsync(Cell(vm, _sardor, 16));
         vm.Error.Should().Be(Strings.NoteRequired);
-        _dialogs.FieldDefaults.Last().Should().Equal(new[] { "08:00", Strings.HoursMinutes(9 * 60), "" }); // standart — reja vaqti
-        _dialogs.Fields.Enqueue(_ => ["14:00", "6:00", "kech smena"]);
+        // standart — reja vaqti; tanaffus bo'sh = jadvaldagidek (B4 2b)
+        _dialogs.FieldDefaults.Last().Should().Equal(new[] { "08:00", Strings.HoursMinutes(9 * 60), "", "" });
+        _dialogs.Fields.Enqueue(_ => ["14:00", "6:00", "360", "kech smena"]); // tanaffus smenadan uzun emas — rad
+        await vm.SetOtherTimeAsync(Cell(vm, _sardor, 16));
+        vm.Error.Should().Be(Strings.InvalidBreak);
+        _dialogs.Fields.Enqueue(_ => ["14:00", "6:00", "", "kech smena"]);
         await vm.SetOtherTimeAsync(Cell(vm, _sardor, 16));
         vm.Error.Should().BeNull();
         Cell(vm, _sardor, 16).Day.Planned.Should().Be("14:00–20:00");
+        Override(16).BreakMinutes.Should().BeNull("bo'sh — server shablon tanaffusini oladi");
+        _dialogs.Fields.Enqueue(_ => ["14:00", "6:00", "30", "tanaffus 30"]);
+        await vm.SetOtherTimeAsync(Cell(vm, _sardor, 16));
+        vm.Error.Should().BeNull();
+        Override(16).BreakMinutes.Should().Be(30);
     }
 
     [AvaloniaFact]

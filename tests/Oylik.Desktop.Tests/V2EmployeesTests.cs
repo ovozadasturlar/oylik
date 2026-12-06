@@ -285,12 +285,12 @@ public sealed class V2EmployeesTests : IAsyncLifetime
         var e = await ServerEmployeeAsync("Олим ака");
         var day = new DateOnly(2026, 10, 5);
         await V2EmployeeDays.SetOffAsync(api, e.Id, day, "to'y");
-        await V2EmployeeDays.SetShiftAsync(api, e.Id, day.AddDays(1), new TimeOnly(9, 30), 240, "smena almashdi");
+        await V2EmployeeDays.SetShiftAsync(api, e.Id, day.AddDays(1), new TimeOnly(9, 30), 240, null, "smena almashdi");
         await V2EmployeeDays.SetExcusedAsync(api, e.Id, day.AddDays(2), paid: true, "kasal");
         await V2EmployeeDays.ClearAsync(api, e.Id, day, "xato kiritilgan");
         var audit = await api.GetAsync<AuditPageDto>(ApiV2.Routes.Audit + $"?employeeId={e.Id}");
         audit.Items.Should().HaveCountGreaterThanOrEqualTo(4, "dam, smena, sababli, bekor — hammasi yozildi");
-        await FluentActions.Awaiting(() => V2EmployeeDays.SetShiftAsync(api, Guid.NewGuid(), day, new TimeOnly(9, 0), 60, "x"))
+        await FluentActions.Awaiting(() => V2EmployeeDays.SetShiftAsync(api, Guid.NewGuid(), day, new TimeOnly(9, 0), 60, null, "x"))
             .Should().ThrowAsync<ApiException>();
     }
 
