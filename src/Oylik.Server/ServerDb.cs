@@ -320,11 +320,13 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
 
         b.Entity<Device>(e =>
         {
+            // Reja §0.4: Id o'rnatma ichida yagona — terminal (agent beradigan DeviceId) boshqa o'rnatmaga o'tsa ham qator ochiladi.
+            e.HasKey(x => new { x.InstallationId, x.Id });
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.Name).HasMaxLength(100).IsRequired();
-            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            // telefon: SHA-256 hex (64); terminal: "terminal:{o'rnatma}:{id}" (74) — ikkalasi ham global unique
+            e.Property(x => x.TokenHash).HasMaxLength(100).IsRequired();
             e.HasIndex(x => x.TokenHash).IsUnique();
-            e.HasIndex(x => x.InstallationId);
         });
 
         b.Entity<PairingCode>(e =>

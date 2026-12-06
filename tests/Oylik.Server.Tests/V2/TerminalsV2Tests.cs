@@ -103,6 +103,65 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
             (await res.Content.ReadFromJsonAsync<ProblemDto>(Api.Json))!.Code.Should().Be(code);
     }
 
+    /// <summary>
+    /// Reja §0.4: Devices kaliti (InstallationId, Id) — bir xil terminal (agent beradigan DeviceId) ikkinchi o'rnatmaga o'tsa
+    /// (agent qayta ulandi) holat 204, tanishlar qabul qilinadi; har o'rnatmada o'z qatori va nomi, birinchisi buzilmaydi.
+    /// </summary>
+    [Fact]
+    public async Task Same_terminal_device_id_works_in_a_second_installation()
+    {
+        var (desktop2, installation2, apiKey2, password2) = await _server.RegisterV2Async("2-korxona");
+        var (bux2, _) = await _server.LoginV2Async(apiKey2, "admin", password2);
+        var code = (await new ServerClient("http://localhost", apiKey2, _server.CreateClient()).CreateJoinCodeAsync(installation2)).Code;
+        var agent2 = KeyClient((await new ServerClient("http://localhost", null, _server.CreateClient())
+            .JoinAsync(installation2, code, "Agent (2-zavod)", ClientKind.Agent)).ApiKey);
+        var res = await bux2.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Бекзод"), Api.Json);
+        var bekzod = (await res.Content.ReadFromJsonAsync<EmployeeV2Dto>(Api.Json))!;
+
+        var deviceId = _deviceIds["SN-IN"];
+        (await agent2.PutAsJsonAsync(ApiV2.Routes.Terminals, new List<TerminalConfigDto> { new("SN-IN", "Darvoza", TerminalMode.In, true) }, Api.Json))
+            .EnsureSuccessStatusCode();
+        var status = await agent2.PostAsJsonAsync(ApiV2.Routes.TerminalStatus,
+            new List<TerminalStatusV2Dto> { new("SN-IN", true, At(12, 9), null, 1, 1, 0, deviceId) }, Api.Json);
+        status.StatusCode.Should().Be(HttpStatusCode.NoContent, await status.Content.ReadAsStringAsync());
+
+        var tap = Tap("SN-IN", bekzod, At(12, 9, 5));
+        (await PostTapsAsync(agent2, tap)).Accepted.Should().Equal(tap.SerialNo);
+        (await PostTapsAsync(_agent, Tap("SN-IN", _olim, At(12, 9, 6)))).Accepted.Should().ContainSingle("birinchi o'rnatma ham ishlaydi");
+
+        var (phone2, _) = await _server.PairAsync(desktop2, installation2);
+        var events2 = (await phone2.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0", Api.Json))!.Events;
+        events2.Should().ContainSingle(e => e.EmployeeId == bekzod.Id).Which.DeviceId.Should().Be(deviceId);
+        (await EventsAsync(_olim.Id)).Should().ContainSingle().Which.DeviceId.Should().Be(deviceId);
+
+        // har o'rnatmada o'z qatori va nomi (v1 devices — o'rnatma bo'yicha)
+        (await desktop2.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!
+            .Should().ContainSingle(d => d.Id == deviceId).Which.Name.Should().Be("Darvoza");
+        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!
+            .Should().ContainSingle(d => d.Id == deviceId).Which.Name.Should().Be("Kirish");
+
+        // nomni o'zgartirish faqat o'z o'rnatmasida
+        (await agent2.PutAsJsonAsync(ApiV2.Routes.Terminals, new List<TerminalConfigDto> { new("SN-IN", "Asosiy darvoza", TerminalMode.In, true) }, Api.Json))
+            .EnsureSuccessStatusCode();
+        (await desktop2.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Asosiy darvoza");
+        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Kirish");
+
+        // bekor qilish ham faqat o'z o'rnatmasida
+        (await desktop2.PostAsync(Api.Routes.DeactivateDevice(deviceId), null)).EnsureSuccessStatusCode();
+        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).IsActive.Should().BeTrue();
+    }
+
+    /// <summary>Telefon Id'si shu o'rnatmada terminal sifatida berilsa — rad (telefon qatori terminalga aylanmaydi).</summary>
+    [Fact]
+    public async Task Phone_id_in_the_same_installation_is_not_a_terminal()
+    {
+        var (_, phoneId) = await _server.PairAsync(_desktop, _installation, "Qorovul-1");
+        var status = await _agent.PostAsJsonAsync(ApiV2.Routes.TerminalStatus,
+            new List<TerminalStatusV2Dto> { new("SN-OUT", true, At(12, 9), null, 1, 1, 0, phoneId) }, Api.Json);
+        await ProblemAsync(status, HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == phoneId).Name.Should().Be("Qorovul-1");
+    }
+
     [Fact]
     public async Task Server_decides_type_by_terminal_mode()
     {

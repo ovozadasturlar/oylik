@@ -614,10 +614,10 @@ namespace Oylik.Server.Migrations
 
             modelBuilder.Entity("Oylik.Server.Device", b =>
                 {
-                    b.Property<Guid>("Id")
+                    b.Property<Guid>("InstallationId")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("InstallationId")
+                    b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
                     b.Property<bool>("IsActive")
@@ -636,12 +636,10 @@ namespace Oylik.Server.Migrations
 
                     b.Property<string>("TokenHash")
                         .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
-                    b.HasKey("Id");
-
-                    b.HasIndex("InstallationId");
+                    b.HasKey("InstallationId", "Id");
 
                     b.HasIndex("TokenHash")
                         .IsUnique();

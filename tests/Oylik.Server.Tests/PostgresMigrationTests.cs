@@ -127,4 +127,73 @@ public sealed class PostgresMigrationTests : IAsyncLifetime
             (await cmd.ExecuteScalarAsync()).Should().Be("2026-11-16T08:00:00.0000000+05:00");
         }
     }
+
+    private async Task<string> TokenHashAsync(Guid installation, Guid id)
+    {
+        await using var conn = new NpgsqlConnection(Connection);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("""SELECT "TokenHash" FROM "Devices" WHERE "InstallationId" = @i AND "Id" = @id""", conn);
+        cmd.Parameters.AddWithValue("i", installation);
+        cmd.Parameters.AddWithValue("id", id);
+        return (string)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>
+    /// Reja §0.4: Devices kaliti (InstallationId, Id). 16.11 dumpi tuzilmasidagi qatorlar (telefon + eski formatdagi terminal) saqlanadi,
+    /// terminal TokenHash yangi formatga o'tadi, telefon xeshi o'zgarmaydi; shundan keyin bir xil terminal Id ikkinchi o'rnatmada yoziladi;
+    /// orqaga (Down) — eski format.
+    /// </summary>
+    [PostgresFact]
+    public async Task Devices_key_becomes_per_installation_and_keeps_rows_from_the_16_11_schema()
+    {
+        await using (var db = Open())
+            await db.GetService<IMigrator>().MigrateAsync(InitialMigration);
+
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        var (phone, terminal) = (Guid.NewGuid(), Guid.NewGuid());
+        var phoneHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(phone.ToByteArray())).ToLowerInvariant();
+        await using (var conn = new NpgsqlConnection(Connection))
+        {
+            await conn.OpenAsync();
+            foreach (var (id, name, hash) in new[] { (phone, "Qorovul-1", phoneHash), (terminal, "Kirish", "terminal:" + terminal.ToString("N")) })
+            {
+                await using var cmd = new NpgsqlCommand(
+                    """INSERT INTO "Devices" ("Id","InstallationId","Name","TokenHash","PairedAt","LastSeenAt","IsActive") VALUES (@id, @i, @n, @h, 1, NULL, TRUE)""", conn);
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("i", a);
+                cmd.Parameters.AddWithValue("n", name);
+                cmd.Parameters.AddWithValue("h", hash);
+                await cmd.ExecuteNonQueryAsync();
+            }
+        }
+
+        await using (var db = Open())
+        {
+            await db.Database.MigrateAsync();
+            (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
+            (await db.Devices.AsNoTracking().CountAsync()).Should().Be(2, "eski qatorlar saqlanadi");
+        }
+        (await TokenHashAsync(a, phone)).Should().Be(phoneHash, "telefon xeshi (Bearer tekshiruvi) o'zgarmaydi");
+        (await TokenHashAsync(a, terminal)).Should().Be(TerminalDevices.TokenHashOf(a, terminal));
+
+        // Orqaga va yana oldinga — ma'lumot aylanadi
+        await using (var db = Open())
+            await db.GetService<IMigrator>().MigrateAsync("20261206034347_Terminals");
+        (await TokenHashAsync(a, terminal)).Should().Be("terminal:" + terminal.ToString("N"));
+        await using (var db = Open())
+            await db.Database.MigrateAsync();
+        (await TokenHashAsync(a, terminal)).Should().Be(TerminalDevices.TokenHashOf(a, terminal));
+
+        // Bir xil terminal Id ikkinchi o'rnatmada (agent qayta ulandi)
+        await using (var db = Open())
+        {
+            var (allowed, changed) = await TerminalDevices.EnsureAsync(db, b, [terminal], DateTimeOffset.UtcNow);
+            allowed.Should().Contain(terminal);
+            changed.Should().BeTrue();
+            await db.SaveChangesAsync();
+            (await TerminalDevices.EnsureAsync(db, a, [phone], DateTimeOffset.UtcNow)).Allowed.Should().BeEmpty("shu o'rnatmaning telefoni terminal emas");
+        }
+        await using (var db = Open())
+            (await db.Devices.AsNoTracking().Where(d => d.Id == terminal).Select(d => d.InstallationId).ToListAsync()).Should().BeEquivalentTo([a, b]);
+    }
 }

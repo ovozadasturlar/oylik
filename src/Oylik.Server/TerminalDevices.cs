@@ -16,9 +16,12 @@ public static class TerminalDevices
 
     public static bool IsTerminal(Device d) => d.TokenHash.StartsWith(TokenPrefix, StringComparison.Ordinal);
 
+    /// <summary>O'rnatma bilan — bir terminal ikki o'rnatmada bo'lsa ham TokenHash (unique) to'qnashmaydi.</summary>
+    public static string TokenHashOf(Guid installationId, Guid deviceId) => $"{TokenPrefix}{installationId:N}:{deviceId:N}";
+
     /// <summary>
     /// DeviceId'lar uchun terminal qatorlari: yo'q bo'lsa yaratiladi, bor bo'lsa LastSeenAt va nom (Terminals.Name) yangilanadi.
-    /// Qaytaradi: voqeaga yozish mumkin bo'lgan Id'lar (boshqa o'rnatmaning qurilmasi yoki telefon Id'si — rad, null yoziladi)
+    /// Qaytaradi: voqeaga yozish mumkin bo'lgan Id'lar (shu o'rnatmadagi telefon Id'si — rad, null yoziladi; boshqa o'rnatmadagi bir xil Id — ta'sir qilmaydi)
     /// va ro'yxat o'zgardimi (Nudge(Devices) uchun).
     /// </summary>
     public static async Task<(HashSet<Guid> Allowed, bool Changed)> EnsureAsync(
@@ -29,7 +32,7 @@ public static class TerminalDevices
         if (ids.Count == 0)
             return (allowed, false);
 
-        var existing = await db.Devices.Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id);
+        var existing = await db.Devices.Where(d => d.InstallationId == installationId && ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id);
         var names = await db.Terminals.AsNoTracking()
             .Where(t => t.InstallationId == installationId && t.DeviceId != null && ids.Contains(t.DeviceId.Value))
             .ToDictionaryAsync(t => t.DeviceId!.Value, t => t.Name);
@@ -39,8 +42,8 @@ public static class TerminalDevices
             var name = names.GetValueOrDefault(id);
             if (existing.TryGetValue(id, out var device))
             {
-                if (device.InstallationId != installationId || !IsTerminal(device))
-                    continue; // begona qurilma yoki telefon — agent unga voqea yoza olmaydi
+                if (!IsTerminal(device))
+                    continue; // shu o'rnatmaning telefoni — agent unga voqea yoza olmaydi
                 device.LastSeenAt = now;
                 if (name is not null && device.Name != name)
                 {
@@ -55,7 +58,7 @@ public static class TerminalDevices
                 Id = id,
                 InstallationId = installationId,
                 Name = name ?? DefaultName,
-                TokenHash = TokenPrefix + id.ToString("N"),
+                TokenHash = TokenHashOf(installationId, id),
                 PairedAt = now,
                 LastSeenAt = now,
             });
@@ -68,11 +71,9 @@ public static class TerminalDevices
     /// <summary>Terminal nomi o'zgarsa — Devices qatori ham (ikki joyda turmaydi).</summary>
     public static async Task<bool> RenameAsync(ServerDb db, Guid installationId, Guid deviceId, string name)
     {
-        var device = db.Devices.Local.FirstOrDefault(d => d.Id == deviceId) // shu so'rovda yaratilgan (hali saqlanmagan)
-                     ?? await db.Devices.FirstOrDefaultAsync(d => d.Id == deviceId);
-        if (device?.InstallationId != installationId)
-            return false;
-        if (!IsTerminal(device!) || device!.Name == name)
+        var device = db.Devices.Local.FirstOrDefault(d => d.InstallationId == installationId && d.Id == deviceId) // shu so'rovda yaratilgan
+                     ?? await db.Devices.FirstOrDefaultAsync(d => d.InstallationId == installationId && d.Id == deviceId);
+        if (device is null || !IsTerminal(device) || device.Name == name)
             return false;
         device.Name = name;
         return true;
