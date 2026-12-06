@@ -51,7 +51,9 @@ public sealed record PayrollLineDto(
     long? HourlyRate,
     /// <summary>Jadvalli xodim bugun kelmagan (H12) — Oylik ekranida ism katagi belgisi.</summary>
     bool AbsentToday,
-    string RowVersion);
+    string RowVersion,
+    /// <summary>R1: kunlik stavka qo'lda berilgan (okladdan hisoblanmagan) — UI ko'k kursiv; 0 yozilsa avtoga qaytadi.</summary>
+    bool DailyRateIsManual = false);
 
 public sealed record PayrollSummaryDto(int Employees, long TotalSalary, long TotalAdvance, long TotalRemainder, decimal TotalDays, int ClosedWarnings = 0);
 

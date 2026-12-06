@@ -18,7 +18,9 @@ public sealed record EmployeeV2Dto(
     /// <summary>Tarixi bor (yopiq oyda qatori/voqeasi) — o'chirilmaydi, faqat nofaol (TZ 5.4).</summary>
     bool HasHistory,
     DateTimeOffset UpdatedAt,
-    string RowVersion);
+    string RowVersion,
+    /// <summary>R1: kunlik stavka qo'lda berilgan; PATCH DailyRate=0 → avtoga qaytadi.</summary>
+    bool DailyRateIsManual = false);
 
 public sealed record CreateEmployeeRequest(
     string FullName,
