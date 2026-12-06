@@ -118,6 +118,8 @@ public static class ProblemCodes
     public const string InstallationMismatch = "INSTALLATION_MISMATCH";
     /// <summary>409: import-legacy tekshiruvi — bazadan qayta o'qilgan son/summa fayldan farq qildi yoki voqea boshqa o'rnatmaga tegishli; import bekor qilindi.</summary>
     public const string ImportMismatch = "IMPORT_MISMATCH";
+    /// <summary>400 (POST /api/installations/join): kod boshqa tur uchun yaratilgan (agent kodi kompyuterda yoki aksincha); kod ishlatilmaydi.</summary>
+    public const string JoinKindMismatch = "JOIN_KIND_MISMATCH";
 }
 
 /// <summary>Xato tanasi (RFC 7807 + <c>code</c>). <paramref name="Current"/> — 409 ROW_CONFLICT da joriy yozuv (JSON).</summary>
