@@ -261,6 +261,9 @@ public static class SyncHubMethods
 {
     /// <summary>Server klientда chaqiradigan metod: argument — <see cref="SyncNudge"/>.</summary>
     public const string Nudge = "Nudge";
+    /// <summary>Klient serverda chaqiradigan metod (argumentsiz): hub ulanishi guruhga qo'shilganidan keyin qaytadi — klient shundan keyin
+    /// «Connected» deb hisoblaydi, ulanish va guruhga qo'shilish orasidagi turtki yo'qolmaydi.</summary>
+    public const string Ready = "Ready";
 }
 
 // ---------- Umumiy ----------
