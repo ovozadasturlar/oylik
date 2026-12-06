@@ -267,15 +267,28 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         using (var bridge = Bridge())
         {
             var tick = await bridge.TickAsync();
-            // Server hozircha qurilma Id'sini o'rnatmalar bo'ylab yagona deb biladi: o'sha terminal (DeviceId = hik-terminal:{seriya}) A dan
-            // B ga o'tsa v2 status 400 «DeviceId boshqa qurilmaga tegishli» qaytaradi — reja §0.4 (Devices o'rnatma bo'yicha, oy-exe)
-            // tugagach shu yerda ServerError null bo'lishi tekshiriladi.
-            tick.ServerError.Should().Match<string?>(e => e == null || e.Contains("DeviceId"), "faqat ma'lum server cheklovi");
+            // Qurilmalar o'rnatma bo'yicha (df6dba2): o'sha terminal (DeviceId = hik-terminal:{seriya}) A dan B ga o'tsa v2 status 204, B da o'z qatori.
+            tick.ServerError.Should().BeNull();
             tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
             tick.Import.Should().BeNull("«Davom et» kutilmoqda");
+            var deviceId = AgentAttendance.DeviceId(FakeHikTerminal.Serial);
+            (await mainB.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "terminal qurilmasi B da");
+            (await mainA.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "A dagi qatori ham qoladi (tarix)");
+
+            // «Davom et» → B ga terminal xodimi import, tanish B da Accepted (A dagi 7 bilan to'qnashmaydi — boshqa o'rnatma).
+            await model.ConfirmImportAsync();
+            _terminal.Events.Add((9, "1", _server.Clock.GetUtcNow().AddMinutes(-1)));
+            _server.Clock.Advance(TimeSpan.FromSeconds(10));
+            tick = await bridge.TickAsync();
+            tick.ServerError.Should().BeNull();
+            tick.Import!.Added.Should().Be(1, "terminaldagi 1-tabel B ga xodim sifatida");
+            tick.EventsSent.Should().Be(1, "B da taps Accepted");
+            (await mainB.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json))!.Events
+                .Should().ContainSingle().Which.DeviceId.Should().Be(deviceId);
+            (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(9);
         }
-        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeTrue();
-        (await mainB.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Should().BeEmpty("B ga terminal xodimi yaratilmadi");
+        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeFalse("«Davom et» bosildi");
+        (await mainB.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Should().ContainSingle(e => e.TabelNo == "1", "tasdiqdan keyin import");
     }
 
     [Fact]
