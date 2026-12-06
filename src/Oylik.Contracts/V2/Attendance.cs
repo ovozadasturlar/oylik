@@ -32,7 +32,8 @@ public sealed record AttendanceEmployeeDto(
     int AttendedDays,
     int TotalMinutes);
 
-public sealed record AttendanceDayDto(DateOnly Date, DayStatus Status, int WorkedMinutes, int? LateMinutes, string? Planned, bool HasManual, bool HasVoided);
+/// <summary><paramref name="ExcusedPaid"/> — sababli kun to'lanadimi (Status=Excused); <paramref name="HasOverride"/> — kunda istisno (dam/boshqa smena/sababli) bor.</summary>
+public sealed record AttendanceDayDto(DateOnly Date, DayStatus Status, int WorkedMinutes, int? LateMinutes, string? Planned, bool HasManual, bool HasVoided, bool? ExcusedPaid = null, bool HasOverride = false);
 
 /// <summary>Kun tafsiloti (TZ 8 s3–s4): voqealar manba nomi (eshik/telefon/qo'lda) bilan.</summary>
 public sealed record DayDetailDto(Guid EmployeeId, DateOnly Date, IReadOnlyList<EventV2Dto> Events, IReadOnlyList<PairDto> Pairs, int WorkedMinutes);

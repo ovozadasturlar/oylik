@@ -102,7 +102,8 @@ public enum OvertimeMode
 }
 
 /// <summary>Hisob siyosati (TZ 5.6, H5–H7): kechikishga ruxsat, ortiqcha ish.</summary>
-public sealed record SettingsPolicyDto(int GraceMinutes, OvertimeMode OvertimeMode, decimal? OvertimeCoefficient = null, long? OvertimeHourlyRate = null);
+/// <summary>H12: kun yakunida reja bajarilishi foizi — yashil (≥ <paramref name="GreenPercent"/>) va sariq (≥ <paramref name="YellowPercent"/>) chegaralari.</summary>
+public sealed record SettingsPolicyDto(int GraceMinutes, OvertimeMode OvertimeMode, decimal? OvertimeCoefficient = null, long? OvertimeHourlyRate = null, int? GreenPercent = null, int? YellowPercent = null);
 
 public sealed record SettingsDto(
     string CompanyName,
