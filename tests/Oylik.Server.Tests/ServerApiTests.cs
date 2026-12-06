@@ -37,6 +37,21 @@ public sealed class ServerApiTests : IDisposable
         health.ServerTime.Should().Be(_server.Clock.GetUtcNow());
     }
 
+    /// <summary>B4: health versiyasi — yagona <c>Directory.Build.props</c> &lt;Version&gt; (desktop/agent/server bir xil; o'tishda tekshiriladi).</summary>
+    [Fact]
+    public async Task Health_reports_the_release_version_from_Directory_Build_props()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "Directory.Build.props")))
+            dir = Path.GetDirectoryName(dir);
+        var props = await File.ReadAllTextAsync(Path.Combine(dir ?? throw new FileNotFoundException("Directory.Build.props"), "Directory.Build.props"));
+        var version = System.Text.RegularExpressions.Regex.Match(props, "<Version>([0-9.]+)</Version>").Groups[1].Value;
+        version.Should().MatchRegex("^[0-9]+[.][0-9]+[.][0-9]+$");
+
+        var health = await Read<HealthResponse>(await _server.CreateClient().GetAsync(Api.Routes.Health));
+        health.Version.Should().Be(version);
+    }
+
     [Fact]
     public async Task Register_uses_given_installation_id_and_rejects_wrong_key()
     {

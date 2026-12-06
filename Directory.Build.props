@@ -5,5 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Yagona versiya (server /api/health, agent ping/heartbeat, exe fayl xususiyatlari) — relizda shu yerda oshiriladi. -->
+    <Version>0.3.0</Version>
   </PropertyGroup>
 </Project>

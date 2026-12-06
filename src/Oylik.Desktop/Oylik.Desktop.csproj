@@ -5,7 +5,6 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <AssemblyName>Oylik</AssemblyName>
     <RootNamespace>Oylik.Desktop</RootNamespace>
-    <Version>0.1.0</Version>
     <ApplicationIcon>Assets\oylik.ico</ApplicationIcon>
   </PropertyGroup>
 

@@ -5,7 +5,6 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>Oylik.Agent</AssemblyName>
     <RootNamespace>Oylik.Agent</RootNamespace>
-    <Version>0.1.0</Version>
     <ApplicationIcon>..\Oylik.Desktop\Assets\oylik.ico</ApplicationIcon>
   </PropertyGroup>
 

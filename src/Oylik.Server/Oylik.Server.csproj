@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <!-- TZ 6 + Bosqich 7: hamma ma'lumot (oylik ham) serverda; TZ §4 qoidalari Oylik.Core orqali shu yerda. Telefonga pul chiqmaydi (API darajasida). -->
   <PropertyGroup>
-    <Version>0.2.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
