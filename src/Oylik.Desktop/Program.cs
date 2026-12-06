@@ -9,6 +9,10 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // Ko'chirish (Bosqich 7): faqat berilgan bazani o'qiydi va JSON yozadi — oyna ochilmaydi, %LOCALAPPDATA%\Oylik ga tegilmaydi.
+        if (Array.IndexOf(args, "--export-legacy") >= 0)
+            return Data.Legacy.LegacyExporter.RunCliAsync(args, TimeProvider.System, Console.Out).GetAwaiter().GetResult();
+
         AppPaths.Default.EnsureCreated();
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Information()

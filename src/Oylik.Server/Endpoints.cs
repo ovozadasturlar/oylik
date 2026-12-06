@@ -77,6 +77,7 @@ public static class Endpoints
         V2.EmployeeEndpoints.Map(app);
         V2.AttendanceEndpoints.Map(app);
         V2.TerminalV2Endpoints.Map(app);
+        V2.LegacyImportEndpoints.Map(app);
     }
 
     private static IResult Problem(int status, string title) => Results.Problem(statusCode: status, title: title);

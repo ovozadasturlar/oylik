@@ -350,7 +350,7 @@ public sealed class PayrollWorkspace
     /// Staff → v1 xodimlar snapshot'i (telefon <c>GET /api/employees</c>, agent, voqea tekshiruvi): shu saqlashda o'zgargan xodimlar
     /// (karta, jadval biriktirish, istisno) va <paramref name="touched"/>. O'chirilgan xodim — snapshot'da nofaol (iz).
     /// </summary>
-    private async Task<bool> SyncSnapshotsAsync(IEnumerable<Guid>? touched)
+    internal async Task<bool> SyncSnapshotsAsync(IEnumerable<Guid>? touched)
     {
         var ids = new HashSet<Guid>(touched ?? []);
         foreach (var entry in db.ChangeTracker.Entries())
