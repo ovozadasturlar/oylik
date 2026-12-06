@@ -30,6 +30,9 @@ o'z kalitlari bilan ishlashda davom etadi.
    kompyuterda yuritilgan — o'sha kompyuterning `oylik.db` si manba. Shu kompyuterdagi eski Oylik'da Sozlamalar → «Server»
    bo'limidagi **Kompyuter ID** yozib olinadi — u haqiqiy o'rnatma Id'si bilan bir xil bo'lishi kerak (import buni tekshiradi:
    `INSTALLATION_MISMATCH`). Agent va har kompyuter qaysi o'rnatmaga ulangani ham yoziladi.
+   **Ro'yxat kaliti uzunligi** (qiymati ko'rsatilmaydi): server papkasida
+   `((Select-String '^OYLIK_REGISTRATION_KEY=' .env).Line.Length - 23)` — **≥ 32** bo'lishi shart; qisqa bo'lsa 0.3.0 ro'yxatni
+   yopadi (mavjud o'rnatmalar ishlayveradi). Almashtirish kerak bo'lsa — yangi tasodifiy kalit (`openssl rand -hex 32`), faqat `.env` ga.
 2. **Mashq** (mijoz serverida vaqtinchalik konteyner, `docs/server-postgres.md` §5, mijoz bazasi dump'ining NUSXASI bilan; asosiy
    server va baza tegilmaydi):
    1. `docker load -i oylik-server-<sana>.tar` → vaqtinchalik konteyner nusxa bazaga → loglarda migratsiyalar, `/api/health`
