@@ -87,6 +87,13 @@ Telefon (v1, o'zgarmaydi): `POST /api/devices/pair`, `GET /api/employees`, `POST
 | POST | `/api/v2/terminal/commands` `{type: UploadFace, employeeId}` | Buxgalter | rasm yuklash tarqatish |
 | GET | `/api/v2/employees?updatedSince=` | agent | xodimlar (tabel + ism + faol) — mavjud |
 
+Qarorlar (B1.5, 2026-12-06): tartib — agent avval `PUT terminals`, keyin `status` (DeviceId), keyin `taps` (holat yo'q → 400 «avval status»).
+**Auto** rejimida oxirgi ochiq Keldi smena chegarasidan (xodim `MaxShiftMinutes`, yo'q bo'lsa 16 soat — A2/H14) eski bo'lsa yangi tanish
+**Keldi** (eskisi ochiq qoladi → «Tasdiqlash kerak»). O'tish davri takrori: o'sha xodim + o'sha DeviceId + aynan o'sha OccurredAt bilan
+v1 voqea bo'lsa → `Duplicate` (eski formula serverda yo'q). `faceOk=false` → yozilmaydi (`Skipped`). Voqea Id =
+MD5(`hik-tap:{installation}:{serial}:{serialNo}:{occurredAt UTC}`). Buyruqlar v2 da v1 DTO turlari bilan (`ApiV2.Routes.TerminalCommands`):
+desktop faqat `UploadFace`; v1 buyruq yo'llari eski desktop uchun `LegacyDesktopSync` o'chirilguncha qoladi.
+
 ## 7. Ko'chirish va boshqaruv
 
 | Metod | Yo'l | Kim | Vazifa |
