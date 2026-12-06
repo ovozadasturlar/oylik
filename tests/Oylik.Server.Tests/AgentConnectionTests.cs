@@ -406,24 +406,25 @@ public sealed class AgentConnectionTests : IAsyncLifetime
         _terminal.Events.Add((7, "1", _server.Clock.GetUtcNow().AddMinutes(-10)));
         using var bridge = Bridge();
 
-        // Voqea POST serverga yetib borib uzildi — zaxirada takrorlanmaydi (yozuv ikki marta tushmasin), outbox'da qoladi.
-        _local.FailPath = p => p == Api.Routes.Events ? Broken() : null;
+        // Tanish POST (v2 taps) serverga yetib borib uzildi — zaxirada takrorlanmaydi (yozuv ikki marta tushmasin), outbox'da qoladi.
+        var taps = Oylik.Contracts.V2.ApiV2.Routes.TerminalTaps;
+        _local.FailPath = p => p == taps ? Broken() : null;
         var tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(1);
         tick.EventsSent.Should().Be(0);
         tick.ServerError.Should().NotBeNull();
-        _global.Paths.Should().NotContain(Api.Routes.Events, "o'rtada uzilgan so'rov zaxirada takrorlanmaydi");
-        (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle();
+        _global.Paths.Should().NotContain(taps, "o'rtada uzilgan so'rov zaxirada takrorlanmaydi");
+        (await _store.GetUnsentTapsAsync(10)).Should().ContainSingle();
         bridge.Connection!.Preferred.Should().Be(ServerRoute.Local, "zaxiraga o'tilmadi");
 
-        // Keyingi tick — o'sha voqea (deterministik Id) qayta yuboriladi; serverda bitta.
+        // Keyingi tick — o'sha tanish (idempotent kalit) qayta yuboriladi; serverda bitta voqea.
         _local.FailPath = null;
         _server.Clock.Advance(TimeSpan.FromSeconds(10));
         tick = await bridge.TickAsync();
         tick.ServerError.Should().BeNull();
         tick.EventsSent.Should().Be(1);
-        (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty();
+        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty();
         var events = await _main.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json);
-        events!.Events.Should().ContainSingle().Which.Id.Should().Be(AgentAttendance.EventId(FakeHikTerminal.Serial, 7));
+        events!.Events.Should().ContainSingle().Which.DeviceId.Should().Be(AgentAttendance.DeviceId(FakeHikTerminal.Serial), "DeviceId agentdan (v2 status)");
     }
 }

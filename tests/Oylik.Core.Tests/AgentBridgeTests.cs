@@ -43,6 +43,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _server.Employees.Add(new EmployeeDto(Olim, "Олим ака", null, true, _clock.Now.AddDays(-1), null, "1"));
         _server.Employees.Add(new EmployeeDto(Sanjar, "Санжар", null, false, _clock.Now.AddDays(-1), null, "2"));
         _server.Clock = _clock;
+        _terminal.Now = () => _clock.Now;
     }
 
     public Task DisposeAsync()
@@ -53,9 +54,14 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
+    /// <summary>Bosqich 8: manzil → soxta terminal (standart <see cref="_terminal"/> — TerminalUrl; qo'shimchalar AddTerminal bilan).</summary>
+    private readonly Dictionary<string, FakeTerminal> _terminals = [];
+
+    private FakeTerminal TerminalFor(string url) => _terminals.GetValueOrDefault(HikTerminalClient.NormalizeUrl(url)) ?? _terminal;
+
     private AgentBridge Bridge(AgentBridgeOptions? options = null, List<string>? log = null) => new(_store, _clock, options,
         serverFactory: _ => _server,
-        terminalFactory: (url, pass) => new HikTerminalClient(url, "admin", pass, new HttpClient(_terminal)),
+        terminalFactory: (url, pass) => new HikTerminalClient(url, "admin", pass, new HttpClient(TerminalFor(url))),
         discover: (_, _, _) => Task.FromResult<string?>(null),
         realtime: new RealtimeChannel(),
         log: log is null ? null : log.Add);
@@ -76,14 +82,16 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         var tick = await bridge.TickAsync();
         tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
         tick.EmployeesPulled.Should().Be(2);
-        tick.EmployeesWritten.Should().Be(2);
+        tick.EmployeesWritten.Should().Be(1, "faol xodim yoziladi; nofaol — terminalga umuman yozilmaydi");
         _terminal.Users["1"].Should().Be(("Олим ака", true));
-        _terminal.Users["2"].Should().Be(("Санжар", false), "nofaol — terminalda bloklanadi, yuzi qoladi");
+        _terminal.Users.Should().NotContainKey("2", "nofaol xodim terminalda bo'lmaydi (§3)");
         _terminal.Faces["1"].Should().Equal(jpeg, "yangi terminalga birinchi yozuvda serverdagi yuz ham ketadi");
-        _terminal.Faces.Should().NotContainKey("2", "nofaol xodimga yuz yuklanmaydi");
         _store.State.EmployeesSyncedAt.Should().Be(_clock.Now.AddDays(-1).ToUniversalTime());
         _store.Config.Terminals.Single().Serial.Should().Be(FakeTerminal.Serial, "seriya aniqlanib agent.json ga yozildi");
         _store.Secrets.GetTerminalPassword(FakeTerminal.Serial).Should().Be("pass", "parol manzil kalitidan seriya kalitiga ko'chdi");
+        var marks = await _store.GetTerminalMarksAsync(FakeTerminal.Serial);
+        marks[Olim].WrittenSignature.Should().NotBeNull("belgi terminal bo'yicha");
+        marks[Olim].FaceWrittenAt.Should().Be(_clock.Now.AddDays(-1));
 
         _clock.Now += TimeSpan.FromSeconds(10);
         tick = await bridge.TickAsync();
@@ -104,39 +112,54 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _clock.Now += TimeSpan.FromSeconds(10);
         (await bridge.TickAsync()).EmployeesWritten.Should().Be(1);
         _terminal.Users.Should().ContainKey("3");
+
+        // Xodim nofaol bo'ldi → terminaldan o'chadi (yuzi bilan); qayta faollashsa — qaytadan yoziladi.
+        _server.Employees[0] = _server.Employees[0] with { IsActive = false, UpdatedAt = _clock.Now.AddMinutes(1) };
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1, "o'chirish ham yozuv");
+        _terminal.Users.Should().NotContainKey("1");
+        _terminal.Faces.Should().NotContainKey("1");
+        _clock.Now += TimeSpan.FromSeconds(10);
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(0, "o'chirilgan — takror o'chirilmaydi");
     }
 
-    // ---------- Voqealar: terminal → agent qarori → server ----------
+    // ---------- Voqealar: terminal → XOM TANISH → server (qaror serverda) ----------
 
     [Fact]
-    public async Task Terminal_events_get_in_out_decided_by_agent_and_reach_the_server_once()
+    public async Task Terminal_events_become_raw_taps_and_unknown_ones_are_resent_after_import()
     {
-        using var bridge = Bridge();
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
         _clock.Now = At(18);
         _terminal.Events.Add((1, "1", At(8, 0), null));
-        _terminal.Events.Add((2, "1", At(8, 1), null)); // bir kelishdagi takror tanish
+        _terminal.Events.Add((2, "1", At(8, 1), null)); // bir kelishdagi takror — agent HAL QILMAYDI, server A10 bilan
         _terminal.Events.Add((3, "1", At(17, 0), null));
-        _terminal.Events.Add((4, "9", At(9, 0), null)); // serverda yo'q tabel
-        _terminal.Events.Add((5, "2", At(9, 0), "checkOut")); // qo'lda rejim: xodim Ketish tanladi (nofaol xodim ham yoziladi)
+        _terminal.Events.Add((4, "9", At(9, 0), null)); // serverda yo'q tabel → Unknown, outbox'da qoladi
+        _terminal.Events.Add((5, "2", At(9, 0), "checkOut")); // tugma holati xom holda ketadi (nofaol xodim — server hal qiladi)
         var tick = await bridge.TickAsync();
-        tick.EventsAdded.Should().Be(3);
-        tick.EventsSent.Should().Be(3);
-        (await Cursor()).Should().Be(5, "kursor noma'lum tabel voqeasidan ham o'tadi");
+        tick.EventsAdded.Should().Be(5, "hamma voqea xom tanish sifatida outbox'ga");
+        tick.EventsSent.Should().Be(4, "4 ta yetkazildi (Accepted), 1 ta Unknown");
+        tick.TapsUnknown.Should().Be(1);
+        (await Cursor()).Should().Be(5, "kursor noma'lum tabel voqeasidan ham o'tadi — tanish outbox'da");
+        _server.TerminalPuts.Should().Be(1, "avval PUT terminals");
+        _server.TerminalStatuses.Should().ContainKey(FakeTerminal.Serial, "keyin status — taps'dan oldin");
+        _server.Taps.Select(t => (t.SerialNo, t.EmployeeNo, t.ButtonStatus)).Should().Equal((1L, "1", null), (2L, "1", null), (5L, "2", "checkOut"), (3L, "1", null));
+        _server.Taps.All(t => t.TerminalSerial == FakeTerminal.Serial && t.FaceOk).Should().BeTrue();
+        bridge.Status.TodayEvents.Should().Be(4, "qabul qilinganlar");
+        var unknown = (await _store.GetUnsentTapsAsync(10)).Should().ContainSingle().Subject;
+        unknown.SerialNo.Should().Be(4);
+        unknown.Outcome.Should().Be(TapOutcome.Unknown);
+        unknown.Attempts.Should().Be(1);
+        log.Should().Contain(l => l.Contains("1 ta noma'lum tabel"));
 
-        var sent = _server.Events.OrderBy(e => e.OccurredAt).ToList();
-        sent.Select(e => (e.EmployeeId, e.Type)).Should().Equal(
-            (Olim, AttendanceType.In), (Sanjar, AttendanceType.Out), (Olim, AttendanceType.Out));
-        sent[0].Id.Should().Be(AgentAttendance.EventId(FakeTerminal.Serial, 1), "deterministik Id");
-        sent[0].DeviceId.Should().Be(AgentAttendance.DeviceId(FakeTerminal.Serial));
-        bridge.Status.TodayEvents.Should().Be(3);
-
-        // Qayta tick — hech narsa takrorlanmaydi.
+        // Qayta tick — takror yuborilmaydi, Unknown ham (xodim hali yo'q).
         _clock.Now += TimeSpan.FromSeconds(10);
         tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(0);
         tick.EventsSent.Should().Be(0);
+        _server.TapResponses.Should().HaveCount(1, "Unknown xodim kelmaguncha qayta urinilmaydi");
 
-        // Server yo'q — outbox'da qoladi, server qaytganda ketadi; almashinuv davom etadi (oxirgi Ketdi → Keldi).
+        // Server yo'q — outbox'da qoladi, server qaytganda ketadi.
         _server.Down = true;
         _terminal.Events.Add((6, "1", At(19, 0), null));
         _clock.Now += TimeSpan.FromSeconds(10);
@@ -145,47 +168,33 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsSent.Should().Be(0);
         tick.ServerError.Should().NotBeNull();
         bridge.Status.SyncError.Should().NotBeNull();
-        (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle().Which.Type.Should().Be(AttendanceType.In);
+        (await _store.GetUnsentTapsAsync(10)).Should().HaveCount(2);
 
         _server.Down = false;
         _clock.Now += TimeSpan.FromSeconds(10);
         tick = await bridge.TickAsync();
         tick.EventsSent.Should().Be(1);
         tick.ServerError.Should().BeNull();
-        _server.Events.Should().HaveCount(4);
-        (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty();
-    }
+        _server.Taps.Should().HaveCount(5);
 
-    [Fact]
-    public void Decide_toggles_per_employee_and_respects_explicit_status()
-    {
-        var olim = new AgentEmployee { Id = Olim, TabelNo = 1, FullName = "Олим", IsActive = true };
-        var byTabel = new Dictionary<int, AgentEmployee> { [1] = olim };
-        var last = new Dictionary<Guid, AgentEvent>();
-        var events = new List<TerminalEvent>
-        {
-            new(10, "1", "Олим", At(8, 0), null),
-            new(11, "1", "Олим", At(8, 1), null),          // takror — o'tkaziladi
-            new(12, "1", "Олим", At(8, 1, 30), null, "checkOut"), // qo'lda: boshqa status — yoziladi
-            new(13, "1", "Олим", At(8, 2), null, "checkOut"),     // qo'lda: bir xil status takrori — o'tkaziladi
-            new(14, "1", "Олим", At(12, 0), null),         // avto: oxirgi Ketdi → Keldi
-        };
-        var d = AgentAttendance.Decide("S1", events, afterSerial: 0, byTabel, last, At(13));
-        d.Events.Select(e => (e.TerminalSerialNo, e.Type)).Should().Equal((10L, AttendanceType.In), (12L, AttendanceType.Out), (14L, AttendanceType.In));
-        d.LastSerial.Should().Be(14);
-        d.Duplicates.Should().Be(2);
-        d.UnknownTabel.Should().Be(0);
-        AgentAttendance.EventId("S1", 10).Should().Be(AgentAttendance.EventId("S1", 10)).And.NotBe(AgentAttendance.EventId("S2", 10));
+        // Tabel 9 serverda paydo bo'ldi → pull → Unknown tanish qayta yuboriladi va qabul qilinadi.
+        _server.Employees.Add(new EmployeeDto(Guid.NewGuid(), "Тўққиз", null, true, _clock.Now, null, "9"));
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        tick = await bridge.TickAsync();
+        tick.EmployeesPulled.Should().Be(1);
+        tick.EventsSent.Should().Be(1, "Unknown qayta yuborildi");
+        tick.TapsUnknown.Should().Be(0);
+        _server.Taps.Should().HaveCount(6).And.Contain(t => t.SerialNo == 4 && t.EmployeeNo == "9");
+        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty();
     }
 
     /// <summary>
     /// Voqea Id ESKI desktop importi (16.11 build, PayrollService.Terminal.cs: <c>hik-event:{deviceId}:{SerialNo}</c>,
-    /// deviceId = <c>hik-terminal:{seriya}</c>) bilan bir xil bo'lishi SHART — aks holda eski agentdan o'tishda 30 kunlik tiklash
-    /// importi o'sha voqealarni takrorlaydi (server takrorni faqat Id bo'yicha rad etadi). Eski formula shu yerda alohida
-    /// yozilgan + qo'lda hisoblangan Guid: formula o'zgarsa test tushadi.
+    /// deviceId = <c>hik-terminal:{seriya}</c>) bilan bir xil — serverga DeviceId shu formuladan ketadi (server formulani bilmaydi);
+    /// eski formula shu yerda alohida yozilgan + qo'lda hisoblangan Guid: formula o'zgarsa test tushadi.
     /// </summary>
     [Fact]
-    public void EventId_matches_legacy_desktop_import_formula()
+    public void EventId_and_DeviceId_match_legacy_desktop_import_formula()
     {
         static Guid LegacyGuid(string key) => new(System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes(key)));
         var legacyDeviceId = LegacyGuid("hik-terminal:DS-DEMO-0001");
@@ -194,42 +203,21 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         AgentAttendance.DeviceId("DS-DEMO-0001").Should().Be(legacyDeviceId).And.Be(Guid.Parse("fa1fc738-4840-91d9-71a2-4d0dc13c7b3d"));
         AgentAttendance.EventId("DS-DEMO-0001", 7).Should().Be(legacyEventId).And.Be(Guid.Parse("18645e4c-8441-9801-7e76-3f802d210f51"));
         AgentAttendance.EventId("DS-DEMO-0001", 8).Should().NotBe(legacyEventId);
-    }
-
-    [Fact]
-    public void Decide_keeps_employees_independent_skips_cursor_and_unknown_and_restarts_after_clock_jump()
-    {
-        var olim = new AgentEmployee { Id = Olim, TabelNo = 1, FullName = "Олим", IsActive = true };
-        var sanjar = new AgentEmployee { Id = Sanjar, TabelNo = 2, FullName = "Санжар", IsActive = true };
-        var byTabel = new Dictionary<int, AgentEmployee> { [1] = olim, [2] = sanjar };
-        var last = new Dictionary<Guid, AgentEvent>
-        {
-            // Oldingi tick'dan: Olim Keldi 07:50 (bazadagi tarix) — shu tick'dagi 08:00 tanish 10 daqiqa keyin → Ketdi.
-            [Olim] = new AgentEvent { Id = Guid.NewGuid(), EmployeeId = Olim, TabelNo = 1, Type = AttendanceType.In, OccurredAt = At(7, 50), TerminalSerialNo = 5 },
-        };
-        var events = new List<TerminalEvent>
-        {
-            new(5, "1", "Олим", At(7, 50), null),             // kursor (afterSerial=5) — o'tkaziladi
-            new(6, "1", "Олим", At(8, 0), null),              // Olim: oxirgi Keldi → Ketdi
-            new(7, "2", "Санжар", At(8, 0, 30), null),        // Sanjar: tarix yo'q → Keldi (Olim bilan aralashmaydi)
-            new(8, "2", "Санжар", At(8, 1), null),            // Sanjar: takror — o'tkaziladi
-            new(9, "A7", "Noto'g'ri", At(8, 2), null),        // raqam emas — noma'lum
-            new(10, "3", "Yo'q", At(8, 3), null),             // serverda yo'q tabel — noma'lum
-            new(11, "1", "Олим", At(7, 0), null),             // vaqt orqaga (terminal soati tuzatildi): tarixdan emas, Keldi'dan
-        };
-        var d = AgentAttendance.Decide("S1", events, afterSerial: 5, byTabel, last, At(9));
-        d.Events.Select(e => (e.TabelNo, e.TerminalSerialNo, e.Type)).Should().Equal(
-            (1, 6L, AttendanceType.Out), (2, 7L, AttendanceType.In), (1, 11L, AttendanceType.In));
-        d.LastSerial.Should().Be(11);
-        d.UnknownTabel.Should().Be(2);
-        d.Duplicates.Should().Be(1);
-        d.Events.Select(e => e.Id).Should().OnlyHaveUniqueItems();
-        d.Events.All(e => e.Id == AgentAttendance.EventId("S1", e.TerminalSerialNo)).Should().BeTrue();
 
         // Takroriy tabel (ko'p-zavod to'qnashuvi) — ikkalasi ham indeksdan chiqadi, log uchun ro'yxat.
+        var olim = new AgentEmployee { Id = Olim, TabelNo = 1, FullName = "Олим", IsActive = true };
+        var sanjar = new AgentEmployee { Id = Sanjar, TabelNo = 2, FullName = "Санжар", IsActive = true };
         var (index, duplicates) = AgentAttendance.IndexByTabel([olim, sanjar, new AgentEmployee { Id = Guid.NewGuid(), TabelNo = 1, FullName = "Boshqa", IsActive = true }]);
         index.Keys.Should().Equal(2);
         duplicates.Should().Equal(1);
+
+        // Rejim → API v2 (qiymatlar bir xil tartibda); PUT terminals faqat seriyasi ma'lumlar bilan.
+        AgentAttendance.ToV2Mode(TerminalMode.Out).Should().Be(Oylik.Contracts.V2.TerminalMode.Out);
+        var dtos = AgentAttendance.ToTerminalDtos(new AgentConfig
+        {
+            Terminals = [new TerminalConfig { Serial = "S1", Name = "A", Url = "192.0.2.1", Mode = TerminalMode.In }, new TerminalConfig { Name = "B", Url = "192.0.2.2" }],
+        });
+        dtos.Should().ContainSingle().Which.Should().BeEquivalentTo(new Oylik.Contracts.V2.TerminalConfigDto("S1", "A", Oylik.Contracts.V2.TerminalMode.In, true, null, null, "192.0.2.1"));
     }
 
     private static DateTimeOffset At(int hour, int minute, int second) => new(2026, 10, 9, hour, minute, second, TimeSpan.FromHours(5));
@@ -244,7 +232,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         var jpeg = new byte[] { 0xFF, 0xD8, 1, 2, 3 };
 
         var upload = Cmd(TerminalCommandType.UploadFace, Olim, Convert.ToBase64String(jpeg));
-        var delete = Cmd(TerminalCommandType.DeleteUser, Sanjar);
+        var delete = Cmd(TerminalCommandType.DeleteUser, Olim);
         var mode = Cmd(TerminalCommandType.SetMode, null, Convert.ToBase64String(Encoding.UTF8.GetBytes("true")));
         var unknown = Cmd(TerminalCommandType.CaptureFace, Guid.NewGuid());
         _server.Pending.AddRange([upload, delete, mode, unknown]);
@@ -253,9 +241,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         var tick = await bridge.TickAsync();
         tick.CommandsRun.Should().Be(4);
         _server.Results[upload.Id].Error.Should().BeNull();
-        _terminal.Faces["1"].Should().Equal(jpeg);
         _server.Results[delete.Id].Error.Should().BeNull();
-        _terminal.Users.Should().NotContainKey("2");
+        _terminal.Users.Should().NotContainKey("1", "o'chirildi");
         _server.Results[mode.Id].Error.Should().BeNull();
         _terminal.AttendanceMode.Should().Be("manual");
         _store.Config.ActiveTerminal!.Mode.Should().Be(TerminalMode.Button, "rejim agent.json ga yozildi");
@@ -274,12 +261,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _server.Results[capture.Id].Result.Should().Be(Convert.ToBase64String(_terminal.CaptureJpeg), "olingan JPEG serverga");
         _terminal.Faces["1"].Should().Equal(_terminal.CaptureJpeg, "olingan yuz terminalga ham yozildi");
 
-        // O'chirilgan xodim o'zgarmaguncha qayta yozilmaydi.
-        _clock.Now += TimeSpan.FromSeconds(10);
-        (await bridge.TickAsync()).EmployeesWritten.Should().Be(0);
-        _terminal.Users.Should().NotContainKey("2");
-
-        // PushAll: hamma qayta yoziladi, serverdagi yuzlar ham.
+        // PushAll: faol xodimlar qayta yoziladi, serverdagi yuzlar ham.
         _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String(jpeg), _clock.Now);
         _terminal.Faces.Clear();
         var pushAll = Cmd(TerminalCommandType.PushAll, null);
@@ -287,26 +269,26 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _clock.Now += TimeSpan.FromSeconds(5);
         (await bridge.TickAsync()).CommandsRun.Should().Be(1);
         _server.Results[pushAll.Id].Error.Should().BeNull();
-        _terminal.Users.Should().ContainKeys("1", "2");
+        _server.Results[pushAll.Id].Result.Should().Be("1/1", "faol 1 xodim, 1 yuz");
+        _terminal.Users.Should().ContainKey("1").And.NotContainKey("2");
         _terminal.Faces["1"].Should().Equal(jpeg);
 
-        // WipeUsers: terminal tozalanadi, keyingi tick faol xodimlarni serverdagi yuzlari bilan qayta yozadi (terminal — serverning ko'zgusi).
+        // WipeUsers: terminal tozalanadi, keyingi tick faol xodimlarni serverdagi yuzlari bilan qayta yozadi.
         var wipe = Cmd(TerminalCommandType.WipeUsers, null);
         _server.Pending.Add(wipe);
         _clock.Now += TimeSpan.FromSeconds(5);
         tick = await bridge.TickAsync();
         _server.Results[wipe.Id].Error.Should().BeNull();
-        tick.EmployeesWritten.Should().Be(2, "shu tick'da qayta yoziladi");
-        _terminal.Users.Should().ContainKeys("1", "2");
-        _terminal.Faces.Should().HaveCount(1).And.ContainKey("1", "serverdagi yuz qaytarildi; nofaol 2 da yuz yo'q");
+        tick.EmployeesWritten.Should().Be(1, "shu tick'da qayta yoziladi");
+        _terminal.Users.Should().ContainKey("1");
         _terminal.Faces["1"].Should().Equal(jpeg);
 
-        // Yangi terminal (imzolar tozalangan): birinchi yozuvda serverdagi yangi yuz versiyasi ketadi.
+        // Belgilar tozalansa (yangi qurilma): birinchi yozuvda serverdagi yangi yuz versiyasi ketadi.
         var newer = new byte[] { 0xFF, 0xD8, 7 };
         _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String(newer), _clock.Now.AddMinutes(1));
-        await _store.ResetTerminalWritesAsync();
+        await _store.ResetTerminalMarksAsync(FakeTerminal.Serial);
         _clock.Now += TimeSpan.FromSeconds(10);
-        (await bridge.TickAsync()).EmployeesWritten.Should().Be(2);
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1);
         _terminal.Faces["1"].Should().Equal(newer);
     }
 
@@ -327,14 +309,17 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _server.Results[cmd.Id].Error.Should().StartWith("Terminal ulanmagan");
         _server.Results.Should().NotContainKey(other.Id, "boshqa agentning buyrug'i");
         bridge.Status.Health.Should().Be(AgentHealth.Error);
+        _server.TerminalStatuses[FakeTerminal.Serial].Online.Should().BeFalse("v2 holat ham oflayn");
     }
 
-    // ---------- Holat hisoboti ----------
+    // ---------- Holat hisoboti: v2 (hammasi) + v1 (birinchisi) ----------
 
     [Fact]
     public async Task Status_is_reported_on_change_and_every_interval()
     {
-        using var bridge = Bridge();
+        _terminal.ClockOffset = TimeSpan.FromMinutes(5); // terminal soati 5 daqiqa oldinda
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
         _terminal.Users["5"] = ("Qadimgi", true);
         _terminal.FacedUsers.Add("5");
         var tick = await bridge.TickAsync();
@@ -344,13 +329,25 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         st.Serial.Should().Be(FakeTerminal.Serial);
         st.Model.Should().Be("DS-TEST");
         st.FacedTabels.Should().Equal(5);
-        st.UserCount.Should().Be(3, "terminalda 5 + yozilgan 1, 2");
+        st.UserCount.Should().Be(2, "terminalda 5 + yozilgan faol 1");
         st.AgentName.Should().NotBeNullOrEmpty();
         st.RequireConfirm.Should().BeFalse("terminal avto rejimda (disable)");
         _store.State.LastStatusReportAt.Should().Be(_clock.GetUtcNow());
+        // v2: ro'yxat + holat (DeviceId agentdan, soat farqi)
+        _server.Terminals[FakeTerminal.Serial].Should().BeEquivalentTo(new Oylik.Contracts.V2.TerminalConfigDto(FakeTerminal.Serial, "Terminal 1", Oylik.Contracts.V2.TerminalMode.Auto, true, "DS-TEST", "V1", "192.0.2.10"));
+        var v2 = _server.TerminalStatuses[FakeTerminal.Serial];
+        v2.Online.Should().BeTrue();
+        v2.DeviceId.Should().Be(AgentAttendance.DeviceId(FakeTerminal.Serial));
+        v2.UsersCount.Should().Be(2);
+        v2.FacesCount.Should().Be(1);
+        v2.ClockDriftSec.Should().Be(300);
+        log.Should().ContainSingle(l => l.Contains("soati farqi") && l.Contains("+300 s"));
+        bridge.Status.Terminals.Should().ContainSingle().Which.ClockDriftSec.Should().Be(300);
 
         _clock.Now += TimeSpan.FromSeconds(10);
         (await bridge.TickAsync()).StatusReported.Should().BeFalse("oraliq o'tmadi, o'zgarish yo'q");
+        _server.TerminalPuts.Should().Be(1, "ro'yxat terminal ulangach (model/proshivka bilan) bir marta yuboriladi, keyin o'zgarmasa — yo'q");
+        log.Should().ContainSingle(l => l.Contains("soati farqi"), "har tick'da takrorlanmaydi");
 
         _terminal.Online = false;
         _clock.Now += TimeSpan.FromSeconds(10);
@@ -358,35 +355,38 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _server.Statuses[^1].Online.Should().BeFalse();
         _server.Statuses[^1].Error.Should().NotBeNullOrEmpty();
         _server.Statuses[^1].RequireConfirm.Should().BeNull("oflayn — rejim noma'lum");
+        _server.TerminalStatuses[FakeTerminal.Serial].Online.Should().BeFalse();
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().NotBeNullOrEmpty();
 
         _clock.Now += bridge.Options.StatusInterval;
         (await bridge.TickAsync()).StatusReported.Should().BeTrue("oraliq o'tdi");
         _server.Statuses.Should().HaveCount(3);
+        _server.TerminalPuts.Should().Be(1);
     }
 
     // ---------- Import: terminal → server ----------
 
     [Fact]
-    public async Task Unknown_terminal_users_are_created_on_server_and_their_events_map()
+    public async Task Unknown_terminal_users_are_created_on_server_and_their_taps_are_accepted()
     {
         using var bridge = Bridge();
         _terminal.Users["7"] = ("Нодир", true);
         _terminal.Users["A1"] = ("Noto'g'ri", true);
         var tick = await bridge.TickAsync();
-        tick.Import.Should().Be(new AgentImportSummary(1, 2, 1), "7 — yangi, 1/2 — shu tick'da yozilgan (bor), A1 — o'tkazildi");
+        tick.Import.Should().Be(new AgentImportSummary(1, 1, 1), "7 — yangi, 1 — shu tick'da yozilgan (bor), A1 — o'tkazildi");
         var created = _server.Employees.Single(e => e.TabelNo == "7");
         created.FullName.Should().Be("Нодир");
-        (await _store.GetEmployeesAsync()).Should().Contain(e => e.TabelNo == 7 && e.WrittenSignature != null, "terminalda bor — qayta yozilmaydi");
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[created.Id].WrittenSignature.Should().NotBeNull("terminalda bor — qayta yozilmaydi");
 
         _terminal.Events.Add((1, "7", _clock.Now.AddMinutes(-5), null));
         _clock.Now += TimeSpan.FromSeconds(10);
         tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(1);
-        _server.Events.Single().EmployeeId.Should().Be(created.Id);
+        tick.EventsSent.Should().Be(1);
+        _server.Taps.Single().EmployeeNo.Should().Be("7");
 
-        // Server rad etgan (band tabel) — log, lekin tick davom etadi.
         _clock.Now += bridge.Options.StatusInterval;
-        (await bridge.TickAsync()).Import.Should().Be(new AgentImportSummary(0, 3, 1));
+        (await bridge.TickAsync()).Import.Should().Be(new AgentImportSummary(0, 2, 1));
     }
 
     // ---------- Tiklash: dastlabki import (kursor 0) ----------
@@ -409,13 +409,10 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsAdded.Should().Be(5, "30 kunlik tarix, noma'lum tabel voqeasi ham (import o'tgan)");
         tick.EventsSent.Should().Be(5);
         _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(AgentState.DefaultInitialLookBackDays));
-        _store.State.InitialLookBackDays.Should().Be(30, "standart");
         (await Cursor()).Should().Be(5);
-        log.Should().Contain("Terminaldan dastlabki import: 5 voqea (30 kun)");
-        var nodir = _server.Employees.Single(e => e.TabelNo == "7").Id;
-        _server.Events.Select(e => (e.EmployeeId, e.Type)).Should().Equal(
-            (Olim, AttendanceType.In), (Olim, AttendanceType.Out), (nodir, AttendanceType.In), (Olim, AttendanceType.In), (Olim, AttendanceType.Out));
-        (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty();
+        log.Should().Contain("Terminaldan dastlabki import (Terminal 1): 5 tanish (30 kun)");
+        _server.Taps.Select(t => t.EmployeeNo).Should().Equal("1", "1", "7", "1", "1");
+        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty();
 
         // Ikkinchi poll — oddiy oynada (2 kun), takror yo'q.
         _clock.Now += TimeSpan.FromSeconds(10);
@@ -423,7 +420,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsAdded.Should().Be(0);
         tick.EventsSent.Should().Be(0);
         _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsLookBack);
-        _server.Events.Should().HaveCount(5);
+        _server.Taps.Should().HaveCount(5);
     }
 
     [Fact]
@@ -434,8 +431,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _clock.Now = At(18);
         _terminal.Events.Add((1, "1", At(8).AddDays(-2), null));
         _terminal.Events.Add((2, "1", At(9), null));
-        // Serverda 1-voqea allaqachon bor (eski agent yetkazgan edi) — deterministik Id.
-        _server.Events.Add(new AttendanceEventDto(AgentAttendance.EventId(FakeTerminal.Serial, 1), Olim, AttendanceType.In, At(8).AddDays(-2), AgentAttendance.DeviceId(FakeTerminal.Serial)));
+        _server.SeenTaps.Add((FakeTerminal.Serial, 1, At(8).AddDays(-2).UtcTicks)); // serverda 1-tanish allaqachon bor (eski agent yetkazgan)
 
         _server.Down = true;
         var tick = await bridge.TickAsync();
@@ -453,10 +449,10 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(2);
         tick.EventsSent.Should().Be(2, "serverdagi Duplicate ham yetkazilgan deb belgilanadi");
-        (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty();
-        _server.Events.Should().HaveCount(2, "takror yozilmadi");
+        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty();
+        _server.Taps.Should().ContainSingle().Which.SerialNo.Should().Be(2, "takror yozilmadi");
         (await Cursor()).Should().Be(2);
-        log.Should().Contain("Terminaldan dastlabki import: 2 voqea (30 kun)");
+        log.Should().Contain("Terminaldan dastlabki import (Terminal 1): 2 tanish (30 kun)");
 
         // Terminalda voqea yo'q holatda ham dastlabki import bir marta: kursor 0 qolsa ham keyingi poll oddiy oynada.
         _clock.Now += TimeSpan.FromSeconds(10);
@@ -478,7 +474,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         var tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(1);
         _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(7), "faqat 7 kun");
-        log.Should().Contain("Terminaldan dastlabki import: 1 voqea (7 kun)");
+        log.Should().Contain("Terminaldan dastlabki import (Terminal 1): 1 tanish (7 kun)");
     }
 
     [Fact]
@@ -500,9 +496,9 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsSent.Should().Be(0);
         (await Cursor()).Should().Be(3, "kursor terminalning joriy oxirgi SerialNo'siga qo'yildi");
         _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - bridge.Options.EventsLookBack, "oddiy oyna — 30 kun so'ralmaydi");
-        log.Should().Contain("Dastlabki import o'tkazib yuborildi: kursor 3");
-        log.Should().NotContain(l => l.StartsWith("Terminaldan dastlabki import:"));
-        _server.Events.Should().BeEmpty();
+        log.Should().Contain("Dastlabki import o'tkazib yuborildi (Terminal 1): kursor 3");
+        log.Should().NotContain(l => l.StartsWith("Terminaldan dastlabki import"));
+        _server.Taps.Should().BeEmpty();
 
         // Keyingi voqea — oddiy yo'lda yoziladi; eski 1–3 hech qachon olinmaydi.
         _terminal.Events.Add((4, "1", At(17, 30), null));
@@ -510,7 +506,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(1);
         tick.EventsSent.Should().Be(1);
-        _server.Events.Should().ContainSingle().Which.OccurredAt.Should().Be(At(17, 30));
+        _server.Taps.Should().ContainSingle().Which.OccurredAt.Should().Be(At(17, 30));
         (await Cursor()).Should().Be(4);
     }
 
@@ -533,7 +529,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.StatusReported.Should().BeTrue("holat hisoboti to'xtamaydi");
         tick.Import.Should().BeNull("terminaldan xodim importi kutadi");
         tick.FacesImported.Should().Be(0);
-        tick.EventsAdded.Should().Be(0, "voqealar ham kutadi — aks holda noma'lum tabel deb kursor bilan yo'qolardi");
+        tick.EventsAdded.Should().Be(0, "tanishlar ham kutadi — tasdiqlanmagan o'rnatmaga yuborilmasin");
         (await Cursor()).Should().Be(0);
         _terminal.EventQueriesFrom.Should().BeEmpty();
         _server.Employees.Should().BeEmpty("begona o'rnatmaga xodim yaratilmadi");
@@ -557,7 +553,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.EventsSent.Should().Be(1);
         (await Cursor()).Should().Be(1);
         _server.Employees.Should().ContainSingle().Which.TabelNo.Should().Be("7");
-        log.Should().Contain("Terminaldan dastlabki import: 1 voqea (30 kun)");
+        log.Should().Contain("Terminaldan dastlabki import (Terminal 1): 1 tanish (30 kun)");
     }
 
     [Fact]
@@ -597,11 +593,11 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         Convert.FromBase64String(_server.Faces[nodir].JpegBase64).Should().Equal(nodirJpeg);
         _server.FaceGets.Should().NotContain(Sanjar, "terminalda yuzi yo'q — so'ralmaydi");
         _terminal.Faces["1"].Should().Equal(olimJpeg, "terminaldagi yuz o'zgarmadi");
-        log.Should().Contain("Terminaldan serverga 2 yuz ko'chirildi");
-        var employees = await _store.GetEmployeesAsync();
-        employees.Single(e => e.Id == Olim).FaceWrittenAt.Should().Be(_clock.Now, "server bergan UpdatedAt");
-        employees.Single(e => e.Id == Olim).NeedsFaceWrite.Should().BeFalse();
-        employees.Single(e => e.Id == Sanjar).FaceWrittenAt.Should().BeNull();
+        log.Should().Contain("Terminaldan serverga 2 yuz ko'chirildi (Terminal 1)");
+        var marks = await _store.GetTerminalMarksAsync(FakeTerminal.Serial);
+        marks[Olim].FaceWrittenAt.Should().Be(_clock.Now, "server bergan UpdatedAt");
+        (await _store.GetEmployeesAsync()).Single(e => e.Id == Olim).FaceWrittenAt.Should().Be(_clock.Now, "keshda ham — boshqa terminallar uchun");
+        marks.Should().NotContainKey(Sanjar);
 
         // Keyingi holat oralig'i — har xodim bir marta: qayta so'ralmaydi, qayta yozilmaydi.
         _clock.Now += bridge.Options.StatusInterval;
@@ -626,7 +622,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.FacesImported.Should().Be(0);
         _server.FacePuts.Should().BeEmpty();
         _terminal.Faces["1"].Should().Equal(terminalJpeg, "terminalda allaqachon bor — qayta yuklanmadi");
-        (await _store.GetEmployeesAsync()).Single(e => e.Id == Olim).FaceWrittenAt.Should().Be(_clock.Now.AddDays(-1));
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[Olim].FaceWrittenAt.Should().Be(_clock.Now.AddDays(-1));
 
         // Desktop serverdagi yuzni yangiladi (UploadFace buyrug'i) → odatdagidek terminalga ketadi.
         _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String(newerJpeg), _clock.Now.AddMinutes(1));
@@ -636,6 +632,139 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         (await bridge.TickAsync()).CommandsRun.Should().Be(1);
         _server.Results[upload.Id].Error.Should().BeNull();
         _terminal.Faces["1"].Should().Equal(newerJpeg);
+    }
+
+    // ---------- Bosqich 8 §2–3: bir nechta terminal ----------
+
+    private FakeTerminal AddTerminal(string url, string serial, string name, TerminalMode mode)
+    {
+        var fake = new FakeTerminal { SerialNo = serial, Now = () => _clock.Now };
+        _terminals[HikTerminalClient.NormalizeUrl(url)] = fake;
+        _store.Secrets.SetTerminalPassword(TerminalConfig.KeyOf("", url), "pass");
+        _store.SaveConfigAsync(c => c.WithTerminal(new TerminalConfig { Name = name, Url = url, Mode = mode })).GetAwaiter().GetResult();
+        return fake;
+    }
+
+    [Fact]
+    public async Task All_enabled_terminals_work_in_parallel_with_own_cursors_marks_and_modes()
+    {
+        var log = new List<string>();
+        var jpeg = new byte[] { 0xFF, 0xD8, 4, 2 };
+        _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String(jpeg), _clock.Now.AddDays(-1));
+        var entrance = AddTerminal("192.0.2.11", "SERIAL-IN", "Kirish", TerminalMode.In);
+        var exit = AddTerminal("192.0.2.12", "SERIAL-OUT", "Chiqish", TerminalMode.Out);
+        using var bridge = Bridge(log: log);
+        _clock.Now = At(18);
+        _terminal.Events.Add((1, "1", At(8, 0), null));
+        entrance.Events.Add((1, "1", At(8, 0, 30), null)); // boshqa terminalda 30 s keyin — takror qarori SERVERDA (agent yuboradi)
+        exit.Events.Add((1, "1", At(17, 0), null));
+
+        var tick = await bridge.TickAsync();
+        tick.TerminalsTotal.Should().Be(3);
+        tick.TerminalsConnected.Should().Be(3);
+        tick.TerminalConnected.Should().BeTrue("hammasi ulangan");
+        tick.EmployeesWritten.Should().Be(3, "faol xodim har terminalga");
+        foreach (var t in new[] { _terminal, entrance, exit })
+        {
+            t.Users.Should().ContainKey("1").And.NotContainKey("2");
+            t.Faces["1"].Should().Equal(jpeg, "yuz har terminalga");
+        }
+        tick.EventsAdded.Should().Be(3);
+        tick.EventsSent.Should().Be(3, "ikki terminaldagi 30 s ichidagi tanishlar ham yuboriladi — takror qarori serverda");
+        _server.Taps.Select(t => t.TerminalSerial).Should().BeEquivalentTo([FakeTerminal.Serial, "SERIAL-IN", "SERIAL-OUT"]);
+        (await _store.GetCursorAsync("SERIAL-IN")).Should().Be(1);
+        (await _store.GetCursorAsync("SERIAL-OUT")).Should().Be(1);
+        _store.Config.Terminals.Select(t => t.Serial).Should().Equal(FakeTerminal.Serial, "SERIAL-IN", "SERIAL-OUT");
+        _server.Terminals.Should().HaveCount(3);
+        _server.Terminals["SERIAL-IN"].Mode.Should().Be(Oylik.Contracts.V2.TerminalMode.In);
+        _server.Terminals["SERIAL-OUT"].Mode.Should().Be(Oylik.Contracts.V2.TerminalMode.Out);
+        _server.TerminalStatuses.Should().HaveCount(3);
+        _server.TerminalStatuses["SERIAL-IN"].DeviceId.Should().Be(AgentAttendance.DeviceId("SERIAL-IN"));
+        bridge.Status.Terminals.Select(t => (t.Name, t.Online)).Should().Equal(("Terminal 1", true), ("Kirish", true), ("Chiqish", true));
+        entrance.AttendanceMode.Should().Be("disable", "in rejimi — tugmasiz");
+
+        // Bitta terminal o'chib qoldi — qolganlari ishlayveradi; holatda aynan u oflayn.
+        exit.Online = false;
+        _terminal.Events.Add((2, "1", At(18, 5), null));
+        _clock.Now += TimeSpan.FromSeconds(10);
+        tick = await bridge.TickAsync();
+        tick.TerminalsConnected.Should().Be(2);
+        tick.TerminalConnected.Should().BeFalse();
+        tick.TerminalError.Should().Contain("Chiqish");
+        tick.EventsAdded.Should().Be(1);
+        tick.EventsSent.Should().Be(1);
+        _server.TerminalStatuses["SERIAL-OUT"].Online.Should().BeFalse();
+        _server.TerminalStatuses["SERIAL-IN"].Online.Should().BeTrue();
+        bridge.Status.Health.Should().Be(AgentHealth.Error);
+
+        // Yangi xodim → hamma onlayn terminalga; oflaynga u qaytgach.
+        _server.Employees.Add(new EmployeeDto(Guid.NewGuid(), "Нодир", null, true, _clock.Now, null, "3"));
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(2);
+        exit.Users.Should().NotContainKey("3");
+        exit.Online = true;
+        _clock.Now += TimeSpan.FromSeconds(10);
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1, "qaytgan terminalga yetib bormagan xodim");
+        exit.Users.Should().ContainKey("3");
+    }
+
+    [Fact]
+    public async Task New_terminal_added_to_agent_json_gets_everything_written_without_touching_others()
+    {
+        var jpeg = new byte[] { 0xFF, 0xD8, 4, 2 };
+        _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String(jpeg), _clock.Now.AddDays(-1));
+        using var bridge = Bridge();
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1);
+        _clock.Now += TimeSpan.FromSeconds(10);
+
+        var garage = AddTerminal("192.0.2.13", "SERIAL-G", "Garaj", TerminalMode.Button); // odam agent.json ga qo'shdi (Saved → StateChanged)
+        var tick = await bridge.TickAsync();
+        tick.EmployeesWritten.Should().Be(1, "faqat yangi terminalga");
+        garage.Users["1"].Should().Be(("Олим ака", true));
+        garage.Faces["1"].Should().Equal(jpeg);
+        garage.AttendanceMode.Should().Be("manual", "button rejimi — tugmalar");
+        _terminal.Users.Should().HaveCount(1, "eski terminalga tegilmadi");
+        (await _store.GetTerminalMarksAsync("SERIAL-G"))[Olim].FaceWrittenAt.Should().NotBeNull();
+        _server.Terminals.Should().HaveCount(2);
+
+        // Terminal ro'yxatdan o'chirildi → PUT'da yo'q, holat yuborilmaydi.
+        await _store.SaveConfigAsync(c => c.WithoutTerminal("SERIAL-G"));
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await bridge.TickAsync();
+        _server.Terminals.Should().HaveCount(1);
+        _server.TerminalStatuses.Should().NotContainKey("SERIAL-G");
+    }
+
+    [Fact]
+    public async Task Terminal_history_reset_bumps_epoch_and_restarts_cursor()
+    {
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        _clock.Now = At(18);
+        _terminal.Events.Add((1, "1", At(8), null));
+        _terminal.Events.Add((2, "1", At(9), null));
+        _terminal.Events.Add((3, "1", At(10), null));
+        (await bridge.TickAsync()).EventsAdded.Should().Be(3);
+        (await Cursor()).Should().Be(3);
+
+        // Terminal tarixi tozalandi (sbros): SerialNo 1 dan qaytadan, vaqt yangi.
+        _terminal.Events.Clear();
+        _terminal.Events.Add((1, "1", At(18, 30), null));
+        _clock.Now = At(18, 40);
+        var tick = await bridge.TickAsync();
+        tick.EventsAdded.Should().Be(1, "yangi davr voqeasi");
+        tick.EventsSent.Should().Be(1, "kalitda OccurredAt bor — eski 1 bilan to'qnashmaydi");
+        var cursor = await _store.GetCursorRowAsync(FakeTerminal.Serial);
+        cursor!.Epoch.Should().Be(1);
+        cursor.LastSerialNo.Should().Be(1);
+        log.Should().ContainSingle(l => l.Contains("Terminal tarixi tozalangan") && l.Contains("epoch 1"));
+        _server.Taps.Should().HaveCount(4);
+
+        // Voqea yo'q holatda (bo'sh ro'yxat) sbros deb hisoblanmaydi.
+        _terminal.Events.Clear();
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await bridge.TickAsync();
+        (await _store.GetCursorRowAsync(FakeTerminal.Serial))!.Epoch.Should().Be(1);
     }
 
     // ---------- Bosqich 8 §6: oynadan lokal buyruqlar (baza navbati) ----------
@@ -1012,6 +1141,10 @@ public sealed class AgentBridgeTests : IAsyncLifetime
     {
         public const string Serial = "BRIDGESERIAL1";
 
+        public string SerialNo { get; set; } = Serial;
+        /// <summary>Terminal soati = agent soati + shu farq (/ISAPI/System/time).</summary>
+        public TimeSpan ClockOffset { get; set; }
+        public Func<DateTimeOffset>? Now { get; set; }
         public bool Online { get; set; } = true;
         public Dictionary<string, (string Name, bool Enabled)> Users { get; } = [];
         public HashSet<string> FacedUsers { get; } = [];
@@ -1029,7 +1162,9 @@ public sealed class AgentBridgeTests : IAsyncLifetime
             var path = request.RequestUri!.AbsolutePath;
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             if (path.EndsWith("/ISAPI/System/deviceInfo", StringComparison.Ordinal))
-                return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{Serial}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
+                return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{SerialNo}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
+            if (path.EndsWith("/ISAPI/System/time", StringComparison.Ordinal))
+                return Text($"<Time><timeMode>manual</timeMode><localTime>{((Now?.Invoke() ?? DateTimeOffset.UtcNow) + ClockOffset).ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)}</localTime></Time>", "application/xml");
             if (path.EndsWith("/ISAPI/AccessControl/AcsEvent", StringComparison.Ordinal))
             {
                 using (var q = JsonDocument.Parse(body))

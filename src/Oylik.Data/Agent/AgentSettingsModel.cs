@@ -343,8 +343,8 @@ public sealed class AgentSettingsModel(
             {
                 // Avval kesh (StateChanged'dan oldin — sikl uyg'onganda kesh allaqachon toza); terminal kursorlari tegilmaydi.
                 var removed = await store.ClearEmployeesAsync(ct);
-                var discarded = await store.DiscardUnsentEventsAsync(ct); // eski xodim Id'li voqealar yangi serverga ketmasin (400 → outbox tiqilib qolardi)
-                _log($"Boshqa o'rnatmaga ulanish: xodim keshi tozalandi ({removed} xodim, yozuv/yuz belgilari bilan), {discarded} jo'natilmagan voqea tashlandi; terminal kursori saqlandi");
+                var discarded = await store.DiscardUnsentEventsAsync(ct) + await store.DiscardUnsentTapsAsync(ct); // eski o'rnatma tabellari yangi o'rnatmada boshqa odam bo'lishi mumkin
+                _log($"Boshqa o'rnatmaga ulanish: xodim keshi tozalandi ({removed} xodim, yozuv/yuz belgilari bilan), {discarded} jo'natilmagan tanish tashlandi; terminal kursori saqlandi");
             }
             store.Secrets.SetServerApiKey(res.ApiKey);
             await store.SaveConfigAsync(c => c.WithServer(local, global), ct);

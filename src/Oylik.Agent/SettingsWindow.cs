@@ -87,6 +87,9 @@ public sealed class SettingsWindow : Window
     // Terminal amallari
     private readonly ComboBox _employee = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private IReadOnlyList<AgentEmployee> _employees = [];
+    /// <summary>Bosqich 8: buyruq qaysi terminalga (yoqilganlar ro'yxati; bittasi bo'lsa tanlovsiz).</summary>
+    private readonly ComboBox _actionTerminal = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private IReadOnlyList<TerminalConfig> _actionTerminals = [];
     private readonly TextBlock _actionsTerminal = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button _capture = new();
     private readonly Button _pushAll = new();
@@ -420,7 +423,7 @@ public sealed class SettingsWindow : Window
             H1(AgentStrings.AgentNavActions),
             Muted(AgentStrings.AgentActionsHint),
             _actionsTerminal,
-            Card(Field(AgentStrings.AgentActionEmployee, _employee), _capture, Muted(AgentStrings.AgentActionCaptureHint), _captured),
+            Card(Field(AgentStrings.AgentTabTerminal, _actionTerminal), Field(AgentStrings.AgentActionEmployee, _employee), _capture, Muted(AgentStrings.AgentActionCaptureHint), _captured),
             Card(_pushAll, Muted(AgentStrings.AgentActionPushAllHint)),
             Card(_wipe, Muted(AgentStrings.AgentActionWipeHint)),
             Card(new TextBlock { Text = AgentStrings.AgentJournalCommands, FontWeight = FontWeight.SemiBold }, _recentCommands));
@@ -585,9 +588,14 @@ public sealed class SettingsWindow : Window
             for (var i = 0; i < _languages.Length; i++)
                 _languages[i].IsChecked = AgentLanguages.All[i] == current;
             RenderTerminals(s);
-            var active = s.TerminalList.FirstOrDefault(t => t.Config.Enabled)?.Config;
-            _actionsTerminal.Text = active is null ? AgentStrings.AgentActionNoTerminal : $"{AgentStrings.AgentTabTerminal}: {active.Name} · {active.Url}";
-            _capture.IsEnabled = _pushAll.IsEnabled = _wipe.IsEnabled = active is not null;
+            _actionTerminals = s.TerminalList.Where(t => t.Config.Enabled).Select(t => t.Config).ToList();
+            _actionTerminal.ItemsSource = _actionTerminals.Select(t => $"{t.Name} · {t.Url}").ToList();
+            _actionTerminal.SelectedIndex = _actionTerminals.Count == 0 ? -1 : Math.Clamp(_actionTerminal.SelectedIndex, 0, _actionTerminals.Count - 1);
+            _actionTerminal.IsVisible = _actionTerminals.Count > 1;
+            _actionsTerminal.Text = _actionTerminals.Count == 0 ? AgentStrings.AgentActionNoTerminal
+                : _actionTerminals.Count == 1 ? $"{AgentStrings.AgentTabTerminal}: {_actionTerminals[0].Name} · {_actionTerminals[0].Url}" : "";
+            _actionsTerminal.IsVisible = _actionTerminals.Count <= 1;
+            _capture.IsEnabled = _pushAll.IsEnabled = _wipe.IsEnabled = _actionTerminals.Count > 0;
         }
         finally
         {
@@ -927,7 +935,8 @@ public sealed class SettingsWindow : Window
         SetBusy(true);
         try
         {
-            var id = await _model.EnqueueCommandAsync(type, employeeId, _closing.Token);
+            var key = _actionTerminal.SelectedIndex >= 0 && _actionTerminal.SelectedIndex < _actionTerminals.Count ? _actionTerminals[_actionTerminal.SelectedIndex].Key : null;
+            var id = await _model.EnqueueCommandAsync(type, employeeId, _closing.Token, key);
             _saved();
             var started = DateTimeOffset.UtcNow;
             AgentCommandLog? result = null;

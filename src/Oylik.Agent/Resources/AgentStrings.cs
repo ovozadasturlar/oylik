@@ -204,10 +204,12 @@ public static class AgentStrings
     public static string ServerUnreachable(string error) => F($"Serverga ulanib bo'lmadi: {error}", $"Серверга уланиб бўлмади: {error}", $"Не удалось подключиться к серверу: {error}");
     public static string TerminalTestOk(string model, string fw) => F($"Ulandi: {model} (proshivka {fw}).", $"Уланди: {model} (прошивка {fw}).", $"Подключено: {model} (прошивка {fw}).");
     public static string AgentActionFailed(string error) => F($"Bajarilmadi: {error}", $"Бажарилмади: {error}", $"Не выполнено: {error}");
+    public static string AgentTerminalsLine(int online, int total) => F($"Terminallar: {online}/{total} ulangan", $"Терминаллар: {online}/{total} уланган", $"Терминалы: подключено {online}/{total}");
 
     // ---- tarkibli ----
     public static string AgentTerminalLine(AgentStatus s) =>
         !s.TerminalEnabled ? AgentTerminalOff
+        : s.TerminalsTotal > 1 ? AgentTerminalsLine(s.TerminalsOnline, s.TerminalsTotal)
         : s.TerminalConnected && s.LastPollAt is { } at ? AgentTerminalConnected(at)
         : s.LastPollAt is { } last ? AgentTerminalLost(last)
         : AgentTerminalNotFound;

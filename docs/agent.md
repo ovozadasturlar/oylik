@@ -159,9 +159,20 @@ ko'rsatadi; `docs/agent.schema.json` bilan bir xil, agent o'zi yozib qo'yadi) va
   **oxirgi to'g'ri sozlama** bilan ishlaydi; log va trayda qator bilan: `agent.json 12-qator: rejim noma'lum "kirish" (button | auto | in | out)`.
 - **Qayta ishga tushirmasdan.** Fayl kuzatiladi (1 s debounce) — saqlangach sikl darhol yangi sozlama bilan tick qiladi. Agent o'zi
   yozganda (seriya aniqlandi, terminal yangi IP'da topildi, desktopdan rejim buyrug'i) atomar yozadi (tmp → rename).
-- **Hozircha bitta terminal.** Agent ro'yxatdagi **birinchi yoqilgan** terminal bilan ishlaydi; qolgan yoqilganlari holatda
-  «kutilmoqda» (ko'p terminal oqimi — serverdagi xom tanish/qaror tayyor bo'lgach). `in`/`out` rejimi agentda qo'llanadi (har tanish
-  Keldi/Ketdi), `button` — terminal tugmasi, `auto` — almashinuv.
+- **Barcha yoqilgan terminallar parallel** (Bosqich 8 §2–3, API v2 §6). Har tick: xodimlar pull → buyruqlar → har terminal (o'z
+  ulanishi, paroli, kursori, yozuv/yuz belgilari `TerminalEmployees`): seriya aniqlash, IP qidiruv, **soat farqi** (`/ISAPI/System/time`,
+  ±2 daqiqadan oshsa log va holatda `clockDriftSec`), agent.json rejimi terminal ekraniga (`button` → Kelish/Ketish tugmalari,
+  `auto`/`in`/`out` → tugmasiz), xodimlar/yuzlar (yangi terminalga hammasi; nofaol xodim hammasidan o'chadi), terminal foydalanuvchilari
+  importi va yuz importi (birinchi topilgan terminaldan serverga), voqealar → **xom tanishlar** (`Taps` outbox: seriya, SerialNo, vaqt,
+  tabel, tugma holati). So'ng serverga: `PUT /api/v2/terminals` (ro'yxat o'zgarganda; faqat seriyasi ma'lumlar) → `POST
+  /api/v2/terminals/status` (har terminal, DeviceId = `hik-terminal:{seriya}` — agentdan) → `POST /api/v2/terminal/taps`.
+  **Keldi/Ketdi qarorini agent chiqarmaydi** — server rejim bo'yicha (A4/A10 manbalar orasida ham). Javob: Accepted/Duplicate/Skipped —
+  yetkazildi; **Unknown** (tabel serverda yo'q) — outbox'da qoladi, xodim importidan keyin qayta yuboriladi (30 kundan keyin tashlanadi).
+  v1 `PUT /api/terminal/status` o'tish davrida birinchi terminal uchun qoladi (eski desktop paneli, AgentId).
+- **Terminal sbros** (tarixi tozalanib SerialNo qaytadan boshlansa): agent oxirgi SerialNo kursordan kichik ekanini ko'rib `Epoch++`,
+  kursor 0 (log «Terminal tarixi tozalangan»); tanish kalitida vaqt bor — eski bilan to'qnashmaydi.
+- **Eski outbox.** v5 ga o'tishda jo'natilmagan voqealar tanishga aylanadi (tugma holati agent qaroridan); serverda o'tish davri takrori
+  (o'sha xodim/qurilma/vaqt) — Duplicate.
 - **Eski agent.db (v3) dan o'tish.** Birinchi ishga tushishda `agent.json` yo'q bo'lsa agent.db dagi sozlama (manzillar, kalit, bitta
   terminal, kursor) faylga ko'chiriladi: rejim `TerminalRequireConfirm` → `button`, aks holda `auto`; nom «Terminal 1»; kursor
   seriya bo'yicha; eski ustunlar tozalanadi (endi o'qilmaydi). Kalit/parol boshqa Windows hisobida shifrlangan bo'lsa ko'chmaydi —

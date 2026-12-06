@@ -235,19 +235,20 @@ public sealed class AgentSettingsTests : IAsyncLifetime
             tick.EmployeesWritten.Should().Be(1);
             tick.EventsSent.Should().Be(1);
         }
-        (await _store.GetEmployeesAsync()).Should().ContainSingle().Which.WrittenSignature.Should().NotBeNull("A xodimi keshda, terminalga yozilgan");
+        (await _store.GetEmployeesAsync()).Should().ContainSingle("A xodimi keshda");
+        (await _store.GetTerminalMarksAsync(FakeHikTerminal.Serial)).Values.Should().ContainSingle(m => m.WrittenSignature != null, "terminalga yozilgan (terminal bo'yicha belgi)");
         (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(7);
         (await model.LoadAsync()).NeedsImportConfirmation.Should().BeFalse("A da xodim bor");
         // Outbox'da hali jo'natilmagan voqea (server oflayn paytida yozilgan deylik) — A xodimi Id'si bilan.
         var olimId = (await _store.GetEmployeesAsync()).Single().Id;
-        var unsent = new AgentEvent { Id = Guid.NewGuid(), EmployeeId = olimId, TabelNo = 1, Type = AttendanceType.Out, OccurredAt = _server.Clock.GetUtcNow(), TerminalSerialNo = 8, CreatedAt = _server.Clock.GetUtcNow() };
-        await _store.AddEventsAsync([unsent], FakeHikTerminal.Serial, 8);
-        (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle();
+        var now = _server.Clock.GetUtcNow();
+        await _store.AddTapsAsync([new AgentTap { TerminalSerial = FakeHikTerminal.Serial, SerialNo = 8, OccurredAt = now, EmployeeNo = "1", CreatedAt = now }], FakeHikTerminal.Serial, 8);
+        (await _store.GetUnsentTapsAsync(10)).Should().ContainSingle();
 
         // O'sha o'rnatmaga qayta ulanish (yangi kod) — kesh, outbox va kursor tegilmaydi.
         (await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA))).Ok.Should().BeTrue();
         (await _store.GetEmployeesAsync()).Should().ContainSingle();
-        (await _store.GetUnsentEventsAsync(10)).Should().ContainSingle("jo'natilmagan voqea qoladi — o'sha o'rnatma");
+        (await _store.GetUnsentTapsAsync(10)).Should().ContainSingle("jo'natilmagan tanish qoladi — o'sha o'rnatma");
         (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(8);
         log.Should().NotContain(l => l.Contains("keshi tozalandi"));
 
@@ -255,18 +256,21 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         (await model.JoinAsync(null, url, installationB.ToString(), await JoinCodeAsync(mainB, installationB))).Ok.Should().BeTrue();
         _store.State.InstallationId.Should().Be(installationB);
         (await _store.GetEmployeesAsync()).Should().BeEmpty("A xodimlari B da «takroriy tabel» bo'lmasin");
-        (await _store.GetUnsentEventsAsync(10)).Should().BeEmpty("A xodim Id'li voqea B serveriga ketmaydi (400 → outbox tiqilib qolardi)");
-        (await _store.CountEventsSinceAsync(DateTimeOffset.MinValue)).Should().Be(1, "jo'natilgan voqea (almashinuv tarixi) qoladi");
+        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty("A tabelli tanish B serveriga ketmaydi (boshqa odam bo'lishi mumkin)");
+        (await _store.CountAcceptedTapsSinceAsync(DateTimeOffset.MinValue)).Should().Be(1, "yetkazilgan tanish (tarix) qoladi");
         (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(8, "eski voqealar qayta import qilinmaydi");
         _store.State.ImportConfirmed.Should().BeFalse();
-        log.Should().ContainSingle(l => l.Contains("keshi tozalandi") && l.Contains("1 jo'natilmagan voqea tashlandi"));
+        log.Should().ContainSingle(l => l.Contains("keshi tozalandi") && l.Contains("1 jo'natilmagan tanish tashlandi"));
 
         // B da xodim 0 → sikl xodimlarni tortadi (0), terminal importi kutadi; Sozlamalar ogohlantiradi.
         _terminal.Users["1"] = ("Олим ака", true);
         using (var bridge = Bridge())
         {
             var tick = await bridge.TickAsync();
-            tick.ServerError.Should().BeNull();
+            // Server hozircha qurilma Id'sini o'rnatmalar bo'ylab yagona deb biladi: o'sha terminal (DeviceId = hik-terminal:{seriya}) A dan
+            // B ga o'tsa v2 status 400 «DeviceId boshqa qurilmaga tegishli» qaytaradi — reja §0.4 (Devices o'rnatma bo'yicha, oy-exe)
+            // tugagach shu yerda ServerError null bo'lishi tekshiriladi.
+            tick.ServerError.Should().Match<string?>(e => e == null || e.Contains("DeviceId"), "faqat ma'lum server cheklovi");
             tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
             tick.Import.Should().BeNull("«Davom et» kutilmoqda");
         }

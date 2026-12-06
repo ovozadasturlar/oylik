@@ -623,7 +623,7 @@ public sealed class AgentStore : IDisposable
         }, ct);
 
     public Task RemoveCursorAsync(string key, CancellationToken ct = default) =>
-        RunAsync(db => db.Cursors.Where(c => c.Key == key).ExecuteDeleteAsync(ct), ct);
+        RunAsync(async db => { var n = await db.Cursors.Where(c => c.Key == key).ExecuteDeleteAsync(ct); db.ChangeTracker.Clear(); return n; }, ct);
 
     private static async Task UpsertCursorAsync(AgentDbContext db, string key, long lastSerialNo, bool force, CancellationToken ct)
     {
@@ -697,6 +697,7 @@ public sealed class AgentStore : IDisposable
         RunAsync(async db =>
         {
             await db.Employees.ExecuteUpdateAsync(s => s.SetProperty(e => e.WrittenSignature, (string?)null).SetProperty(e => e.FaceWrittenAt, (DateTimeOffset?)null), ct);
+            db.ChangeTracker.Clear();
         }, ct);
 
     /// <summary>
@@ -707,7 +708,9 @@ public sealed class AgentStore : IDisposable
         RunAsync(async db =>
         {
             await db.TerminalEmployees.ExecuteDeleteAsync(ct);
-            return await db.Employees.ExecuteDeleteAsync(ct);
+            var n = await db.Employees.ExecuteDeleteAsync(ct);
+            db.ChangeTracker.Clear(); // ExecuteDelete kuzatuvni yangilamaydi — eski nusxalar keyingi FindAsync'da aldamasin
+            return n;
         }, ct);
 
     // ---------- Bosqich 8 §3: har terminal uchun yozuv/yuz belgilari ----------
@@ -741,7 +744,7 @@ public sealed class AgentStore : IDisposable
 
     /// <summary>Terminal qayta yoziladi (PushAll / WipeUsers / qurilma almashdi): shu terminal belgilarining hammasi o'chadi.</summary>
     public Task ResetTerminalMarksAsync(string terminalKey, CancellationToken ct = default) =>
-        RunAsync(db => db.TerminalEmployees.Where(t => t.TerminalKey == terminalKey).ExecuteDeleteAsync(ct), ct);
+        RunAsync(async db => { var n = await db.TerminalEmployees.Where(t => t.TerminalKey == terminalKey).ExecuteDeleteAsync(ct); db.ChangeTracker.Clear(); return n; }, ct);
 
     /// <summary>Terminal ro'yxatdan o'chirildi — belgilari ham.</summary>
     public Task RemoveTerminalMarksAsync(string terminalKey, CancellationToken ct = default) => ResetTerminalMarksAsync(terminalKey, ct);
@@ -808,19 +811,23 @@ public sealed class AgentStore : IDisposable
     /// <summary>Yetkazilgan eski tanishlar tozalanadi; Unknown'lar <paramref name="unknownOlderThan"/> dan eski bo'lsa ham (xodim hech kelmadi).</summary>
     public Task<int> PruneTapsAsync(DateTimeOffset olderThan, DateTimeOffset unknownOlderThan, CancellationToken ct = default) =>
         RunAsync(async db =>
-            await db.Taps.Where(t => t.SentAt != null && t.OccurredAt < olderThan).ExecuteDeleteAsync(ct)
-            + await db.Taps.Where(t => t.SentAt == null && t.Outcome == TapOutcome.Unknown && t.OccurredAt < unknownOlderThan).ExecuteDeleteAsync(ct), ct);
+        {
+            var n = await db.Taps.Where(t => t.SentAt != null && t.OccurredAt < olderThan).ExecuteDeleteAsync(ct)
+                + await db.Taps.Where(t => t.SentAt == null && t.Outcome == TapOutcome.Unknown && t.OccurredAt < unknownOlderThan).ExecuteDeleteAsync(ct);
+            db.ChangeTracker.Clear();
+            return n;
+        }, ct);
 
     /// <summary>§0.1: boshqa o'rnatmaga ulanishda jo'natilmagan tanishlar ham tashlanadi (tabel — boshqa odam bo'lishi mumkin).</summary>
     public Task<int> DiscardUnsentTapsAsync(CancellationToken ct = default) =>
-        RunAsync(db => db.Taps.Where(t => t.SentAt == null).ExecuteDeleteAsync(ct), ct);
+        RunAsync(async db => { var n = await db.Taps.Where(t => t.SentAt == null).ExecuteDeleteAsync(ct); db.ChangeTracker.Clear(); return n; }, ct);
 
     /// <summary>
     /// Bosqich 8 §0.1: boshqa o'rnatmaga ulanganda outbox'dagi JO'NATILMAGAN voqealar (eski o'rnatma xodim Id'lari bilan — yangi
     /// serverda 400 «Noma'lum xodim» bo'lib navbatni tiqib qo'yardi) tashlanadi; jo'natilganlar (almashinuv tarixi) qoladi.
     /// </summary>
     public Task<int> DiscardUnsentEventsAsync(CancellationToken ct = default) =>
-        RunAsync(db => db.Events.Where(e => e.SentAt == null).ExecuteDeleteAsync(ct), ct);
+        RunAsync(async db => { var n = await db.Events.Where(e => e.SentAt == null).ExecuteDeleteAsync(ct); db.ChangeTracker.Clear(); return n; }, ct);
 
     // ---------- Voqealar ----------
 
@@ -856,6 +863,7 @@ public sealed class AgentStore : IDisposable
             if (set.Count == 0)
                 return;
             await db.Events.Where(e => set.Contains(e.Id)).ExecuteUpdateAsync(s => s.SetProperty(e => e.SentAt, at), ct);
+            db.ChangeTracker.Clear();
         }, ct);
 
     /// <summary>Shu vaqtdan keyingi voqealar soni (tray: «Bugun: N ta voqea»).</summary>
@@ -864,7 +872,7 @@ public sealed class AgentStore : IDisposable
 
     /// <summary>Jo'natilgan eski voqealarni tozalaydi (almashinuv uchun oxirgi kunlar yetadi).</summary>
     public Task PruneEventsAsync(DateTimeOffset olderThan, CancellationToken ct = default) =>
-        RunAsync(db => db.Events.Where(e => e.SentAt != null && e.OccurredAt < olderThan).ExecuteDeleteAsync(ct), ct);
+        RunAsync(async db => { var n = await db.Events.Where(e => e.SentAt != null && e.OccurredAt < olderThan).ExecuteDeleteAsync(ct); db.ChangeTracker.Clear(); return n; }, ct);
 
     // ---------- Buyruqlar ----------
 

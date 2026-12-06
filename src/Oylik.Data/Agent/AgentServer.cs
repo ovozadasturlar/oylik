@@ -21,10 +21,10 @@ public interface IAgentServer
     /// <summary>POST /api/attendance/events — outbox.</summary>
     Task<PostEventsResponse> PostEventsAsync(IReadOnlyList<AttendanceEventDto> events, CancellationToken ct);
 
-    /// <summary>GET /api/terminal/commands?pending=true (server olinganlarni Running qiladi — qayta bermaydi).</summary>
+    /// <summary>GET /api/v2/terminal/commands?pending=true (server olinganlarni Running qiladi — qayta bermaydi).</summary>
     Task<IReadOnlyList<TerminalCommandDto>> GetPendingCommandsAsync(CancellationToken ct);
 
-    /// <summary>POST /api/terminal/commands/{id}/result. Error null — Done.</summary>
+    /// <summary>POST /api/v2/terminal/commands/{id}/result. Error null — Done.</summary>
     Task PostCommandResultAsync(Guid id, TerminalCommandResultRequest result, CancellationToken ct);
 
     /// <summary>PUT /api/terminal/status — javobda server bergan <see cref="TerminalStatusDto.AgentId"/>.</summary>
@@ -77,11 +77,12 @@ public sealed class HttpAgentServer(ServerConnection connection) : IAgentServer
             DeviceId = d.DeviceId,
         })), ct);
 
+    // Buyruqlar — v2 yo'llari, v1 DTO turlari (api-v2.md §6)
     public async Task<IReadOnlyList<TerminalCommandDto>> GetPendingCommandsAsync(CancellationToken ct) =>
-        await connection.RunAsync(c => c.GetPendingCommandsAsync(ct), ct);
+        await connection.RunAsync(async c => (IReadOnlyList<TerminalCommandDto>)(await c.SendAsync<List<TerminalCommandDto>>(HttpMethod.Get, $"{ApiV2.Routes.TerminalCommands}?pending=true", null, ct) ?? []), ct);
 
     public Task PostCommandResultAsync(Guid id, TerminalCommandResultRequest result, CancellationToken ct) =>
-        connection.RunAsync(c => c.PostCommandResultAsync(id, result, ct), ct);
+        connection.RunAsync(c => c.SendAsync<TerminalCommandDto>(HttpMethod.Post, ApiV2.Routes.TerminalCommandResult(id), result, ct), ct);
 
     public Task<TerminalStatusDto> PutTerminalStatusAsync(TerminalStatusDto status, CancellationToken ct) =>
         connection.RunAsync(c => c.PutTerminalStatusAsync(status, ct), ct);

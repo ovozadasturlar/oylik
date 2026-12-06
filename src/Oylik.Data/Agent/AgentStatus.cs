@@ -20,6 +20,9 @@ public enum AgentHealth
 /// Bosqich 2: agentning joriy holati — o'zgarmas surat (boshqa oqimdan, masalan tray UI'dan, xavfsiz o'qiladi).
 /// Parol/kalit/ism yo'q: faqat vaqt, son va xato matni.
 /// </summary>
+/// <summary>Bitta terminal holati (nom — eshik, onlayn, xato, soat farqi, oxirgi so'rov).</summary>
+public sealed record TerminalLine(string Key, string Name, bool Online, string? Error, int? ClockDriftSec, DateTimeOffset? LastPollAt);
+
 public sealed record AgentStatus
 {
     public static readonly AgentStatus Initial = new();
@@ -45,8 +48,14 @@ public sealed record AgentStatus
     /// <summary>Bosqich 4: SignalR real-time kanal holati (Off — o'chiq yoki server sozlanmagan).</summary>
     public Oylik.Data.Sync.RealtimeState Realtime { get; init; }
 
-    /// <summary>Bosqich 8: ro'yxatda yoqilgan, lekin hali ishlatilmayotgan terminallar («kutilmoqda» — ko'p terminal oqimi Contracts'dan keyin).</summary>
+    /// <summary>Eskirgan (Bosqich 8 5.2 dan agent hamma yoqilgan terminal bilan ishlaydi) — doim 0.</summary>
     public int WaitingTerminals { get; init; }
+
+    /// <summary>Bosqich 8: har yoqilgan terminal holati (tray/oyna uchun).</summary>
+    public IReadOnlyList<TerminalLine> Terminals { get; init; } = [];
+
+    public int TerminalsOnline => Terminals.Count(t => t.Online);
+    public int TerminalsTotal => Terminals.Count;
 
     /// <summary>Bosqich 8: agent.json xatosi («agent.json 12-qator: …») — oxirgi to'g'ri sozlama bilan ishlanmoqda; null — fayl to'g'ri.</summary>
     public string? ConfigError { get; init; }
