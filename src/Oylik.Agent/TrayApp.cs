@@ -12,7 +12,7 @@ using Avalonia.Threading;
 using Microsoft.Extensions.Hosting;
 using Oylik.Data;
 using Oylik.Data.Agent;
-using Oylik.Desktop.Resources;
+using Oylik.Agent.Resources;
 using Serilog;
 
 namespace Oylik.Agent;
@@ -89,22 +89,22 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
 
     private void Update(AgentStatus status)
     {
-        Strings.SetLanguage(UiLanguages.Parse(status.Language));
+        AgentStrings.SetLanguage(AgentLanguages.Parse(status.Language));
         var lines = StatusLines(status, remote && !feed.ServiceReachable);
         if (_tray is not null)
         {
             _tray.Icon = IconFor(status.Health);
-            var tip = string.Join("\n", [Strings.AgentTrayTitle, .. lines]);
+            var tip = string.Join("\n", [AgentStrings.AgentTrayTitle, .. lines]);
             _tray.ToolTipText = tip.Length <= TooltipMax ? tip : tip[..(TooltipMax - 1)] + "…";
         }
         _terminalItem!.Header = lines.ElementAtOrDefault(0) ?? "";
         _eventsItem!.Header = lines.ElementAtOrDefault(1) ?? "";
         _serverItem!.Header = lines.ElementAtOrDefault(2) ?? "";
         _serverItem.IsVisible = lines.Count > 2;
-        _statusItem!.Header = Strings.AgentMenuStatus;
-        _settingsItem!.Header = Strings.AgentMenuSettings;
-        _logsItem!.Header = Strings.AgentMenuLogs;
-        _exitItem!.Header = remote ? Strings.AgentMenuExitTray : Strings.AgentMenuExit;
+        _statusItem!.Header = AgentStrings.AgentMenuStatus;
+        _settingsItem!.Header = AgentStrings.AgentMenuSettings;
+        _logsItem!.Header = AgentStrings.AgentMenuLogs;
+        _exitItem!.Header = remote ? AgentStrings.AgentMenuExitTray : AgentStrings.AgentMenuExit;
         _window?.Show(status, remote && !feed.ServiceReachable);
     }
 
@@ -112,11 +112,11 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
     internal static IReadOnlyList<string> StatusLines(AgentStatus s, bool serviceUnreachable = false)
     {
         var lines = s.UpdatedAt is null
-            ? new List<string> { Strings.AgentStarting }
-            : [Strings.AgentTerminalLine(s), Strings.AgentEventsToday(s.TodayEvents),
-               s.ServerConfigured ? $"{Strings.AgentServerLine(s)} · {Strings.AgentRealtimeLine(s)}" : Strings.AgentServerLine(s)];
+            ? new List<string> { AgentStrings.AgentStarting }
+            : [AgentStrings.AgentTerminalLine(s), AgentStrings.AgentEventsToday(s.TodayEvents),
+               s.ServerConfigured ? $"{AgentStrings.AgentServerLine(s)} · {AgentStrings.AgentRealtimeLine(s)}" : AgentStrings.AgentServerLine(s)];
         if (serviceUnreachable)
-            lines.Insert(0, Strings.AgentServiceUnreachable);
+            lines.Insert(0, AgentStrings.AgentServiceUnreachable);
         return lines;
     }
 
@@ -158,7 +158,7 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
         try
         {
             Directory.CreateDirectory(folder);
-            foreach (var language in new[] { UiLanguage.UzLatn, UiLanguage.UzCyrl, UiLanguage.Ru })
+            foreach (var language in new[] { AgentLanguage.UzLatn, AgentLanguage.UzCyrl, AgentLanguage.Ru })
             {
                 var window = new SettingsWindow(store, () => { }, language);
                 window.Show();
@@ -170,7 +170,7 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
                     var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
                     using var bitmap = new RenderTargetBitmap(size);
                     bitmap.Render(window);
-                    bitmap.Save(Path.Combine(folder, $"agent-settings-{(tab == 0 ? "server" : "terminal")}-{UiLanguages.Code(language)}.png"));
+                    bitmap.Save(Path.Combine(folder, $"agent-settings-{(tab == 0 ? "server" : "terminal")}-{AgentLanguages.Code(language)}.png"));
                 }
                 window.Close();
             }
@@ -244,7 +244,7 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
 
         public StatusWindow()
         {
-            Title = Strings.AgentTrayTitle;
+            Title = AgentStrings.AgentTrayTitle;
             Width = 340;
             SizeToContent = SizeToContent.Height;
             CanResize = false;
@@ -264,8 +264,8 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
 
         public void Show(AgentStatus status, bool serviceUnreachable = false)
         {
-            _title.Text = Strings.AgentTrayTitle;
-            _close.Content = Strings.AgentStatusClose;
+            _title.Text = AgentStrings.AgentTrayTitle;
+            _close.Content = AgentStrings.AgentStatusClose;
             _lines.Children.Clear();
             foreach (var line in StatusLines(status, serviceUnreachable))
                 _lines.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
@@ -273,7 +273,7 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
                 if (error is { Length: > 0 })
                     _lines.Children.Add(new TextBlock
                     {
-                        Text = Strings.AgentLastError(error.Length > 200 ? error[..200] + "…" : error),
+                        Text = AgentStrings.AgentLastError(error.Length > 200 ? error[..200] + "…" : error),
                         TextWrapping = TextWrapping.Wrap,
                         Opacity = 0.7,
                         FontSize = 12,

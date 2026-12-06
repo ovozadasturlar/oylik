@@ -8,8 +8,8 @@ using Avalonia.VisualTree;
 using Oylik.Data;
 using Oylik.Data.Agent;
 using AgentSettingsWindow = agent::Oylik.Agent.SettingsWindow;
-using AgentStrings = agent::Oylik.Desktop.Resources.Strings;
-using AgentUiLanguage = agent::Oylik.Desktop.Resources.UiLanguage;
+using AgentStrings = agent::Oylik.Agent.Resources.AgentStrings;
+using AgentUiLanguage = agent::Oylik.Agent.Resources.AgentLanguage;
 
 namespace Oylik.Desktop.Tests;
 

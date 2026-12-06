@@ -6,7 +6,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Oylik.Data;
 using Oylik.Data.Agent;
-using Oylik.Desktop.Resources;
+using Oylik.Agent.Resources;
 using Serilog;
 
 namespace Oylik.Agent;
@@ -28,7 +28,7 @@ public sealed class SettingsWindow : Window
 
     private readonly AgentSettingsModel _model;
     private readonly Action _saved;
-    private readonly UiLanguage? _language;
+    private readonly AgentLanguage? _language;
     private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // Umumiy: agent.json xatosi banneri va fayl yo'li
@@ -92,12 +92,12 @@ public sealed class SettingsWindow : Window
 
     /// <param name="language">Snapshot uchun: bazadagi til o'rniga shu til. null — bazadagi (desktop tanlagan) til.</param>
     /// <param name="model">Testlar uchun: soxta terminal bilan model; null — haqiqiy.</param>
-    public SettingsWindow(AgentStore store, Action saved, UiLanguage? language = null, AgentSettingsModel? model = null)
+    public SettingsWindow(AgentStore store, Action saved, AgentLanguage? language = null, AgentSettingsModel? model = null)
     {
         _saved = saved;
         _language = language;
         _model = model ?? new AgentSettingsModel(store, log: m => Log.Information("{Message}", m));
-        Title = Strings.AgentSettingsTitle;
+        Title = AgentStrings.AgentSettingsTitle;
         Width = 560;
         MinWidth = 420;
         SizeToContent = SizeToContent.Height;
@@ -116,7 +116,7 @@ public sealed class SettingsWindow : Window
         _close.Click += (_, _) => Close();
         Opened += async (_, _) => await GuardAsync(LoadAsync);
 
-        _loading.Text = Strings.AgentSettingsLoading;
+        _loading.Text = AgentStrings.AgentSettingsLoading;
         _body.Children.Add(_loading);
         _serverActions.Children.Add(_join);
         _serverActions.Children.Add(_saveUrls);
@@ -227,18 +227,18 @@ public sealed class SettingsWindow : Window
     private void BuildLayout()
     {
         _body.Children.Clear();
-        _join.Content = Strings.JoinButton;
-        _saveUrls.Content = Strings.SaveServerAddresses;
-        _continueImport.Content = Strings.AgentContinueImport;
-        _emptyWarning.Text = Strings.AgentNoEmployeesWarning;
-        _add.Content = Strings.AgentTerminalAdd;
-        _test.Content = Strings.TerminalTest;
-        _save.Content = Strings.TerminalSave;
-        _cancel.Content = Strings.AgentTerminalCancel;
-        _close.Content = Strings.AgentStatusClose;
-        _terminalsEmpty.Text = Strings.AgentTerminalsEmpty;
-        _terminalEnabled.Content = new TextBlock { Text = Strings.TerminalEnabledLabel, TextWrapping = TextWrapping.Wrap };
-        _terminalMode.ItemsSource = TerminalModes.All.Select(m => Strings.AgentTerminalModeName(TerminalModes.Code(m))).ToList();
+        _join.Content = AgentStrings.JoinButton;
+        _saveUrls.Content = AgentStrings.SaveServerAddresses;
+        _continueImport.Content = AgentStrings.AgentContinueImport;
+        _emptyWarning.Text = AgentStrings.AgentNoEmployeesWarning;
+        _add.Content = AgentStrings.AgentTerminalAdd;
+        _test.Content = AgentStrings.TerminalTest;
+        _save.Content = AgentStrings.TerminalSave;
+        _cancel.Content = AgentStrings.AgentTerminalCancel;
+        _close.Content = AgentStrings.AgentStatusClose;
+        _terminalsEmpty.Text = AgentStrings.AgentTerminalsEmpty;
+        _terminalEnabled.Content = new TextBlock { Text = AgentStrings.TerminalEnabledLabel, TextWrapping = TextWrapping.Wrap };
+        _terminalMode.ItemsSource = TerminalModes.All.Select(m => AgentStrings.AgentTerminalModeName(m)).ToList();
         if (_terminalMode.SelectedIndex < 0)
             _terminalMode.SelectedIndex = 0;
 
@@ -246,34 +246,34 @@ public sealed class SettingsWindow : Window
         foreach (var c in new Control[]
                  {
                      _editorTitle,
-                     Field(Strings.AgentTerminalNameLabel, _terminalName),
-                     Field(Strings.TerminalUrlLabel, _terminalUrl),
-                     Field(Strings.TerminalPasswordLabel, _terminalPassword),
-                     Hint(Strings.AgentTerminalPasswordKept),
-                     Field(Strings.AgentTerminalModeLabel, _terminalMode),
+                     Field(AgentStrings.AgentTerminalNameLabel, _terminalName),
+                     Field(AgentStrings.TerminalUrlLabel, _terminalUrl),
+                     Field(AgentStrings.TerminalPasswordLabel, _terminalPassword),
+                     Hint(AgentStrings.AgentTerminalPasswordKept),
+                     Field(AgentStrings.AgentTerminalModeLabel, _terminalMode),
                      _terminalEnabled,
                  })
             _editor.Children.Add(c);
 
         var tabs = new TabControl();
-        tabs.Items.Add(Section(Strings.AgentTabServer, Strings.AgentSettingsServerSection,
-            Hint(Strings.AgentSettingsServerHint),
+        tabs.Items.Add(Section(AgentStrings.AgentTabServer, AgentStrings.AgentSettingsServerSection,
+            Hint(AgentStrings.AgentSettingsServerHint),
             _serverState,
             _emptyWarning,
-            Field(Strings.LocalServerUrl, _localUrl),
-            Field(Strings.GlobalServerUrl, _globalUrl),
-            Field(Strings.JoinInstallationIdLabel, _mainId),
-            Field(Strings.JoinCodeLabel, _code),
-            Hint(Strings.AgentJoinCodeHint),
-            Hint(Strings.AgentServerUrlsHint)));
-        tabs.Items.Add(Section(Strings.AgentTabTerminal, Strings.AgentTerminalsSection,
-            Hint(Strings.AgentTerminalsHint),
+            Field(AgentStrings.LocalServerUrl, _localUrl),
+            Field(AgentStrings.GlobalServerUrl, _globalUrl),
+            Field(AgentStrings.JoinInstallationIdLabel, _mainId),
+            Field(AgentStrings.JoinCodeLabel, _code),
+            Hint(AgentStrings.AgentJoinCodeHint),
+            Hint(AgentStrings.AgentServerUrlsHint)));
+        tabs.Items.Add(Section(AgentStrings.AgentTabTerminal, AgentStrings.AgentTerminalsSection,
+            Hint(AgentStrings.AgentTerminalsHint),
             _terminalList,
             _terminalsEmpty,
             _editor,
-            Field(Strings.AgentInitialLookBackLabel, _lookBack),
-            Hint(Strings.AgentInitialLookBackHint),
-            Hint(Strings.AgentConfigFileHint(_model.Store.ConfigFile.Path))));
+            Field(AgentStrings.AgentInitialLookBackLabel, _lookBack),
+            Hint(AgentStrings.AgentInitialLookBackHint),
+            Hint(AgentStrings.AgentConfigFileHint(_model.Store.ConfigFile.Path))));
         // Server ulangan bo'lsa odatda terminal sozlanadi — o'sha varaq ochiq.
         tabs.SelectedIndex = _model.Current is { ServerConfigured: true, ApiKeyUnreadable: false } ? 1 : 0;
         tabs.SelectionChanged += (_, _) => ShowActionsFor(tabs.SelectedIndex);
@@ -316,7 +316,7 @@ public sealed class SettingsWindow : Window
         var item = key is null ? null : _model.Current?.TerminalList.FirstOrDefault(t => t.Config.Key == key);
         _editingKey = item?.Config.Key;
         _editingHasPassword = item?.HasPassword ?? false;
-        _editorTitle.Text = item is null ? Strings.AgentTerminalNewTitle : Strings.AgentTerminalEditTitle(item.Config.Name);
+        _editorTitle.Text = item is null ? AgentStrings.AgentTerminalNewTitle : AgentStrings.AgentTerminalEditTitle(item.Config.Name);
         _terminalName.Text = item?.Config.Name ?? "";
         _terminalUrl.Text = item?.Config.Url ?? "";
         _terminalPassword.Text = _editingHasPassword ? PasswordPlaceholder : "";
@@ -339,9 +339,9 @@ public sealed class SettingsWindow : Window
         try
         {
             var s = await _model.LoadAsync();
-            Strings.SetLanguage(_language ?? UiLanguages.Parse(s.Language));
+            AgentStrings.SetLanguage(_language ?? AgentLanguages.Parse(s.Language));
             BuildLayout();
-            Title = Strings.AgentSettingsTitle;
+            Title = AgentStrings.AgentSettingsTitle;
             Apply(s);
             // SizeToContent yangi balandlikni layout'dan keyin beradi — markazlash o'shanda.
             Dispatcher.UIThread.Post(CenterInWorkingArea, DispatcherPriority.Loaded);
@@ -358,13 +358,13 @@ public sealed class SettingsWindow : Window
         _applying = true;
         try
         {
-            _configError.Text = s.ConfigError is { } err ? Strings.AgentConfigError(err) : "";
+            _configError.Text = s.ConfigError is { } err ? AgentStrings.AgentConfigError(err) : "";
             _configError.IsVisible = s.ConfigError is not null;
             _localUrl.Text = s.LocalServerUrl ?? "";
             _globalUrl.Text = s.GlobalServerUrl ?? "";
-            _serverState.Text = s.ApiKeyUnreadable ? Strings.AgentApiKeyUnreadable
-                : s.ServerConfigured ? Strings.AgentServerJoined(s.InstallationId.ToString())
-                : Strings.AgentServerNotJoined;
+            _serverState.Text = s.ApiKeyUnreadable ? AgentStrings.AgentApiKeyUnreadable
+                : s.ServerConfigured ? AgentStrings.AgentServerJoined(s.InstallationId.ToString())
+                : AgentStrings.AgentServerNotJoined;
             _saveUrls.IsEnabled = s.ServerConfigured; // hali JOIN qilinmagan — avval ulanish
             _emptyWarning.IsVisible = _continueImport.IsVisible = s.NeedsImportConfirmation;
             _lookBack.Value = s.InitialLookBackDays;
@@ -385,15 +385,15 @@ public sealed class SettingsWindow : Window
         foreach (var item in items)
         {
             var t = item.Config;
-            var state = !t.Enabled ? Strings.AgentTerminalStateOff : t.Key == activeKey ? Strings.AgentTerminalStateActive : Strings.AgentTerminalStateWaiting;
-            var head = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Text = $"{t.Name} · {Strings.AgentTerminalModeShort(TerminalModes.Code(t.Mode))} · {state}" };
+            var state = !t.Enabled ? AgentStrings.AgentTerminalStateOff : t.Key == activeKey ? AgentStrings.AgentTerminalStateActive : AgentStrings.AgentTerminalStateWaiting;
+            var head = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Text = $"{t.Name} · {AgentStrings.AgentTerminalModeShort(t.Mode)} · {state}" };
             var detail = new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75,
-                Text = string.Join(" · ", new[] { t.Url, t.Serial.Length > 0 ? t.Serial : Strings.AgentTerminalSerialUnknown, item.HasPassword ? null : Strings.AgentTerminalNoPassword }.Where(x => x is not null)),
+                Text = string.Join(" · ", new[] { t.Url, t.Serial.Length > 0 ? t.Serial : AgentStrings.AgentTerminalSerialUnknown, item.HasPassword ? null : AgentStrings.AgentTerminalNoPassword }.Where(x => x is not null)),
             };
-            var edit = new Button { Content = Strings.AgentTerminalEdit, FontSize = 12, Tag = t.Key };
-            var delete = new Button { Content = Strings.AgentTerminalDelete, FontSize = 12, Tag = t.Key };
+            var edit = new Button { Content = AgentStrings.AgentTerminalEdit, FontSize = 12, Tag = t.Key };
+            var delete = new Button { Content = AgentStrings.AgentTerminalDelete, FontSize = 12, Tag = t.Key };
             edit.Click += (_, _) => OpenEditor(t.Key);
             delete.Click += async (_, _) => await GuardAsync(() => DeleteTerminalAsync(t));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top, Children = { edit, delete } };
@@ -444,7 +444,7 @@ public sealed class SettingsWindow : Window
         try
         {
             await _model.ConfirmImportAsync();
-            _serverMessage.Text = Strings.AgentImportContinued;
+            _serverMessage.Text = AgentStrings.AgentImportContinued;
             if (_model.Current is { } s)
                 Apply(s);
             _saved();
@@ -457,28 +457,28 @@ public sealed class SettingsWindow : Window
 
     private async Task JoinAsync()
     {
-        _serverMessage.Text = Strings.AgentJoining;
+        _serverMessage.Text = AgentStrings.AgentJoining;
         SetBusy(true);
         try
         {
             var r = await _model.JoinAsync(_localUrl.Text, _globalUrl.Text, _mainId.Text, _code.Text);
-            if (r.Outcome == AgentJoinOutcome.DifferentServer && await ConfirmAsync(Strings.AgentSwitchServerConfirm))
+            if (r.Outcome == AgentJoinOutcome.DifferentServer && await ConfirmAsync(AgentStrings.AgentSwitchServerConfirm))
                 r = await _model.JoinAsync(_localUrl.Text, _globalUrl.Text, _mainId.Text, _code.Text, switchConfirmed: true);
             _serverMessage.Text = r.Outcome switch
             {
-                AgentJoinOutcome.Joined => $"{Strings.JoinedInstallation(r.TabelBase)} {Strings.AgentSettingsSaved}{FoundSuffix(r.FoundLocalUrl)}",
-                AgentJoinOutcome.TwoServers => Strings.AgentTwoServers,
-                AgentJoinOutcome.DifferentServer => Strings.AgentServerNotJoined, // tasdiq rad etildi — hech narsa o'zgarmadi
-                AgentJoinOutcome.ServerIdMissing => Strings.AgentServerIdMissing,
-                AgentJoinOutcome.UrlRequired => Strings.ServerUrlRequired,
-                AgentJoinOutcome.UrlInvalid => Strings.ServerUrlInvalid,
-                AgentJoinOutcome.InstallationIdInvalid => Strings.JoinInstallationIdInvalid,
-                AgentJoinOutcome.CodeRequired => Strings.JoinCodeRequired,
-                AgentJoinOutcome.CodeWrong => Strings.JoinCodeWrong,
-                AgentJoinOutcome.CodeUsed => Strings.JoinCodeUsed,
-                AgentJoinOutcome.CodeExpired => Strings.JoinCodeExpired,
-                AgentJoinOutcome.TooManyAttempts => Strings.JoinTooManyAttempts,
-                _ => Strings.ServerUnreachable(r.Error ?? ""),
+                AgentJoinOutcome.Joined => $"{AgentStrings.JoinedInstallation(r.TabelBase)} {AgentStrings.AgentSettingsSaved}{FoundSuffix(r.FoundLocalUrl)}",
+                AgentJoinOutcome.TwoServers => AgentStrings.AgentTwoServers,
+                AgentJoinOutcome.DifferentServer => AgentStrings.AgentServerNotJoined, // tasdiq rad etildi — hech narsa o'zgarmadi
+                AgentJoinOutcome.ServerIdMissing => AgentStrings.AgentServerIdMissing,
+                AgentJoinOutcome.UrlRequired => AgentStrings.ServerUrlRequired,
+                AgentJoinOutcome.UrlInvalid => AgentStrings.ServerUrlInvalid,
+                AgentJoinOutcome.InstallationIdInvalid => AgentStrings.JoinInstallationIdInvalid,
+                AgentJoinOutcome.CodeRequired => AgentStrings.JoinCodeRequired,
+                AgentJoinOutcome.CodeWrong => AgentStrings.JoinCodeWrong,
+                AgentJoinOutcome.CodeUsed => AgentStrings.JoinCodeUsed,
+                AgentJoinOutcome.CodeExpired => AgentStrings.JoinCodeExpired,
+                AgentJoinOutcome.TooManyAttempts => AgentStrings.JoinTooManyAttempts,
+                _ => AgentStrings.ServerUnreachable(r.Error ?? ""),
             };
             if (r.Ok)
             {
@@ -498,20 +498,20 @@ public sealed class SettingsWindow : Window
     /// <summary>Manzil o'zgardi (IP/domen), kalit o'sha — JOIN'siz saqlash.</summary>
     private async Task SaveServerUrlsAsync()
     {
-        _serverMessage.Text = Strings.AgentServerUrlsChecking;
+        _serverMessage.Text = AgentStrings.AgentServerUrlsChecking;
         SetBusy(true);
         try
         {
             var r = await _model.SaveServerUrlsAsync(_localUrl.Text, _globalUrl.Text);
             if (r.Outcome == AgentUrlsOutcome.DifferentServer)
             {
-                if (!await ConfirmAsync(Strings.AgentSwitchServerConfirm))
+                if (!await ConfirmAsync(AgentStrings.AgentSwitchServerConfirm))
                 {
-                    _serverMessage.Text = Strings.AgentServerUrlsSavedNot;
+                    _serverMessage.Text = AgentStrings.AgentServerUrlsSavedNot;
                     return;
                 }
                 await _model.SwitchServerAsync(r.ServerId, _localUrl.Text, _globalUrl.Text);
-                _serverMessage.Text = Strings.AgentServerSwitched;
+                _serverMessage.Text = AgentStrings.AgentServerSwitched;
                 if (_model.Current is { } sw)
                     Apply(sw);
                 _saved();
@@ -519,14 +519,14 @@ public sealed class SettingsWindow : Window
             }
             _serverMessage.Text = r.Outcome switch
             {
-                AgentUrlsOutcome.Saved => Strings.AgentServerUrlsSaved + FoundSuffix(r.FoundLocalUrl),
-                AgentUrlsOutcome.TwoServers => Strings.AgentTwoServers,
-                AgentUrlsOutcome.ServerIdMissing => Strings.AgentServerIdMissing,
-                AgentUrlsOutcome.NotJoined => Strings.AgentServerUrlsNotJoined,
-                AgentUrlsOutcome.KeyUnreadable => Strings.AgentApiKeyUnreadable,
-                AgentUrlsOutcome.UrlRequired => Strings.ServerUrlRequired,
-                AgentUrlsOutcome.UrlInvalid => Strings.ServerUrlInvalid,
-                _ => Strings.ServerUnreachable(r.Error ?? ""),
+                AgentUrlsOutcome.Saved => AgentStrings.AgentServerUrlsSaved + FoundSuffix(r.FoundLocalUrl),
+                AgentUrlsOutcome.TwoServers => AgentStrings.AgentTwoServers,
+                AgentUrlsOutcome.ServerIdMissing => AgentStrings.AgentServerIdMissing,
+                AgentUrlsOutcome.NotJoined => AgentStrings.AgentServerUrlsNotJoined,
+                AgentUrlsOutcome.KeyUnreadable => AgentStrings.AgentApiKeyUnreadable,
+                AgentUrlsOutcome.UrlRequired => AgentStrings.ServerUrlRequired,
+                AgentUrlsOutcome.UrlInvalid => AgentStrings.ServerUrlInvalid,
+                _ => AgentStrings.ServerUnreachable(r.Error ?? ""),
             };
             if (r.Ok)
             {
@@ -541,16 +541,16 @@ public sealed class SettingsWindow : Window
         }
     }
 
-    private static string FoundSuffix(string? foundLocalUrl) => foundLocalUrl is null ? "" : " " + Strings.AgentLocalUrlFound(foundLocalUrl);
+    private static string FoundSuffix(string? foundLocalUrl) => foundLocalUrl is null ? "" : " " + AgentStrings.AgentLocalUrlFound(foundLocalUrl);
 
     /// <summary>Tasdiq oynasi — STANDART tugma «Yo'q» (Enter/Esc = rad etish): server almashishi, terminalni o'chirish.</summary>
     private async Task<bool> ConfirmAsync(string text)
     {
-        var yes = new Button { Content = Strings.Yes, MinWidth = 90 };
-        var no = new Button { Content = Strings.No, MinWidth = 90, IsDefault = true, IsCancel = true };
+        var yes = new Button { Content = AgentStrings.Yes, MinWidth = 90 };
+        var no = new Button { Content = AgentStrings.No, MinWidth = 90, IsDefault = true, IsCancel = true };
         var dialog = new Window
         {
-            Title = Strings.AgentSettingsTitle,
+            Title = AgentStrings.AgentSettingsTitle,
             Width = 420,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
@@ -578,12 +578,12 @@ public sealed class SettingsWindow : Window
 
     private async Task TestTerminalAsync()
     {
-        _terminalMessage.Text = Strings.AgentTerminalBusy;
+        _terminalMessage.Text = AgentStrings.AgentTerminalBusy;
         SetBusy(true);
         try
         {
             var r = await _model.TestTerminalAsync(_terminalUrl.Text, EnteredPassword());
-            _terminalMessage.Text = TerminalText(r, ok: Strings.TerminalTestOk(r.Info?.Model ?? "", r.Info?.Firmware ?? ""));
+            _terminalMessage.Text = TerminalText(r, ok: AgentStrings.TerminalTestOk(r.Info?.Model ?? "", r.Info?.Firmware ?? ""));
         }
         finally
         {
@@ -594,12 +594,12 @@ public sealed class SettingsWindow : Window
     /// <summary>Muharrirdagi terminal → agent.json (yangi yoki tahrir); parol → agent.secrets.</summary>
     private async Task SaveTerminalAsync()
     {
-        _terminalMessage.Text = Strings.AgentTerminalBusy;
+        _terminalMessage.Text = AgentStrings.AgentTerminalBusy;
         SetBusy(true);
         try
         {
             var r = await _model.SaveTerminalAsync(Draft(), EnteredPassword(), replaceKey: _editingKey, initialLookBackDays: EnteredLookBackDays());
-            _terminalMessage.Text = TerminalText(r, ok: $"{Strings.TerminalSaved} {Strings.AgentSettingsSaved}");
+            _terminalMessage.Text = TerminalText(r, ok: $"{AgentStrings.TerminalSaved} {AgentStrings.AgentSettingsSaved}");
             if (r.Ok)
             {
                 CloseEditor();
@@ -616,7 +616,7 @@ public sealed class SettingsWindow : Window
 
     private async Task DeleteTerminalAsync(TerminalConfig t)
     {
-        if (!await ConfirmAsync(Strings.AgentTerminalDeleteConfirm(t.Name)))
+        if (!await ConfirmAsync(AgentStrings.AgentTerminalDeleteConfirm(t.Name)))
             return;
         SetBusy(true);
         try
@@ -624,7 +624,7 @@ public sealed class SettingsWindow : Window
             await _model.RemoveTerminalAsync(t.Key);
             if (_editingKey == t.Key)
                 CloseEditor();
-            _terminalMessage.Text = Strings.AgentTerminalRemoved;
+            _terminalMessage.Text = AgentStrings.AgentTerminalRemoved;
             if (_model.Current is { } s)
                 Apply(s);
             _saved();
@@ -640,7 +640,7 @@ public sealed class SettingsWindow : Window
     {
         if (!await _model.SaveInitialLookBackDaysAsync(EnteredLookBackDays()))
         {
-            _terminalMessage.Text = Strings.AgentInitialLookBackInvalid;
+            _terminalMessage.Text = AgentStrings.AgentInitialLookBackInvalid;
             return;
         }
         _saved();
@@ -649,10 +649,10 @@ public sealed class SettingsWindow : Window
     private static string TerminalText(AgentTerminalResult r, string ok) => r.Outcome switch
     {
         AgentTerminalOutcome.Ok => ok,
-        AgentTerminalOutcome.UrlRequired => Strings.TerminalUrlRequired,
-        AgentTerminalOutcome.PasswordRequired => Strings.TerminalPasswordRequired,
-        AgentTerminalOutcome.LookBackInvalid => Strings.AgentInitialLookBackInvalid,
-        AgentTerminalOutcome.ConfigInvalid => Strings.AgentConfigError(r.Error ?? ""),
+        AgentTerminalOutcome.UrlRequired => AgentStrings.TerminalUrlRequired,
+        AgentTerminalOutcome.PasswordRequired => AgentStrings.TerminalPasswordRequired,
+        AgentTerminalOutcome.LookBackInvalid => AgentStrings.AgentInitialLookBackInvalid,
+        AgentTerminalOutcome.ConfigInvalid => AgentStrings.AgentConfigError(r.Error ?? ""),
         _ => r.Error ?? "",
     };
 
@@ -676,7 +676,7 @@ public sealed class SettingsWindow : Window
         catch (Exception ex)
         {
             Log.Error(ex, "Sozlamalar oynasi xatosi");
-            var text = Strings.AgentLastError(ex.Message);
+            var text = AgentStrings.AgentLastError(ex.Message);
             if (_body.Children.Contains(_loading))
                 _loading.Text = text;
             else

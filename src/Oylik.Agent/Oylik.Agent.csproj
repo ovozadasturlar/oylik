@@ -33,10 +33,8 @@
     <ProjectReference Include="..\Oylik.Contracts\Oylik.Contracts.csproj" />
   </ItemGroup>
 
-  <!-- UI matnlari faqat Desktop/Resources/Strings.cs da — agent shu fayllarni havola qilib oladi (Desktop loyihasiga bog'lanmaydi). -->
+  <!-- Agent UI matnlari — Resources/AgentStrings.cs (3 til, aniq ustunlar); Desktop resurslariga bog'lanmaydi (ArchitectureTests). -->
   <ItemGroup>
-    <Compile Include="..\Oylik.Desktop\Resources\Strings.cs" Link="Resources\Strings.cs" />
-    <Compile Include="..\Oylik.Desktop\Resources\Localization.cs" Link="Resources\Localization.cs" />
     <AvaloniaResource Include="..\Oylik.Desktop\Assets\oylik-256.png" Link="Assets\oylik-256.png" />
   </ItemGroup>
 </Project>

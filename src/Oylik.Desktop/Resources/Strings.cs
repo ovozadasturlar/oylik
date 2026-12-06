@@ -418,25 +418,15 @@ public static partial class Strings
     public static string CurrentRoleLabel(UserRole role) => F($"Rol: {RoleName(role)}", $"Роль: {RoleName(role)}");
 
     // ---------- Yuz terminali (2.3) ----------
-    // TerminalSection/Url/Password/Enabled/RequireConfirm/Test/Save/Saved/TestOk/UrlRequired/PasswordRequired — agent «Sozlamalar…» oynasida.
+    // Agent «Sozlamalar…» oynasi matnlari — src/Oylik.Agent/Resources/AgentStrings.cs (Bosqich 8 §6a); bu yerda faqat desktop ishlatadiganlar.
     public static string FaceTerminal => L("Yuz terminali", "Терминал распознавания лиц");
     public static string TerminalSection => L("Face ID terminal", "Терминал Face ID");
     public static string TerminalHint => L(
         "Terminal bilan fon agenti ishlaydi (o'sha kompyuterda, terminal tarmog'ida). Bu yerda — holati va buyruqlar server orqali.",
         "С терминалом работает фоновый агент (на том компьютере, в сети терминала). Здесь — его состояние и команды через сервер.");
-    public static string TerminalUrlLabel => L("Terminal manzili (masalan 192.168.1.2)", "Адрес терминала (например 192.168.1.2)");
-    public static string TerminalPasswordLabel => L("Admin paroli", "Пароль администратора");
-    public static string TerminalEnabledLabel => L("Terminaldan davomat o'qilsin", "Считывать посещаемость с терминала");
     public static string TerminalRequireConfirmLabel => L(
         "Ekranda «Kelish/Ketish»ni xodim tanlasin (aks holda 1-tanish Kelish, keyingisi Ketish)",
         "Сотрудник сам выбирает «Приход/Уход» на экране (иначе 1-е распознавание — Приход, следующее — Уход)");
-    public static string TerminalTest => L("Tekshirish", "Проверить");
-    public static string TerminalSave => L("Saqlash", "Сохранить");
-    public static string TerminalUrlRequired => L("Terminal manzilini kiriting.", "Введите адрес терминала.");
-    public static string TerminalPasswordRequired => L("Admin parolini kiriting.", "Введите пароль администратора.");
-    public static string TerminalTestOk(string model, string fw) =>
-        F($"Ulandi: {model} (proshivka {fw}).", $"Подключено: {model} (прошивка {fw}).");
-    public static string TerminalSaved => L("Terminal sozlamalari saqlandi.", "Настройки терминала сохранены.");
     public static string TerminalEnrollFace => L(
         "Yuz qo'shish (terminalda olish yoki rasm yuklash)", "Добавить лицо (снять на терминале или загрузить фото)");
     public static string TerminalFaceHas => L("Yuz qo'yilgan — almashtirish uchun bosing", "Лицо добавлено — нажмите, чтобы заменить");
@@ -530,149 +520,6 @@ public static partial class Strings
         L("Server kaliti kompyuterning boshqa foydalanuvchisi uchun saqlangan. Dasturni sozlagan foydalanuvchi nomidan oching yoki serverdan uzib, qayta ulang.",
           "Ключ сервера сохранён для другого пользователя компьютера. Откройте программу от имени пользователя, который её настроил, или отключитесь от сервера и подключитесь заново.");
     public static string SaveServerAddresses => L("Manzillarni saqlash", "Сохранить адреса");
-
-    // Bosqich 2: Oylik.Agent tray ikonasi (agent bu faylni havola qilib kompilyatsiya qiladi — Avalonia'siz qismi)
-    public static string AgentTrayTitle => L("Oylik agent", "Oylik агент");
-    public static string AgentStarting => L("Ishga tushmoqda…", "Запускается…");
-    public static string AgentTerminalLine(Oylik.Data.Agent.AgentStatus s) =>
-        !s.TerminalEnabled ? L("Terminal: o'chiq", "Терминал: выключен")
-        : s.TerminalConnected && s.LastPollAt is { } at
-            ? F($"Terminal: ulangan · oxirgi {at.ToLocalTime():HH:mm}", $"Терминал: подключён · последний {at.ToLocalTime():HH:mm}")
-        : s.LastPollAt is { } last
-            ? F($"Terminal: topilmadi · oxirgi {last.ToLocalTime():HH:mm}", $"Терминал: не найден · последний {last.ToLocalTime():HH:mm}")
-            : L("Terminal: topilmadi", "Терминал: не найден");
-    public static string AgentEventsToday(int count) => F($"Bugun: {count} ta voqea", $"Сегодня: событий {count}");
-    public static string AgentServerLine(Oylik.Data.Agent.AgentStatus s) =>
-        !s.ServerConfigured ? L("Server: sozlanmagan", "Сервер: не настроен")
-        : s.SyncError is not null
-            ? s.LastSyncAt is { } failedAt
-                ? F($"Server: xato · oxirgi {failedAt.ToLocalTime():HH:mm}", $"Сервер: ошибка · последняя {failedAt.ToLocalTime():HH:mm}")
-                : L("Server: xato", "Сервер: ошибка")
-        : s.LastSyncAt is { } at
-            ? F($"Server: sinxron · oxirgi {at.ToLocalTime():HH:mm}", $"Сервер: синхронизирован · последняя {at.ToLocalTime():HH:mm}")
-            : L("Server: hali sinxronlanmagan", "Сервер: ещё не синхронизирован");
-    /// <summary>Bosqich 4: tray server qatoriga qo'shimcha — real-time holati (server sozlanmagan bo'lsa — bo'sh).</summary>
-    public static string AgentRealtimeLine(Oylik.Data.Agent.AgentStatus s) =>
-        SyncIndicatorOf(s) switch
-        {
-            Oylik.Data.Sync.SyncIndicator.Realtime => L("🟢 tezkor", "🟢 мгновенно"),
-            Oylik.Data.Sync.SyncIndicator.Polling => L("🟡 davriy", "🟡 периодически"),
-            Oylik.Data.Sync.SyncIndicator.Offline => L("🔴 oflayn", "🔴 офлайн"),
-            _ => "",
-        };
-
-    public static Oylik.Data.Sync.SyncIndicator SyncIndicatorOf(Oylik.Data.Agent.AgentStatus s) =>
-        Oylik.Data.Sync.SyncIndicators.Of(s.ServerConfigured, s.SyncError is null && s.LastSyncAt is not null, s.Realtime);
-
-    public static string AgentLastError(string error) => F($"Xato: {error}", $"Ошибка: {error}");
-    public static string AgentMenuStatus => L("Holat", "Состояние");
-    public static string AgentMenuLogs => L("Loglarni ochish", "Открыть логи");
-    public static string AgentMenuExit => L("Chiqish (agentni to'xtatish)", "Выход (остановить агент)");
-    // Bosqich 8 §4: xizmat + alohida tray
-    public static string AgentMenuExitTray => L("Trayni yopish (xizmat ishlayveradi)", "Закрыть значок (служба продолжит работу)");
-    public static string AgentServiceUnreachable => L("Xizmat javob bermayapti — «Oylik Agent» Windows xizmati to'xtagan bo'lishi mumkin.", "Служба не отвечает — возможно, служба Windows «Oylik Agent» остановлена.");
-    public static string AgentServiceMode => L("Xizmat rejimi", "Режим службы");
-    public static string AgentStatusClose => L("Yopish", "Закрыть");
-
-    // Bosqich 4 (reja #2): agent tray «Sozlamalar…» oynasi — faqat mavjud o'rnatmaga ulanish (JOIN) + terminal
-    public static string AgentMenuSettings => L("Sozlamalar…", "Настройки…");
-    public static string AgentSettingsTitle => L("Oylik agent — sozlamalar", "Oylik агент — настройки");
-    public static string AgentSettingsLoading => L("Yuklanmoqda…", "Загрузка…");
-    public static string AgentTabServer => L("Server", "Сервер");
-    public static string AgentTabTerminal => L("Terminal", "Терминал");
-    public static string AgentSettingsServerSection => L("Server: mavjud o'rnatmaga ulanish", "Сервер: подключение к существующей установке");
-    public static string AgentSettingsServerHint => L(
-        "Asosiy kompyuterda Sozlamalar → Server → «Ulanish kodi yaratish»ni bosing. Server manzili, u yerdagi Kompyuter ID va kodni shu yerga kiriting. "
-        + "Bu kompyuter o'z kalitini oladi; xodimlar va davomat umumiy bo'ladi.",
-        "На основном компьютере нажмите Настройки → Сервер → «Создать код подключения». Введите здесь адрес сервера, ID компьютера оттуда и код. "
-        + "Этот компьютер получит свой ключ; сотрудники и посещаемость будут общими.");
-    public static string AgentServerJoined(string installationId) => F(
-        $"Ulangan · Kompyuter ID: {installationId}", $"Подключено · ID компьютера: {installationId}");
-    public static string AgentServerNotJoined => L("Ulanmagan — server manzili, asosiy kompyuter ID va kodni kiriting.", "Не подключено — введите адрес сервера, ID основного компьютера и код.");
-    public static string AgentApiKeyUnreadable => L(
-        "Server kaliti boshqa foydalanuvchi hisobida saqlangan — agentni desktop ishlatadigan hisobdan ishga tushiring yoki qaytadan ulaning.",
-        "Ключ сервера сохранён под другой учётной записью — запустите агент от учётной записи, где работает программа, или подключитесь заново.");
-    public static string AgentJoinCodeHint => L("6 xonali kod, 10 daqiqa amal qiladi, bir martalik", "6-значный код, действует 10 минут, одноразовый");
-    public static string AgentJoining => L("Ulanmoqda…", "Подключение…");
-    public static string AgentServerUrlsHint => L(
-        "Server manzili o'zgargan bo'lsa (tarmoq manzili yoki domen) — yangi manzilni kiritib «Manzillarni saqlash»ni bosing: kalit o'sha qoladi, yangi ulanish kodi kerak emas.",
-        "Если адрес сервера изменился (сетевой адрес или домен) — введите новый адрес и нажмите «Сохранить адреса»: ключ остаётся, новый код подключения не нужен.");
-    public static string AgentServerUrlsChecking => L("Manzil tekshirilmoqda…", "Проверка адреса…");
-    public static string AgentServerUrlsSaved => L("Manzillar saqlandi — agent yangi manzil bilan ishlayapti.", "Адреса сохранены — агент работает с новым адресом.");
-    public static string AgentTwoServers => L(
-        "Lokal va global manzil boshqa-boshqa serverga tegishli — saqlanmadi. Ikkalasi bitta server bo'lishi kerak.",
-        "Локальный и глобальный адреса принадлежат разным серверам — не сохранено. Оба должны вести на один сервер.");
-    public static string AgentServerIdMissing => L(
-        "Bu manzildagi server o'z kimligini qaytarmadi — eslab qolingan server bilan mos emas. Serverni yangilang yoki manzilni tekshiring.",
-        "Сервер по этому адресу не вернул свой идентификатор — не совпадает с запомненным сервером. Обновите сервер или проверьте адрес.");
-    public static string AgentSwitchServerConfirm => L(
-        "Shu serverga o'tilsinmi? Ulanish kaliti bekor bo'ladi — qaytadan ulanish (ulanish kodi) kerak.",
-        "Перейти на этот сервер? Ключ подключения будет отменён — понадобится подключиться заново (код подключения).");
-    public static string AgentServerSwitched => L(
-        "Boshqa serverga o'tildi — ulanish kaliti bekor qilindi. Asosiy kompyuterdan yangi ulanish kodi oling va qaytadan ulaning.",
-        "Выполнен переход на другой сервер — ключ подключения отменён. Получите новый код подключения на основном компьютере и подключитесь заново.");
-    public static string AgentServerUrlsSavedNot => L("Saqlanmadi — manzillar o'zgarmadi.", "Не сохранено — адреса не изменились.");
-    public static string AgentLocalUrlFound(string url) => F($"Lokal manzil topildi va saqlandi: {url}", $"Локальный адрес найден и сохранён: {url}");
-    public static string AgentServerUrlsNotJoined => L("Avval ulaning — manzilni faqat ulangan agentda to'g'rilash mumkin.", "Сначала подключитесь — адрес можно исправить только у подключённого агента.");
-    public static string AgentSettingsTerminalHint => L(
-        "Terminal shu kompyuter tarmog'ida bo'lishi kerak. Xodim va yuz terminalning o'zida qo'shiladi — agent ularni o'qib bazaga va serverga yetkazadi.",
-        "Терминал должен быть в сети этого компьютера. Сотрудник и лицо добавляются на самом терминале — агент считывает их в базу и на сервер.");
-    public static string AgentTerminalPasswordKept => L("Saqlangan parol o'zgarmaydi (bo'sh qoldirilsa)", "Сохранённый пароль не меняется (если оставить пустым)");
-    public static string AgentTerminalBusy => L("Terminal bilan bog'lanilmoqda…", "Связь с терминалом…");
-    public static string AgentSettingsSaved => L("Saqlandi — agent yangi sozlama bilan ishlayapti.", "Сохранено — агент работает с новыми настройками.");
-    // Bosqich 8 §0: xodimsiz o'rnatma ogohlantirishi («Davom et»), «Dastlabki import: N kun»
-    public static string AgentNoEmployeesWarning => L(
-        "Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi? Terminaldan xodim va voqea importi «Davom et» bosilguncha boshlanmaydi.",
-        "В этой установке нет сотрудников — верен ли ID компьютера? Импорт сотрудников и событий с терминала не начнётся, пока не нажато «Продолжить».");
-    public static string AgentContinueImport => L("Davom et", "Продолжить");
-    public static string AgentImportContinued => L(
-        "Import davom etadi — agent terminaldagi xodim va voqealarni shu o'rnatmaga yozadi.",
-        "Импорт продолжается — агент запишет сотрудников и события с терминала в эту установку.");
-    public static string AgentInitialLookBackLabel => L("Dastlabki import: oxirgi necha kun (0–90; 0 — faqat hozirdan)", "Первичный импорт: за сколько дней (0–90; 0 — только с этого момента)");
-    public static string AgentInitialLookBackHint => L(
-        "Agent birinchi ulanganda (yoki bazasi yo'qolganda) terminal tarixidan shuncha kun orqaga voqealar olinadi. 0 — eski voqealar olinmaydi, davomat faqat hozirdan boshlab yoziladi.",
-        "При первом подключении агента (или потере его базы) события берутся из истории терминала за столько дней назад. 0 — старые события не берутся, посещаемость пишется только с этого момента.");
-    public static string AgentInitialLookBackInvalid => L("Dastlabki import kunlari 0 dan 90 gacha bo'lsin.", "Дни первичного импорта — от 0 до 90.");
-    // Bosqich 8 §6: Terminallar ro'yxati (agent.json), rejimlar, sozlama fayli xatosi
-    public static string AgentTerminalsSection => L("Terminallar", "Терминалы");
-    public static string AgentTerminalsHint => L(
-        "Bir agentga bir nechta terminal qo'shiladi; har birining nomi (eshik), manzili, paroli va rejimi bo'ladi. Hozircha agent ro'yxatdagi birinchi yoqilgan terminal bilan ishlaydi, qolganlari «kutilmoqda».",
-        "К одному агенту добавляется несколько терминалов; у каждого — имя (дверь), адрес, пароль и режим. Пока агент работает с первым включённым терминалом в списке, остальные «ожидают».");
-    public static string AgentTerminalsEmpty => L("Hali terminal yo'q — manzil va parolni kiritib «Saqlash»ni bosing.", "Терминалов пока нет — введите адрес и пароль и нажмите «Сохранить».");
-    public static string AgentTerminalAdd => L("Qo'shish", "Добавить");
-    public static string AgentTerminalEdit => L("Tahrirlash", "Изменить");
-    public static string AgentTerminalDelete => L("O'chirish", "Удалить");
-    public static string AgentTerminalCancel => L("Bekor", "Отмена");
-    public static string AgentTerminalDeleteConfirm(string name) => F($"«{name}» terminali ro'yxatdan o'chirilsinmi? Paroli ham o'chadi; davomat voqealari serverda qoladi.", $"Удалить терминал «{name}» из списка? Пароль тоже удалится; события посещаемости останутся на сервере.");
-    public static string AgentTerminalRemoved => L("Terminal ro'yxatdan o'chirildi.", "Терминал удалён из списка.");
-    public static string AgentTerminalNewTitle => L("Yangi terminal", "Новый терминал");
-    public static string AgentTerminalEditTitle(string name) => F($"Tahrirlash: {name}", $"Изменение: {name}");
-    public static string AgentTerminalNameLabel => L("Eshik nomi (masalan «Asosiy», «Garaj»; bo'sh — «Terminal N»)", "Имя двери (например «Главная», «Гараж»; пусто — «Terminal N»)");
-    public static string AgentTerminalModeLabel => L("Rejim", "Режим");
-    /// <summary>Rejim — agent.json kodi bo'yicha (button | auto | in | out); desktop agent turlarini bilmaydi (ArchitectureTests).</summary>
-    public static string AgentTerminalModeName(string modeCode) => modeCode switch
-    {
-        "button" => L("Tugma bilan — xodim Kelish/Ketish tugmasini bosadi", "С кнопкой — сотрудник нажимает Приход/Уход"),
-        "auto" => L("Avtomatik — oxirgi holatiga qarab", "Автоматический — по последнему состоянию"),
-        "in" => L("Faqat kirish", "Только вход"),
-        "out" => L("Faqat chiqish", "Только выход"),
-        _ => modeCode,
-    };
-    public static string AgentTerminalModeShort(string modeCode) => modeCode switch
-    {
-        "button" => L("Tugma bilan", "С кнопкой"),
-        "auto" => L("Avtomatik", "Автоматический"),
-        "in" => L("Faqat kirish", "Только вход"),
-        "out" => L("Faqat chiqish", "Только выход"),
-        _ => modeCode,
-    };
-    public static string AgentTerminalStateActive => L("faol", "активен");
-    public static string AgentTerminalStateWaiting => L("kutilmoqda", "ожидает");
-    public static string AgentTerminalStateOff => L("o'chiq", "выключен");
-    public static string AgentTerminalNoPassword => L("parol kiritilmagan", "пароль не введён");
-    public static string AgentTerminalSerialUnknown => L("seriya birinchi ulanishda aniqlanadi", "серийный номер определится при первом подключении");
-    public static string AgentConfigFileHint(string path) => F($"Sozlamalar faylda: {path} — qo'lda tahrirlash mumkin, 1 soniyada qo'llanadi.", $"Настройки в файле: {path} — можно править вручную, применяется за 1 секунду.");
-    public static string AgentConfigError(string error) => F($"Sozlama fayli xato: {error} — oxirgi to'g'ri sozlama ko'rsatilmoqda.", $"Ошибка файла настроек: {error} — показана последняя верная настройка.");
 
     /// <summary>`Server: ulangan · lokal · oxirgi 10:41 · Qorovul-1 (10:40)`</summary>
     public static string ServerStatus(Oylik.Data.Sync.ServerRoute route, DateTimeOffset? lastSync, string? device, DateTimeOffset? deviceSeen)

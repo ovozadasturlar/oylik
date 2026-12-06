@@ -76,11 +76,8 @@ public sealed class ArchitectureTests
 
     private static bool InNamespace(string type, string ns) => type.StartsWith(ns + ".", StringComparison.Ordinal);
 
-    /// <summary>
-    /// TODO (oy-agent bilan kelishib): agent tray matnlari (Strings.cs «Agent» bloki: AgentTerminalLine/AgentServerLine/
-    /// AgentRealtimeLine/SyncIndicatorOf) Agent loyihasiga ko'chgach — ro'yxat bo'shaydi.
-    /// </summary>
-    private static readonly string[] DesktopAgentExceptions = ["Oylik.Data.Agent.AgentStatus"];
+    /// <summary>Bosqich 8 §6a: agent matnlari Agent loyihasiga (AgentStrings.cs) ko'chdi — desktop'da istisno yo'q.</summary>
+    private static readonly string[] DesktopAgentExceptions = [];
 
     [Fact]
     public void Desktop_does_not_use_agent_or_terminal_types()
@@ -132,18 +129,18 @@ public sealed class ArchitectureTests
     /// Server terminal/voqea Id formulalarini (<c>MD5("hik-terminal:{seriya}")</c>, <c>hik-event:…</c>) bilmasligi kerak —
     /// Id'larni agent o'zi beradi.
     /// </summary>
-    [Fact(Skip = "TODO: TerminalDevices.IdOf (src/Oylik.Server/TerminalDevices.cs:24) — agent holat xabarida DeviceId'ni o'zi yuboradigan bo'lgach olib tashlanadi, keyin Skip olinadi")]
+    [Fact]
     public void Server_does_not_know_terminal_id_formulas()
     {
         UserStrings(Server).Where(s => s.Contains("hik-terminal:", StringComparison.Ordinal) || s.Contains("hik-event:", StringComparison.Ordinal))
             .Should().BeEmpty();
     }
 
-    /// <summary>Skip'dagi tekshiruv ishlaydi: hozir server satrlarida formula bor (TODO olib tashlanganda bu test o'chiriladi).</summary>
+    /// <summary>Yuqoridagi tekshiruv bo'sh o'tmaydi: server o'z (yangi) voqea Id formulasi satrini ko'radi.</summary>
     [Fact]
-    public void Terminal_id_formula_check_sees_the_current_server_literal()
+    public void Terminal_id_formula_check_sees_server_literals()
     {
-        UserStrings(Server).Should().Contain(s => s.Contains("hik-terminal:", StringComparison.Ordinal),
-            "UserString o'qish ishlaydi; TerminalDevices.IdOf olib tashlangach bu test va Skip olinadi");
+        UserStrings(Server).Should().Contain(s => s.Contains("hik-tap:", StringComparison.Ordinal),
+            "UserString o'qish ishlaydi (TerminalV2Endpoints.TapEventId)");
     }
 }

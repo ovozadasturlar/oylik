@@ -105,22 +105,7 @@ public sealed partial class LocalizationTests : IDisposable
             yield return ($"RoleName.{role}", Strings.RoleName(role));
         foreach (var mode in Enum.GetValues<PayMode>())
             yield return ($"PayModeName.{mode}", Strings.PayModeName(mode));
-        // Bosqich 2: agent tray — terminal/server holatining barcha tarmoqlari
-        var agentStates = new (string Name, Oylik.Data.Agent.AgentStatus Status)[]
-        {
-            ("Off", AgentOk with { TerminalEnabled = false, ServerConfigured = false }),
-            ("Lost", AgentOk with { TerminalConnected = false, SyncError = "timeout" }),
-            ("Never", AgentOk with { TerminalConnected = false, LastPollAt = null, LastSyncAt = null, SyncError = "timeout" }),
-            ("NotSynced", AgentOk with { LastSyncAt = null }),
-        };
-        foreach (var (name, status) in agentStates)
-        {
-            yield return ($"AgentTerminalLine.{name}", Strings.AgentTerminalLine(status));
-            yield return ($"AgentServerLine.{name}", Strings.AgentServerLine(status));
-            if (status.ServerConfigured)
-                yield return ($"AgentRealtimeLine.{name}", Strings.AgentRealtimeLine(status));
-        }
-        yield return ("AgentRealtimeLine.Connected", Strings.AgentRealtimeLine(AgentOk with { Realtime = Oylik.Data.Sync.RealtimeState.Connected }));
+        // Agent tray matnlari — Agent loyihasida (AgentStringsTests), desktop Strings'da agent turi yo'q (ArchitectureTests)
         // Bosqich 4: 🟢/🟡/🔴 (None — server sozlanmagan, matnsiz)
         foreach (var indicator in Enum.GetValues<Oylik.Data.Sync.SyncIndicator>().Where(i => i != Oylik.Data.Sync.SyncIndicator.None))
             yield return ($"SyncIndicatorText.{indicator}", Strings.SyncIndicatorText(indicator));
@@ -137,12 +122,6 @@ public sealed partial class LocalizationTests : IDisposable
         foreach (var day in Enum.GetValues<DayOfWeek>())
             yield return ($"WeekDay.{day}", Strings.WeekDayShort(day));
     }
-
-    private static readonly Oylik.Data.Agent.AgentStatus AgentOk = new()
-    {
-        TerminalEnabled = true, TerminalConnected = true, LastPollAt = At, TodayEvents = 12,
-        ServerConfigured = true, LastSyncAt = At, UpdatedAt = At,
-    };
 
     private static object? Sample(Type type) =>
         type == typeof(string) ? "Олим" :
@@ -162,7 +141,6 @@ public sealed partial class LocalizationTests : IDisposable
         type == typeof(AttendanceEventType) ? AttendanceEventType.In :
         type == typeof(Branch) ? new Branch { Name = "1-tarmoq" } :
         type == typeof(Oylik.Data.Sync.ServerRoute) ? Oylik.Data.Sync.ServerRoute.Local :
-        type == typeof(Oylik.Data.Agent.AgentStatus) ? AgentOk :
         type == typeof(Oylik.Data.Sync.SyncIndicator) ? Oylik.Data.Sync.SyncIndicator.Polling :
         type == typeof(Oylik.Contracts.TerminalCommandType) ? Oylik.Contracts.TerminalCommandType.CaptureFace :
         type == typeof(Oylik.Contracts.TerminalCommandStatus) ? Oylik.Contracts.TerminalCommandStatus.Running :

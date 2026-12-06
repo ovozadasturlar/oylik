@@ -97,13 +97,5 @@ public sealed class RealtimeSettingsTests : IAsyncLifetime
         _main.Sync.IsOfflineIndicator.Should().BeFalse();
     }
 
-    [Fact]
-    public void Agent_realtime_state_is_shown_in_tray()
-    {
-        var ok = new AgentStatus { ServerConfigured = true, LastSyncAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
-        Strings.SyncIndicatorOf(ok with { Realtime = RealtimeState.Connected }).Should().Be(SyncIndicator.Realtime);
-        Strings.SyncIndicatorOf(ok with { Realtime = RealtimeState.Disconnected }).Should().Be(SyncIndicator.Polling);
-        Strings.SyncIndicatorOf(ok with { SyncError = "timeout" }).Should().Be(SyncIndicator.Offline);
-        Strings.AgentRealtimeLine(ok with { Realtime = RealtimeState.Connected }).Should().Contain("🟢");
-    }
+    // Agent tray indikatori (SyncIndicatorOf/AgentRealtimeLine) — AgentStringsTests (Agent loyihasi).
 }
