@@ -128,6 +128,17 @@ public sealed class V2AttendanceTests : IAsyncLifetime
         vm.TodayPanel.InsideCount.Should().Be(1);
         vm.TodayPanel.InsideNames.Should().Be("Олим ака 07:30");
         vm.TodayPanel.Title.Should().Be(Strings.TodayTitle(new DateOnly(2026, 10, 12)));
+        (vm.LegendDoneGreen, vm.LegendDoneYellow, vm.LegendDoneRed).Should().Be(("≥ 95%", "≥ 75%", "< 75%"), "H12 foizlari — serverdan");
+    }
+
+    [AvaloniaFact]
+    public async Task Legend_percents_come_from_server_settings()
+    {
+        var settings = await _other.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
+        await _other.PutAsync<SettingsDto>(ApiV2.Routes.Settings, new UpdateSettingsRequest(
+            Policy: settings.Policy with { GreenPercent = 90, YellowPercent = 60 }, RowVersion: settings.RowVersion));
+        var vm = await PageAsync();
+        (vm.LegendDoneGreen, vm.LegendDoneYellow, vm.LegendDoneRed).Should().Be(("≥ 90%", "≥ 60%", "< 60%"));
     }
 
     [AvaloniaFact]
@@ -230,7 +241,7 @@ public sealed class V2AttendanceTests : IAsyncLifetime
         day.IsSchedule.Should().BeTrue();
         var menu = AttendancePage.BuildMenu(vm, day)!;
         menu.Items.OfType<MenuItem>().Select(i => i.Header).Should().Equal(
-            Strings.MenuDayOff, Strings.MenuOtherTime, Strings.MenuExcusedPaid, Strings.MenuExcusedUnpaid, Strings.MenuRemoveOverride);
+            new[] { Strings.MenuDayOff, Strings.MenuOtherTime, Strings.MenuExcusedPaid, Strings.MenuExcusedUnpaid }, "istisno yo'q — «olib tashlash» ko'rinmaydi");
         AttendancePage.BuildMenu(vm, Cell(vm, _olim, 14))!.Items.OfType<MenuItem>().Single().IsEnabled.Should().BeFalse("faqat jadvalli");
 
         _dialogs.Prompts.Enqueue(null); // bekor
@@ -240,7 +251,8 @@ public sealed class V2AttendanceTests : IAsyncLifetime
         _dialogs.Prompts.Enqueue("to'y");
         await vm.SetDayOffAsync(Cell(vm, _sardor, 14));
         vm.Error.Should().BeNull();
-        Cell(vm, _sardor, 14).Day.Status.Should().Be(DayStatus.Off);
+        Cell(vm, _sardor, 14).Should().Match<AttendanceCellV2>(c => c.Day.Status == DayStatus.Off && c.Day.HasOverride);
+        AttendancePage.BuildMenu(vm, Cell(vm, _sardor, 14))!.Items.OfType<MenuItem>().Last().Header.Should().Be(Strings.MenuRemoveOverride);
 
         _dialogs.Prompts.Enqueue("xato");
         await vm.ClearDayAsync(Cell(vm, _sardor, 14));
@@ -248,7 +260,12 @@ public sealed class V2AttendanceTests : IAsyncLifetime
 
         _dialogs.Prompts.Enqueue("kasal");
         await vm.SetExcusedAsync(Cell(vm, _sardor, 15), paid: true);
-        Cell(vm, _sardor, 15).Should().Match<AttendanceCellV2>(c => c.Day.Status == DayStatus.Excused && c.Text == Strings.ExcusedMark(Core.Domain.ExcusedKind.Paid));
+        Cell(vm, _sardor, 15).Should().Match<AttendanceCellV2>(c => c.Day.Status == DayStatus.Excused && c.Text == Strings.ExcusedMark(Core.Domain.ExcusedKind.Paid)
+                                                                     && c.Tip!.Contains(Strings.ExcusedTip(true)));
+        _dialogs.Prompts.Enqueue("o'z hisobidan");
+        await vm.SetExcusedAsync(Cell(vm, _sardor, 17), paid: false);
+        Cell(vm, _sardor, 17).Should().Match<AttendanceCellV2>(c => c.Day.Status == DayStatus.Excused && c.Text == Strings.ExcusedMark(Core.Domain.ExcusedKind.Unpaid)
+                                                                     && c.Tip!.Contains(Strings.ExcusedTip(false)));
 
         _dialogs.Fields.Enqueue(d => [d[0], d[1], ""]); // izohsiz — rad
         await vm.SetOtherTimeAsync(Cell(vm, _sardor, 16));
@@ -380,7 +397,7 @@ public sealed class V2AttendanceLayoutTests : IDisposable
         var employees = Enumerable.Range(1, 56).Select(i => new AttendanceEmployeeDto(Guid.NewGuid(),
             i == 1 ? new string('Ш', 40) + " " + new string('Ж', 40) : $"Xodim {i:00}", i.ToString(), i % 4 == 0 ? CalcMode.Schedule : CalcMode.Daily, null,
             [.. Enumerable.Range(0, 31).Select(d => new AttendanceDayDto(First.AddDays(d), statuses[(i + d) % statuses.Length],
-                (i + d) % 3 == 0 ? 23 * 60 + 59 : 9 * 60 + 43, (i + d) % 5 == 0 ? 125 : null, "20:00–08:00", d % 4 == 0, d % 7 == 0))],
+                (i + d) % 3 == 0 ? 23 * 60 + 59 : 9 * 60 + 43, (i + d) % 5 == 0 ? 125 : null, "20:00–08:00", d % 4 == 0, d % 7 == 0, d % 2 == 0 ? false : true, d % 3 == 0))], // S− — eng keng belgi
             31, 31 * (23 * 60 + 59))).ToList();
         var e1 = employees[0].EmployeeId;
         var api = new FakeApi(new AttendanceMonthDto(2026, 10, First, new DateOnly(2026, 10, 31), employees),

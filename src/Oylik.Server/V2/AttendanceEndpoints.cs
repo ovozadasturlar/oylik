@@ -79,6 +79,11 @@ public static class AttendanceEndpoints
         var withEvents = ws.Events.Where(e => { var d = Domain.AttendanceRules.LocalDate(e.OccurredAt, ws.Zone); return d >= first && d <= last; })
             .Select(e => e.EmployeeId).ToHashSet();
         var thresholds = new Domain.StatusThresholds(ws.Settings.AbsentAfterMinutes, ws.Settings.GreenPercent, ws.Settings.YellowPercent);
+        // Kun istisnolari (dam / boshqa smena / sababli) — menyuda «olib tashlash» va sababli kun turi uchun
+        var overrides = ws.Overrides.Where(o => o.Date >= first && o.Date <= last).Select(o => (o.EmployeeId, o.Date))
+            .Concat(ws.Excused.Where(x => x.Date >= first && x.Date <= last).Select(x => (x.EmployeeId, x.Date))).ToHashSet();
+        var excused = ws.Excused.Where(x => x.Date >= first && x.Date <= last)
+            .GroupBy(x => (x.EmployeeId, x.Date)).ToDictionary(g => g.Key, g => g.Last().Kind == Domain.ExcusedKind.Paid);
         var rows = new List<AttendanceEmployeeDto>();
         foreach (var employee in ws.Staff.Where(e => (e.IsActive || withEvents.Contains(e.Id)) && (employeeId is null || e.Id == employeeId))
                      .OrderBy(e => e.FullName, Domain.NameComparer.Instance))
@@ -96,10 +101,11 @@ public static class AttendanceEndpoints
                 var minutes = day?.Minutes ?? 0;
                 total += minutes;
                 marks.TryGetValue((employee.Id, d), out var mark);
+                var hasOverride = overrides.Contains((employee.Id, d));
                 var needsConfirm = orphanDays.Contains(d) || day?.Pairs.Any(p => p.Status == Domain.PairStatus.OpenNoOut) == true;
                 if (needsConfirm)
                 {
-                    days.Add(new AttendanceDayDto(d, DayStatus.OpenNoOut, minutes, null, null, mark.Manual, mark.Voided));
+                    days.Add(new AttendanceDayDto(d, DayStatus.OpenNoOut, minutes, null, null, mark.Manual, mark.Voided, HasOverride: hasOverride));
                     continue;
                 }
                 if (schedule)
@@ -120,12 +126,13 @@ public static class AttendanceEndpoints
                     var late = status.State is Domain.ShiftState.Late or Domain.ShiftState.Present or Domain.ShiftState.DoneGreen
                         or Domain.ShiftState.DoneYellow or Domain.ShiftState.DoneRed && status.Minutes > 0 ? status.Minutes : (int?)null;
                     days.Add(new AttendanceDayDto(d, state, planned?.WorkedMinutes ?? minutes, late is > 0 ? late : null,
-                        Planned(status.Shift ?? planned?.Shift, ws.Zone), mark.Manual, mark.Voided));
+                        Planned(status.Shift ?? planned?.Shift, ws.Zone), mark.Manual, mark.Voided,
+                        state == DayStatus.Excused ? excused.GetValueOrDefault((employee.Id, d), true) : null, hasOverride));
                     continue;
                 }
                 if (day is null || day.Pairs.Count == 0)
                 {
-                    days.Add(new AttendanceDayDto(d, DayStatus.None, 0, null, null, mark.Manual, mark.Voided));
+                    days.Add(new AttendanceDayDto(d, DayStatus.None, 0, null, null, mark.Manual, mark.Voided, HasOverride: hasOverride));
                     continue;
                 }
                 var hours = day.Hours;
@@ -133,7 +140,7 @@ public static class AttendanceEndpoints
                     : hours >= ws.Settings.HoursPerDay ? DayStatus.Full
                     : hours >= ws.Settings.HoursPerDay / 2m ? DayStatus.Partial
                     : DayStatus.Missing;
-                days.Add(new AttendanceDayDto(d, kind, minutes, null, null, mark.Manual, mark.Voided));
+                days.Add(new AttendanceDayDto(d, kind, minutes, null, null, mark.Manual, mark.Voided, HasOverride: hasOverride));
             }
             var summary = analysis?.Summarize(key, ws.Settings.HoursPerDay) ?? Domain.AttendanceMonthSummary.Empty;
             rows.Add(new AttendanceEmployeeDto(employee.Id, employee.FullName, Tabel(employee), PayrollEndpoints.ModeOf(employee.PayMode),

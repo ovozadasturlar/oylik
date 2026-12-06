@@ -89,6 +89,10 @@
             <Border Classes="legend" Background="{DynamicResource OkBg}"><TextBlock Text="•" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
             <TextBlock Text="{r:T LegendPresent}" />
           </StackPanel>
+          <TextBlock Text="{r:T LegendDayEnd}" Foreground="{DynamicResource MutedBrush}" />
+          <StackPanel Orientation="Horizontal" Spacing="6"><Border Classes="legend" Background="{DynamicResource AttFullBrush}" /><TextBlock Text="{Binding LegendDoneGreen}" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6"><Border Classes="legend" Background="{DynamicResource AttPartialBrush}" /><TextBlock Text="{Binding LegendDoneYellow}" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6"><Border Classes="legend" Background="{DynamicResource AttShortBrush}" /><TextBlock Text="{Binding LegendDoneRed}" /></StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="6"><Border Classes="legend" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" /><TextBlock Text="{r:T LegendOff}" /></StackPanel>
         </StackPanel>
       </Border>

@@ -9,13 +9,13 @@ namespace Oylik.Server.V2;
 /// </summary>
 public static class PaySheet
 {
-    public static SettingsPolicyDto PolicyDto(Domain.AppSettings s) => s.OvertimePolicy switch
+    public static SettingsPolicyDto PolicyDto(Domain.AppSettings s) => (s.OvertimePolicy switch
     {
         Domain.OvertimePolicy.Multiplier => new SettingsPolicyDto(s.LateGraceMinutes, OvertimeMode.Coefficient, OvertimeCoefficient: s.OvertimeValue),
         Domain.OvertimePolicy.FixedPerHour => new SettingsPolicyDto(s.LateGraceMinutes, OvertimeMode.HourlyRate,
             OvertimeHourlyRate: Domain.PayrollMath.RoundToSum(s.OvertimeValue)),
         _ => new SettingsPolicyDto(s.LateGraceMinutes, OvertimeMode.None),
-    };
+    }) with { GreenPercent = s.GreenPercent, YellowPercent = s.YellowPercent }; // H12 kun yakuni chegaralari
 
     public static PaySheetRowDto Row(PayrollWorkspace ws, Domain.PayrollPeriod period, Domain.PayrollLine line)
     {

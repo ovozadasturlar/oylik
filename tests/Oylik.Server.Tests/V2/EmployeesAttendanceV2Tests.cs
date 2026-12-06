@@ -202,12 +202,18 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
         var days = month.Employees.Single().Days;
         days.Single(d => d.Date.Day == 12).Should().Be(new AttendanceDayDto(new DateOnly(2026, 10, 12), DayStatus.Partial, 480, null, "09:00–19:00", true, false),
             "10 soatlik smenada 8 soat (9 rejadan 89 %) — sariq");
-        days.Single(d => d.Date.Day == 13).Status.Should().Be(DayStatus.Excused);
-        days.Single(d => d.Date.Day == 14).Status.Should().Be(DayStatus.Off);
+        days.Single(d => d.Date.Day == 13).Should().Match<AttendanceDayDto>(d => d.Status == DayStatus.Excused && d.ExcusedPaid == true && d.HasOverride);
+        days.Single(d => d.Date.Day == 14).Should().Match<AttendanceDayDto>(d => d.Status == DayStatus.Off && d.ExcusedPaid == null && d.HasOverride);
+        days.Single(d => d.Date.Day == 11).HasOverride.Should().BeFalse("haftalik dam — istisno emas");
         days.Single(d => d.Date.Day == 15).Status.Should().Be(DayStatus.NotStarted, "kelajak — boshlanmagan");
         days.Single(d => d.Date.Day == 11).Status.Should().Be(DayStatus.Off, "yakshanba");
         (await _bux.DeleteAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 14)))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "izohsiz");
         (await _bux.DeleteAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 14)) + "?note=xato")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeDay(bekzod.Id, new DateOnly(2026, 10, 13)), new DayOverrideRequest(DayOverrideKind.Excused, Paid: false, Note: "o'z hisobidan"), Api.Json))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        days = (await _rahbar.GetFromJsonAsync<AttendanceMonthDto>(ApiV2.Routes.Attendance + "?year=2026&month=10", Api.Json))!.Employees.Single().Days;
+        days.Single(d => d.Date.Day == 13).ExcusedPaid.Should().BeFalse("to'lanmaydigan sababli kun");
+        days.Single(d => d.Date.Day == 14).Should().Match<AttendanceDayDto>(d => d.Status != DayStatus.Off && !d.HasOverride, "istisno olib tashlandi");
     }
 
     [Fact]
@@ -265,12 +271,21 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
     public async Task Settings_branches_audit_paging_and_face()
     {
         var settings = (await _rahbar.GetFromJsonAsync<SettingsDto>(ApiV2.Routes.Settings, Api.Json))!;
-        settings.Should().Match<SettingsDto>(s => s.CompanyName == "Korxona" && s.DaysInMonth == 30 && s.Policy.GraceMinutes == 5 && s.Policy.OvertimeMode == OvertimeMode.None);
+        settings.Should().Match<SettingsDto>(s => s.CompanyName == "Korxona" && s.DaysInMonth == 30 && s.Policy.GraceMinutes == 5 && s.Policy.OvertimeMode == OvertimeMode.None
+                                                  && s.Policy.GreenPercent == 95 && s.Policy.YellowPercent == 75);
         await ProblemAsync(await _bux.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(DaysInMonth: 26, RowVersion: settings.RowVersion), Api.Json),
             HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
         var updated = await Ok<SettingsDto>(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings,
             new UpdateSettingsRequest(DaysInMonth: 26, Policy: new SettingsPolicyDto(10, OvertimeMode.Coefficient, 1.5m), RowVersion: settings.RowVersion), Api.Json));
-        updated.Should().Match<SettingsDto>(s => s.DaysInMonth == 26 && s.Policy.OvertimeMode == OvertimeMode.Coefficient && s.Policy.OvertimeCoefficient == 1.5m);
+        updated.Should().Match<SettingsDto>(s => s.DaysInMonth == 26 && s.Policy.OvertimeMode == OvertimeMode.Coefficient && s.Policy.OvertimeCoefficient == 1.5m
+                                                 && s.Policy.GreenPercent == 95 && s.Policy.YellowPercent == 75, "foizlar berilmasa — o'zgarmaydi");
+        // H12 foizlari: 0 ≤ sariq < yashil ≤ 100
+        foreach (var (green, yellow) in new (int?, int?)[] { (101, null), (80, 80), (null, 96), (90, -1) })
+            await ProblemAsync(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(
+                Policy: updated.Policy with { GreenPercent = green, YellowPercent = yellow }, RowVersion: updated.RowVersion), Api.Json), HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        updated = await Ok<SettingsDto>(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(
+            Policy: updated.Policy with { GreenPercent = 90, YellowPercent = 60 }, RowVersion: updated.RowVersion), Api.Json));
+        (updated.Policy.GreenPercent, updated.Policy.YellowPercent, updated.Policy.OvertimeCoefficient).Should().Be((90, 60, 1.5m));
         await ProblemAsync(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(HoursPerDay: 9, RowVersion: settings.RowVersion), Api.Json),
             HttpStatusCode.Conflict, ProblemCodes.RowConflict);
         (await CreateAsync("Алишер", salary: 2_600_000)).DailyRate.Should().Be(100_000, "R1: ÷ 26");

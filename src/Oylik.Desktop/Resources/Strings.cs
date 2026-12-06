@@ -1141,6 +1141,9 @@ public static partial class Strings
     public static string CellHasManual => L("Qo'lda kiritilgan voqea bor", "Есть событие, внесённое вручную");
     public static string CellHasVoided => L("Bekor qilingan voqea bor", "Есть отменённое событие");
     public static string NoteRequired => L("Izoh majburiy.", "Комментарий обязателен.");
+    public static string ExcusedTip(bool paid) => paid
+        ? L("Sababli kun — to'lanadi", "Уважительный день — оплачивается")
+        : L("Sababli kun — to'lanmaydi", "Уважительный день — не оплачивается");
 }
 
 /// <summary>PDF izohidagi formula uchun qiymatlar (Strings.PdfScheduleExplanation).</summary>

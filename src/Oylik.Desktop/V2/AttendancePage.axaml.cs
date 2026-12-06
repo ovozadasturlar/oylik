@@ -68,8 +68,11 @@ public partial class AttendancePage : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(Strings.MenuExcusedPaid, () => vm.SetExcusedAsync(cell, paid: true)));
         menu.Items.Add(Item(Strings.MenuExcusedUnpaid, () => vm.SetExcusedAsync(cell, paid: false)));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(Item(Strings.MenuRemoveOverride, () => vm.ClearDayAsync(cell)));
+        if (cell.Day.HasOverride) // kunda istisno bo'lsagina — aks holda server «istisno yo'q» deydi
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item(Strings.MenuRemoveOverride, () => vm.ClearDayAsync(cell)));
+        }
         return menu;
     }
 

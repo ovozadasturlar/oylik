@@ -36,7 +36,8 @@ public sealed partial class AttendanceCellV2 : ObservableObject
             DayStatus.Inside => (AttendanceBrushes.Inside, hours + "•", late ? AttendanceBrushes.OpenText : AttendanceBrushes.InsideText, FontWeight.Bold, Strings.CellInside),
             DayStatus.Late => (AttendanceBrushes.Partial, "", AttendanceBrushes.Ink, FontWeight.Normal, Strings.StatusLate(day.LateMinutes ?? 0)),
             DayStatus.NotStarted => (AttendanceBrushes.HeaderBg, "", AttendanceBrushes.Muted, FontWeight.Normal, Strings.StatusNotStarted),
-            DayStatus.Excused => (AttendanceBrushes.NavActive, Strings.ExcusedMark(ExcusedKind.Paid), AttendanceBrushes.NavActiveText, FontWeight.Bold, Strings.ExcusedShort),
+            DayStatus.Excused => (AttendanceBrushes.NavActive, Strings.ExcusedMark(day.ExcusedPaid == false ? ExcusedKind.Unpaid : ExcusedKind.Paid),
+                AttendanceBrushes.NavActiveText, FontWeight.Bold, Strings.ExcusedTip(day.ExcusedPaid != false)),
             DayStatus.Off => (blank, "", AttendanceBrushes.Ink, FontWeight.Normal, Strings.PlanOff),
             _ => (blank, "", AttendanceBrushes.Ink, FontWeight.Normal, (string?)null),
         };
@@ -206,6 +207,12 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
     private (Guid EmployeeId, DateOnly Date)? _selectedKey;
     private AttendanceCellV2? _selected;
     private int _hoursPerDay = 8;
+    private int _greenPercent = 95, _yellowPercent = 75;
+
+    /// <summary>H12 kun yakuni ranglari (server sozlamasidan).</summary>
+    public string LegendDoneGreen => Strings.LegendDoneAtLeast(_greenPercent);
+    public string LegendDoneYellow => Strings.LegendDoneAtLeast(_yellowPercent);
+    public string LegendDoneRed => Strings.LegendDoneBelow(_yellowPercent);
     private int _version;
     private int _detailVersion;
 
@@ -294,6 +301,10 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
             if (version != _version)
                 return;
             _hoursPerDay = settings.Result.HoursPerDay;
+            (_greenPercent, _yellowPercent) = (settings.Result.Policy.GreenPercent ?? 95, settings.Result.Policy.YellowPercent ?? 75);
+            OnPropertyChanged(nameof(LegendDoneGreen));
+            OnPropertyChanged(nameof(LegendDoneYellow));
+            OnPropertyChanged(nameof(LegendDoneRed));
             RebuildBranches(branches.Result);
             Apply(month.Result);
             if (pending is not null)

@@ -557,6 +557,9 @@ public static class EmployeeEndpoints
             if (req.Policy is { } p && (p.GraceMinutes is < 0 or > Domain.ScheduleCalculator.MaxGraceMinutes || !Enum.IsDefined(p.OvertimeMode)
                                         || p.OvertimeCoefficient is < 0 || p.OvertimeHourlyRate is < 0))
                 return V2Results.Validation("Siyosat noto'g'ri.");
+            if (req.Policy is { } h12 && (h12.GreenPercent ?? row.GreenPercent) is var green && (h12.YellowPercent ?? row.YellowPercent) is var yellow
+                && (green is < 1 or > 100 || yellow < 0 || yellow >= green))
+                return V2Results.Validation("Rang chegaralari: 0 ≤ sariq < yashil ≤ 100 %.");
 
             var engine = ws.NewEngine();
             void Set<T>(string field, T current, T? value, Action<T> apply) where T : struct
@@ -585,6 +588,8 @@ public static class EmployeeEndpoints
                 };
                 Set("OvertimePolicy", row.OvertimePolicy, overtime, v => row.OvertimePolicy = v);
                 Set("OvertimeValue", row.OvertimeValue, value, v => row.OvertimeValue = v);
+                Set("GreenPercent", row.GreenPercent, policy.GreenPercent, v => row.GreenPercent = v);
+                Set("YellowPercent", row.YellowPercent, policy.YellowPercent, v => row.YellowPercent = v);
             }
             row.UpdatedAt = ws.Now;
 
