@@ -451,6 +451,43 @@ public sealed partial class PayrollPageViewModel : ObservableObject
             await LoadAsync(period.Id);
     }
 
+    /// <summary>Oxirgi eksport natijasi (fayl nomi) — holat qatori uchun.</summary>
+    [ObservableProperty] private string? _info;
+
+    /// <summary>
+    /// TZ 5.8 (hamma o'quvchi rol): serverdan <see cref="ExportDto"/>, fayl desktopda (<see cref="Client.Excel.ExcelExporter"/>);
+    /// joriy tarmoq filtri bo'yicha, fayl nomida tarmoq. Jadvalli qator — Жами qiymat + izoh (H13.9).
+    /// </summary>
+    [RelayCommand]
+    public async Task ExportExcelAsync()
+    {
+        if (Period is not { } period || Key is not { } key || _dialogs() is not { } dialogs)
+            return;
+        var name = Client.Excel.ExcelExporter.DefaultFileName(key);
+        var branch = Branch is { Id: not null } b ? b.Name : null;
+        if (branch is not null)
+            name = $"{Path.GetFileNameWithoutExtension(name)} - {SafeFileName(Strings.BranchName(branch))}.xlsx";
+        if (await dialogs.PickSaveExcelAsync(name) is not { } path)
+            return;
+        ExportDto? export = null;
+        if (!await RunAsync(async () => export = await _api.GetAsync<ExportDto>(ApiV2.Routes.Export(period.Id))))
+            return;
+        try
+        {
+            var rows = export!.Rows.Where(r => branch is null || r.BranchName == branch);
+            Client.Excel.ExcelExporter.Export(rows, path, Strings.ExcelScheduleCommentV2);
+            Error = null;
+            Info = Strings.Exported(Path.GetFileName(path));
+        }
+        catch (IOException ex)
+        {
+            Error = Strings.ExportFailed(ex.Message);
+        }
+    }
+
+    private static string SafeFileName(string text) =>
+        string.Concat(text.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+
     /// <summary>Testlar uchun: «Excel'dan import» oynasi o'rniga.</summary>
     public Func<V2ImportViewModel, Task>? ImportEditor { get; set; }
 

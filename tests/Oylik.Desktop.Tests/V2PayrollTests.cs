@@ -60,7 +60,13 @@ internal sealed class ScriptedDialogs : IDialogs
         Images.Add(image);
         return Task.CompletedTask;
     }
-    public Task<string?> PickSaveExcelAsync(string suggestedName) => Task.FromResult<string?>(null);
+    public string? SaveExcel { get; set; }
+    public List<string> SaveExcelNames { get; } = [];
+    public Task<string?> PickSaveExcelAsync(string suggestedName)
+    {
+        SaveExcelNames.Add(suggestedName);
+        return Task.FromResult(SaveExcel);
+    }
     public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
 
     public Task ShowDialogAsync(Window dialog)

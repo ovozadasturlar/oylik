@@ -300,6 +300,8 @@ public abstract class PayrollV2Scenarios : IAsyncLifetime
         sheet.CompanyName.Should().Be("Korxona");
         var export = (await _rahbar.GetFromJsonAsync<ExportDto>(ApiV2.Routes.Export(period.Id), Api.Json))!;
         export.Rows.Select(r => r.FullName).Should().Equal("Бекзод", "Жамшид");
+        export.Rows[0].Should().Match<ExportRowDto>(r => r.CalcMode == CalcMode.Daily && r.Total == 400_000 && r.Remainder == 400_000
+                                                         && r.WorkedMinutes == 0 && r.HourlyRate == null, "kunbay: soat va soatbay stavka yo'q");
     }
 }
 

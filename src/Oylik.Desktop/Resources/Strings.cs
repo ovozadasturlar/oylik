@@ -270,6 +270,10 @@ public static partial class Strings
     public static string ImportError(Client.Excel.ImportIssue issue) => ImportError(ToLegacy(issue));
     private static ImportIssue ToLegacy(Client.Excel.ImportIssue i) =>
         new((ImportIssueKind)(int)i.Kind, i.Row, i.Column, i.Text, i.Value, i.Salary, i.Daily, i.DaysInMonth);
+    /// <summary>B2.6: v2 eksport — jadvalli qator Жами izohi (ExportRowDto: ishlangan soat va soatbay stavka).</summary>
+    public static string ExcelScheduleCommentV2(Contracts.V2.ExportRowDto row) => F(
+        $"Soatbay: ishlangan {HoursMinutes(row.WorkedMinutes)}, stavka {NumberText.Money(row.HourlyRate ?? 0)} so'm/soat",
+        $"Почасово: отработано {HoursMinutes(row.WorkedMinutes)}, ставка {NumberText.Money(row.HourlyRate ?? 0)} сум/час");
     public static string ImportLinkNoteV2 => L(
         "Bir xil ismli xodim (harf katta-kichikligi va bo'shliqlar farqsiz) mavjudiga bog'lanadi — kartasidagi oklad va stavka yangilanadi.",
         "Сотрудник с таким же именем (без учёта регистра и пробелов) связывается с существующим — оклад и ставка в карточке обновляются.");

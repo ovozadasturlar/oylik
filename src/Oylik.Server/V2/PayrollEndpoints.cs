@@ -381,7 +381,8 @@ public static class PayrollEndpoints
         {
             var e = ws.EmployeeOf(l);
             return new ExportRowDto(e.FullName, e.TabelNo > 0 ? e.TabelNo.ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
-                ws.FindBranch(l.BranchId)?.Name, l.MonthlySalary, l.DailyRate, l.DaysWorked, l.AdvanceTotal, l.Note);
+                ws.FindBranch(l.BranchId)?.Name, l.MonthlySalary, l.DailyRate, l.DaysWorked, l.AdvanceTotal, l.Note,
+                ModeOf(l.PayMode), l.Total, l.Remainder, l.WorkedMinutes, l.IsSchedule ? Domain.PayrollMath.RoundToSum(l.HourlyRate) : null); // H13.9
         }).ToList();
         return Task.FromResult(Results.Ok(new ExportDto(ToDto(ws.Db, period), ws.Settings.CompanyName, rows)));
     });
