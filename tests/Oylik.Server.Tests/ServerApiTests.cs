@@ -96,7 +96,7 @@ public sealed class ServerApiTests : IDisposable
 
         (await KeyClient(rekeyed.ApiKey).GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.OK, "yangi kalit ishlaydi");
         (await KeyClient(first.ApiKey).GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.OK, "eski kalit bekor qilinmaydi");
-        (await KeyClient(rekeyed.ApiKey).GetAsync(Api.Routes.Devices)).StatusCode.Should().Be(HttpStatusCode.OK, "desktop kaliti");
+        (await KeyClient(rekeyed.ApiKey).GetAsync(Api.Routes.Devices)).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "desktop kaliti sessiyasiz boshqaruv yo'liga kirmaydi (B4 1b)");
 
         using (var scope = _server.Services.CreateScope())
         {
@@ -130,7 +130,7 @@ public sealed class ServerApiTests : IDisposable
     public async Task Pair_with_qr_installation_id_returns_token_and_installation()
     {
         var (desktop, installationId) = await _server.RegisterAsync();
-        var codeRes = await Read<PairingCodeResponse>(await desktop.PostAsync(Api.Routes.PairingCodes(installationId), null));
+        var codeRes = await Read<PairingCodeResponse>(await (await _server.AdminAsync(desktop)).PostAsync(Api.Routes.PairingCodes(installationId), null));
         codeRes.Code.Should().MatchRegex("^[0-9]{6}$");
         codeRes.ExpiresAt.Should().Be(_server.Clock.GetUtcNow() + Api.PairingCodeLifetime);
 
@@ -138,7 +138,7 @@ public sealed class ServerApiTests : IDisposable
             new PairDeviceRequest(installationId, codeRes.Code, "Qorovul-1"), Api.Json));
         pair.InstallationId.Should().Be(installationId);
 
-        var devices = await Read<List<DeviceDto>>(await desktop.GetAsync(Api.Routes.Devices));
+        var devices = await Read<List<DeviceDto>>(await (await _server.AdminAsync(desktop)).GetAsync(Api.Routes.Devices));
         devices.Should().ContainSingle().Which.Should().Match<DeviceDto>(d => d.Id == pair.DeviceId && d.Name == "Qorovul-1" && d.IsActive);
 
         // telefon token bilan ishlay oladi
@@ -212,7 +212,7 @@ public sealed class ServerApiTests : IDisposable
     {
         var (desktop, _) = await _server.RegisterAsync();
         var (_, other) = await _server.RegisterAsync("Boshqa");
-        (await desktop.PostAsync(Api.Routes.PairingCodes(other), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await (await _server.AdminAsync(desktop)).PostAsync(Api.Routes.PairingCodes(other), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     // ---------- Auth ----------
@@ -241,7 +241,7 @@ public sealed class ServerApiTests : IDisposable
         var (desktop, installationId) = await _server.RegisterAsync();
         var (phone, deviceId) = await _server.PairAsync(desktop, installationId);
 
-        var dto = await Read<DeviceDto>(await desktop.PostAsync(Api.Routes.DeactivateDevice(deviceId), null));
+        var dto = await Read<DeviceDto>(await (await _server.AdminAsync(desktop)).PostAsync(Api.Routes.DeactivateDevice(deviceId), null));
         dto.IsActive.Should().BeFalse();
         (await phone.GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
@@ -254,7 +254,7 @@ public sealed class ServerApiTests : IDisposable
         _server.Clock.Advance(TimeSpan.FromMinutes(30));
         await phone.GetAsync(Api.Routes.Employees);
 
-        var devices = await Read<List<DeviceDto>>(await desktop.GetAsync(Api.Routes.Devices));
+        var devices = await Read<List<DeviceDto>>(await (await _server.AdminAsync(desktop)).GetAsync(Api.Routes.Devices));
         devices.Single().LastSeenAt.Should().Be(_server.Clock.GetUtcNow());
     }
 

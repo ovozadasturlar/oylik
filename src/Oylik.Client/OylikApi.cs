@@ -161,8 +161,9 @@ public sealed class OylikApi : IOylikApi, IAsyncDisposable
     // ---------- B2.8: o'rnatma kaliti bilan v1 endpointlar (Sozlamalar, faqat Admin ko'radi) ----------
 
     /// <summary>Agent yoki ikkinchi kompyuter uchun bir martalik JOIN kodi (POST /api/installations/{id}/join-codes).</summary>
-    public Task<JoinCodeResponse> CreateJoinCodeAsync(CancellationToken ct = default) =>
-        RunAsync(c => c.CreateJoinCodeAsync(Settings.InstallationId), ct);
+    /// <param name="kind">B4 (1c): agent uchun yoki kompyuter uchun — server kodga yozadi.</param>
+    public Task<JoinCodeResponse> CreateJoinCodeAsync(ClientKind kind, CancellationToken ct = default) =>
+        RunAsync(c => c.CreateJoinCodeAsync(Settings.InstallationId, kind), ct);
 
     /// <summary>Telefon bog'lash kodi (QR ichida).</summary>
     public Task<PairingCodeResponse> CreatePairingCodeAsync(CancellationToken ct = default) =>

@@ -46,12 +46,17 @@ public sealed class DesktopSyncTests : IAsyncLifetime
         var url = _http.BaseAddress!.ToString();
         var res = await new ServerClient(url, null, _http).RegisterAsync("Korxona", TestServer.RegistrationKey, _desktop.Settings.InstallationId);
         res.InstallationId.Should().Be(_desktop.Settings.InstallationId);
+        _server.Remember(res);
+        // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan
+        _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await _server.AdminTokenAsync(res.ApiKey));
         await _desktop.SaveServerConnectionAsync(null, url, res.ApiKey);
     }
 
     private async Task<(HttpClient Phone, Guid DeviceId)> PairPhoneAsync(string name = "Qorovul-1")
     {
-        var code = await Client().CreatePairingCodeAsync(_desktop.Settings.InstallationId);
+        // B4 (1b): juftlash kodi — desktop kaliti + admin sessiyasi
+        var code = await new ServerClient(_desktop.Settings.ServerUrl!, _desktop.Settings.ApiKey, await _server.AdminHttpAsync(_desktop.Settings.ApiKey!))
+            .CreatePairingCodeAsync(_desktop.Settings.InstallationId);
         var payload = new PairingQrPayload(_desktop.Settings.ServerUrl!, _desktop.Settings.InstallationId, code.Code);
         var res = await _server.CreateClient().PostAsJsonAsync(Api.Routes.PairDevice, new PairDeviceRequest(payload.InstallationId, payload.Code, name), Api.Json);
         var body = (await res.Content.ReadFromJsonAsync<PairDeviceResponse>(Api.Json))!;

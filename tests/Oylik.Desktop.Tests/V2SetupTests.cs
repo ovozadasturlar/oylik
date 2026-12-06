@@ -117,7 +117,7 @@ public sealed class V2SetupTests : IDisposable
         await vm.SubmitCommand.ExecuteAsync(null);
         File.Exists(Path.Combine(_root, "oylik.db")).Should().BeTrue("ulanmadi — baza joyida");
 
-        var res = await main.PostAsync(Api.Routes.JoinCodes(installation), null);
+        var res = await (await _server.AdminAsync(main)).PostAsync(Api.Routes.JoinCodes(installation), null); // B4 (1b): admin sessiyasi
         vm.JoinCode = (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
         await vm.SubmitCommand.ExecuteAsync(null);
         vm.Message.Should().BeNull();
@@ -191,7 +191,7 @@ public sealed class V2SetupTests : IDisposable
         vm.Message.Should().Be(Strings.JoinCodeWrong);
         Home.IsV2.Should().BeFalse();
 
-        var res = await main.PostAsync(Api.Routes.JoinCodes(installation), null);
+        var res = await (await _server.AdminAsync(main)).PostAsync(Api.Routes.JoinCodes(installation), null); // B4 (1b): admin sessiyasi
         res.EnsureSuccessStatusCode();
         vm.JoinCode = (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
         await vm.SubmitCommand.ExecuteAsync(null);

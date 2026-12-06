@@ -258,7 +258,8 @@
           <TextBlock Text="{r:T JoinCodeSectionV2}" Classes="section" />
           <TextBlock Text="{r:T JoinCodeHintV2}" Classes="muted" TextWrapping="Wrap" />
           <WrapPanel ItemSpacing="12" LineSpacing="8">
-            <Button x:Name="CreateJoinCodeButton" Content="{r:T CreateJoinCode}" Command="{Binding CreateJoinCodeCommand}" />
+            <Button x:Name="CreateAgentJoinCodeButton" Content="{r:T CreateAgentJoinCode}" Command="{Binding CreateAgentJoinCodeCommand}" />
+            <Button x:Name="CreateDesktopJoinCodeButton" Content="{r:T CreateDesktopJoinCode}" Command="{Binding CreateDesktopJoinCodeCommand}" />
           </WrapPanel>
           <Border Classes="warn" Padding="14,10" IsVisible="{Binding HasJoinCode}">
             <DockPanel>
@@ -267,6 +268,7 @@
                 <TextBlock Text="{r:T InstallationId}" Classes="label" />
                 <SelectableTextBlock Text="{Binding InstallationIdText}" FontFamily="Consolas, monospace" TextWrapping="Wrap" />
                 <TextBlock Text="{r:T JoinCodeLabel}" Classes="label" Margin="0,6,0,0" />
+                <TextBlock x:Name="JoinCodeKindText" Text="{Binding JoinCodeKindText}" FontWeight="SemiBold" />
                 <StackPanel Orientation="Horizontal" Spacing="12">
                   <SelectableTextBlock x:Name="JoinCodeText" Text="{Binding JoinCodeValue}" FontFamily="Consolas, monospace" FontSize="22" FontWeight="Bold" />
                   <TextBlock Text="{Binding JoinCodeUntil}" Classes="muted" VerticalAlignment="Center" />

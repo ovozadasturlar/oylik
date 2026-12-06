@@ -120,8 +120,9 @@ public sealed class ServerClient
         SendAsync<PairingCodeResponse>(Request(HttpMethod.Post, Api.Routes.PairingCodes(installationId)));
 
     /// <summary>Bosqich 3: ikkinchi mashina (zavod) uchun ulanish kodi (asosiy mashina, X-Api-Key).</summary>
-    public Task<JoinCodeResponse> CreateJoinCodeAsync(Guid installationId) =>
-        SendAsync<JoinCodeResponse>(Request(HttpMethod.Post, Api.Routes.JoinCodes(installationId)));
+    /// <param name="kind">B4 (1c): kod qaysi kalit turi uchun — JOIN'da tur mos bo'lishi shart.</param>
+    public Task<JoinCodeResponse> CreateJoinCodeAsync(Guid installationId, ClientKind kind = ClientKind.Desktop) =>
+        SendAsync<JoinCodeResponse>(Request(HttpMethod.Post, Api.Routes.JoinCodes(installationId), new CreateJoinCodeRequest(kind)));
 
     /// <summary>
     /// Bosqich 3: mavjud o'rnatmaga ulanish (kalitsiz) — o'z ApiKey'i va tabel diapazoni. Bosqich 5: <paramref name="kind"/> =

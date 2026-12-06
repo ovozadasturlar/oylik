@@ -84,7 +84,7 @@ public sealed class PostgresTests : IAsyncLifetime
         stored.OccurredAt.Offset.Should().Be(TimeSpan.FromHours(5));
 
         // Ikkinchi zavod ulanishi (ApiKeys, JoinCodes — identity ustunlari)
-        var code = (await (await desktop.PostAsync(Api.Routes.JoinCodes(installationId), null))
+        var code = (await (await (await _server.AdminAsync(desktop)).PostAsync(Api.Routes.JoinCodes(installationId), null))
             .Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
         var join = await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
             new JoinInstallationRequest(installationId, code, "2-zavod"), Api.Json);

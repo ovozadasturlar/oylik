@@ -114,12 +114,12 @@ public sealed class AgentBridgeRealtimeTests : IAsyncLifetime
         await TestServer.PutEmployeesAsync(main, olim);
         var mainKey = main.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).First();
         var url = _server.CreateClient().BaseAddress!.ToString();
-        var desktop = new ServerClient(url, mainKey, _server.CreateClient());
+        var desktop = new ServerClient(url, mainKey, await _server.AdminHttpAsync(mainKey)); // B4 (1b): admin sessiyasi
 
         // Agent: JOIN (Kind=Agent) + terminal — tray «Sozlamalar» mantig'i orqali.
         var model = new AgentSettingsModel(_store, _server.Clock, serverHttp: _ => _server.CreateClient(),
             terminalClientFactory: (u, p) => new HikTerminalClient(u, "admin", p, new HttpClient(_terminal)));
-        var code = (await desktop.CreateJoinCodeAsync(installationId)).Code;
+        var code = (await desktop.CreateJoinCodeAsync(installationId, ClientKind.Agent)).Code;
         (await model.JoinAsync(null, url, installationId.ToString(), code)).Ok.Should().BeTrue();
         (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false)).Ok.Should().BeTrue();
 

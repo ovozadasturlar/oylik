@@ -74,15 +74,22 @@ internal sealed class ClientTopology : IAsyncDisposable
     {
         var node = await OpenDesktopAsync(name);
         var reg = await new ServerClient(Url, null, Http).RegisterAsync("Korxona", TestServer.RegistrationKey, node.InstallationId);
+        Server.Remember(reg);
+        // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan (bitta o'rnatma)
+        Http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await Server.AdminTokenAsync(reg.ApiKey));
         await node.Service.SaveServerConnectionAsync(null, Url, reg.ApiKey);
         return node;
     }
+
+    /// <summary>B4 (1b): join kodi — asosiy desktop kaliti + admin sessiyasi.</summary>
+    private async Task<ServerClient> AdminClientAsync(DesktopNode main) =>
+        new(Url, main.Service.Settings.ApiKey, await Server.AdminHttpAsync(main.Service.Settings.ApiKey!, main.InstallationId));
 
     /// <summary>Ikkinchi desktop: mavjud o'rnatmaga ulanish kodi bilan.</summary>
     public async Task<DesktopNode> JoinDesktopAsync(DesktopNode main, string name)
     {
         var node = await OpenDesktopAsync(name);
-        var code = await main.Client.CreateJoinCodeAsync(main.InstallationId);
+        var code = await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.InstallationId);
         var join = await new ServerClient(Url, null, Http).JoinAsync(main.InstallationId, code.Code, name);
         await node.Service.SaveJoinedInstallationAsync(null, Url, join.InstallationId, join.ApiKey, join.TabelBase);
         return node;
@@ -99,7 +106,7 @@ internal sealed class ClientTopology : IAsyncDisposable
         var terminal = new FakeHikTerminal { SerialNo = terminalSerial };
         HikTerminalClient TerminalClient(string url, string password) => new(url, "admin", password, new HttpClient(terminal));
         var model = new AgentSettingsModel(store, Clock, serverHttp: _ => Server.CreateClient(), terminalClientFactory: TerminalClient);
-        var code = (await main.Client.CreateJoinCodeAsync(main.InstallationId)).Code;
+        var code = (await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.InstallationId, ClientKind.Agent)).Code;
         var joined = await model.JoinAsync(null, Url, main.InstallationId.ToString(), code);
         joined.Ok.Should().BeTrue($"{name} JOIN: {joined}");
         var saved = await model.SaveTerminalAsync(terminalIp, "pass", enabled: true, requireConfirm: false);
@@ -133,7 +140,7 @@ internal sealed class ClientTopology : IAsyncDisposable
         var fakes = terminals.ToDictionary(t => HikTerminalClient.NormalizeUrl(t.Ip), t => new FakeHikTerminal { SerialNo = t.Serial, LocalTime = null });
         HikTerminalClient TerminalClient(string url, string password) => new(url, "admin", password, new HttpClient(fakes[HikTerminalClient.NormalizeUrl(url)]));
         var model = new AgentSettingsModel(store, Clock, serverHttp: _ => Server.CreateClient(), terminalClientFactory: TerminalClient);
-        var code = (await main.Client.CreateJoinCodeAsync(main.InstallationId)).Code;
+        var code = (await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.InstallationId, ClientKind.Agent)).Code;
         var joined = await model.JoinAsync(null, Url, main.InstallationId.ToString(), code);
         joined.Ok.Should().BeTrue($"{name} JOIN: {joined}");
         foreach (var t in terminals)

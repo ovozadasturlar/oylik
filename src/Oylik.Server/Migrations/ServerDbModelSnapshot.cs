@@ -797,6 +797,11 @@ namespace Oylik.Server.Migrations
                     b.Property<Guid>("InstallationId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("Kind")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<long?>("UsedAt")
                         .HasColumnType("bigint");
 

@@ -53,6 +53,9 @@ public sealed class JoinCode
     public Guid InstallationId { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? UsedAt { get; set; }
+
+    /// <summary>B4 (1c): qanday kalit beriladi — kodni YARATUVCHI belgilaydi; JOIN'dagi tur farq qilsa 400.</summary>
+    public ClientKind Kind { get; set; } = ClientKind.Desktop;
 }
 
 public sealed class Device
@@ -311,6 +314,8 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
         {
             e.Property(x => x.Code).HasMaxLength(Api.PairingCodeLength).IsRequired();
             e.HasIndex(x => new { x.InstallationId, x.Code });
+            // B4 (1c): mavjud (eski) kodlar — Desktop
+            e.Property(x => x.Kind).HasConversion<int>().HasDefaultValue(ClientKind.Desktop).HasSentinel((ClientKind)0);
         });
 
         b.Entity<ServerIdentity>(e =>

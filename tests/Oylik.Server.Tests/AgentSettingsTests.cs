@@ -52,7 +52,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
 
     private async Task<string> JoinCodeAsync(HttpClient main, Guid installationId)
     {
-        var res = await main.PostAsync(Api.Routes.JoinCodes(installationId), null);
+        var res = await (await _server.AdminAsync(main)).PostAsJsonAsync(Api.Routes.JoinCodes(installationId), new CreateJoinCodeRequest(ClientKind.Agent), Api.Json);
         res.EnsureSuccessStatusCode();
         return (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
     }
@@ -120,7 +120,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
 
         // Desktop terminal holatini serverdan ko'radi.
         var mainKey = main.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).First();
-        var statuses = await new ServerClient(url, mainKey, _http).GetTerminalStatusAsync();
+        var statuses = await new ServerClient(url, mainKey, await _server.AdminHttpAsync(mainKey)).GetTerminalStatusAsync();
         statuses.Should().ContainSingle().Which.Online.Should().BeTrue();
 
         // Terminal voqeasi → server (agent kalit bilan events POST).
@@ -272,8 +272,8 @@ public sealed class AgentSettingsTests : IAsyncLifetime
             tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
             tick.Import.Should().BeNull("«Davom et» kutilmoqda");
             var deviceId = AgentAttendance.DeviceId(FakeHikTerminal.Serial);
-            (await mainB.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "terminal qurilmasi B da");
-            (await mainA.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "A dagi qatori ham qoladi (tarix)");
+            (await (await _server.AdminAsync(mainB)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "terminal qurilmasi B da");
+            (await (await _server.AdminAsync(mainA)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "A dagi qatori ham qoladi (tarix)");
 
             // «Davom et» → B ga terminal xodimi import, tanish B da Accepted (A dagi 7 bilan to'qnashmaydi — boshqa o'rnatma).
             await model.ConfirmImportAsync();

@@ -22,6 +22,10 @@ public sealed class TerminalCommandsTests : IDisposable
 
     private ServerClient Client(string? apiKey) => new("http://localhost", apiKey, _server.CreateClient());
 
+    /// <summary>B4 (1b): desktop kaliti boshqaruv yo'llarida admin sessiyasi bilan.</summary>
+    private async Task<ServerClient> DesktopAsync(string apiKey, Guid? installationId = null) =>
+        new("http://localhost", apiKey, await _server.AdminHttpAsync(apiKey, installationId));
+
     private static string ApiKeyOf(HttpClient client) => client.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).Single();
 
     /// <summary>Asosiy desktop + xodim + agent kaliti (JOIN, Kind=Agent).</summary>
@@ -34,8 +38,8 @@ public sealed class TerminalCommandsTests : IDisposable
         var olim = TestServer.Employee("Олим ака") with { TabelNo = "1" };
         await TestServer.PutEmployeesAsync(main, olim);
         _desktopKey = ApiKeyOf(main);
-        var desktop = Client(_desktopKey);
-        var code = (await desktop.CreateJoinCodeAsync(installationId)).Code;
+        var desktop = await DesktopAsync(_desktopKey);
+        var code = (await desktop.CreateJoinCodeAsync(installationId, ClientKind.Agent)).Code;
         var joined = await Client(null).JoinAsync(installationId, code, "Agent (1-zavod)", ClientKind.Agent);
         joined.TabelBase.Should().Be(0, "agent xodim yaratmaydi — tabel diapazoni olmaydi");
         _agentKey = joined.ApiKey;
@@ -340,7 +344,7 @@ public sealed class TerminalCommandsTests : IDisposable
     /// <summary>Ko'p-zavod: ikkinchi agent (2-zavod terminali) — o'z holati, o'z buyruqlari.</summary>
     private async Task<ServerClient> SecondAgentAsync(ServerClient desktop, Guid installationId)
     {
-        var code = (await desktop.CreateJoinCodeAsync(installationId)).Code;
+        var code = (await desktop.CreateJoinCodeAsync(installationId, ClientKind.Agent)).Code;
         return Client((await Client(null).JoinAsync(installationId, code, "Agent (2-zavod)", ClientKind.Agent)).ApiKey);
     }
 
@@ -380,7 +384,8 @@ public sealed class TerminalCommandsTests : IDisposable
         (await StatusOf(() => desktop.CreateCommandAsync(new(TerminalCommandType.PushAll, TargetAgentId: Guid.NewGuid()))))
             .Should().Be(HttpStatusCode.BadRequest, "noma'lum agent");
         var (other, _) = await _server.RegisterAsync("Boshqa");
-        (await StatusOf(() => Client(ApiKeyOf(other)).CreateCommandAsync(new(TerminalCommandType.PushAll, TargetAgentId: id2))))
+        var otherDesktop = await DesktopAsync(ApiKeyOf(other));
+        (await StatusOf(() => otherDesktop.CreateCommandAsync(new(TerminalCommandType.PushAll, TargetAgentId: id2))))
             .Should().Be(HttpStatusCode.BadRequest, "boshqa o'rnatma agenti");
     }
 
@@ -409,15 +414,15 @@ public sealed class TerminalCommandsTests : IDisposable
 
         // Boshqa o'rnatma bu xodimning yuzini ko'rmaydi
         var (other, _) = await _server.RegisterAsync("Boshqa");
-        (await Client(ApiKeyOf(other)).GetFaceAsync(olim.Id)).Should().BeNull();
+        (await (await DesktopAsync(ApiKeyOf(other))).GetFaceAsync(olim.Id)).Should().BeNull();
     }
 
     [Fact]
     public async Task Old_desktop_join_without_kind_still_gets_a_desktop_key_and_a_tabel_range()
     {
         var (main, installationId) = await _server.RegisterAsync();
-        var desktop = Client(ApiKeyOf(main));
-        await Client(null).JoinAsync(installationId, (await desktop.CreateJoinCodeAsync(installationId)).Code, "Agent", ClientKind.Agent);
+        var desktop = await DesktopAsync(ApiKeyOf(main));
+        await Client(null).JoinAsync(installationId, (await desktop.CreateJoinCodeAsync(installationId, ClientKind.Agent)).Code, "Agent", ClientKind.Agent);
 
         // Eski klient — JSON'da Kind yo'q
         var code = (await desktop.CreateJoinCodeAsync(installationId)).Code;
@@ -425,6 +430,6 @@ public sealed class TerminalCommandsTests : IDisposable
         res.EnsureSuccessStatusCode();
         var second = (await res.Content.ReadFromJsonAsync<JoinInstallationResponse>(Api.Json))!;
         second.TabelBase.Should().Be(1_000_001, "agent join sayt raqamini band qilmagan");
-        (await Client(second.ApiKey).GetDevicesAsync()).Should().BeEmpty("desktop kaliti — to'liq ruxsat");
+        (await (await DesktopAsync(second.ApiKey, installationId)).GetDevicesAsync()).Should().BeEmpty("desktop kaliti (+ sessiya) — to'liq ruxsat");
     }
 }

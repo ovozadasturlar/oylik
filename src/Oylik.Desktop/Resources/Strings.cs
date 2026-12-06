@@ -336,7 +336,10 @@ public static partial class Strings
         F($"Manzil boshqa serverga tegishli: {url} — Sozlamalarda tekshiring.", $"Адрес принадлежит другому серверу: {url} — проверьте в настройках.");
 
     // ---------- Ko'p-zavod: ulanish (Bosqich 3) ----------
-    public static string CreateJoinCode => L("Ulanish kodi yaratish", "Создать код подключения");
+    public static string CreateAgentJoinCode => L("Agent uchun kod", "Код для агента");
+    public static string CreateDesktopJoinCode => L("Kompyuter uchun kod", "Код для компьютера");
+    public static string JoinCodeForAgent => L("Agent uchun (terminal ko'prigi)", "Для агента (мост терминала)");
+    public static string JoinCodeForDesktop => L("Kompyuter uchun (Oylik dasturi)", "Для компьютера (программа Oylik)");
     public static string JoinInstallationIdLabel => L("Asosiy kompyuter ID", "ID основного компьютера");
     public static string JoinCodeLabel => L("Ulanish kodi", "Код подключения");
     public static string JoinInstallationIdInvalid => L("Asosiy kompyuter ID noto'g'ri.", "Неверный ID основного компьютера.");
@@ -373,8 +376,8 @@ public static partial class Strings
     // B2.8: v2 Sozlamalar — ulanish kodi
     public static string JoinCodeSectionV2 => L("Ulanish kodi (agent, boshqa kompyuter)", "Код подключения (агент, другой компьютер)");
     public static string JoinCodeHintV2 => L(
-        "Yangi kompyuterda Oylik birinchi ekranida yoki agent sozlamalarida «Mavjud o'rnatmaga ulanish»: shu Kompyuter ID va kodni kiriting. Kod bir martalik, 10 daqiqa amal qiladi; har kompyuter o'z kalitini oladi.",
-        "На новом компьютере на первом экране Oylik или в настройках агента выберите «Подключиться к существующей установке» и введите этот ID компьютера и код. Код одноразовый, действует 10 минут; каждый компьютер получает свой ключ.");
+        "Yangi kompyuterda Oylik birinchi ekranida yoki agent sozlamalarida «Mavjud o'rnatmaga ulanish»: shu Kompyuter ID va kodni kiriting. Agent uchun kod faqat agentga, kompyuter uchun kod faqat Oylik dasturiga mos keladi. Kod bir martalik, 10 daqiqa amal qiladi; har kompyuter o'z kalitini oladi.",
+        "На новом компьютере на первом экране Oylik или в настройках агента выберите «Подключиться к существующей установке» и введите этот ID компьютера и код. Код для агента подходит только агенту, код для компьютера — только программе Oylik. Код одноразовый, действует 10 минут; каждый компьютер получает свой ключ.");
     public static string JoinCodeValidUntil(DateTimeOffset until) => F($"{until:HH:mm} gacha, bir martalik", $"до {until:HH:mm}, одноразовый");
     public static string JoinCopyText(string installationId, string code) => F(
         $"Kompyuter ID: {installationId}\nUlanish kodi: {code}", $"ID компьютера: {installationId}\nКод подключения: {code}");

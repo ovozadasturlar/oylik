@@ -167,7 +167,8 @@ public sealed class ServerConnectionTests : IAsyncLifetime
         new(local, global, _apiKey, _clock,
             url => new HttpClient(extra?.Invoke(url) ?? (url == Local ? _local : _global), disposeHandler: false), options);
 
-    private static async Task<List<DeviceDto>> Devices(ServerClient c) => [.. await c.GetDevicesAsync()];
+    /// <summary>Sinov so'rovi: kalit bilan yetarli v1 yo'l (B4 1b dan beri qurilmalar ro'yxati sessiya talab qiladi).</summary>
+    private static async Task<List<EmployeeDto>> Devices(ServerClient c) => [.. await c.GetEmployeesAsync(null)];
 
     // ---------- Yo'naltirish ----------
 
@@ -180,7 +181,7 @@ public sealed class ServerConnectionTests : IAsyncLifetime
         await _global.WaitHealthsAsync(); // parallel global health fonda tugaydi — natija unga bog'liq emas, faqat sanoq
 
         connection.Route.Should().Be(ServerRoute.Local);
-        _local.Paths.Should().Equal(Api.Routes.Health, Api.Routes.Devices, Api.Routes.Devices);
+        _local.Paths.Should().Equal(Api.Routes.Health, Api.Routes.Employees, Api.Routes.Employees);
         _global.Paths.Should().Equal([Api.Routes.Health], "faqat birinchi tanlovdagi parallel health");
     }
 
@@ -212,7 +213,7 @@ public sealed class ServerConnectionTests : IAsyncLifetime
         localSawGlobal.Should().BeTrue("lokal health tugamasdan global health boshlandi");
         globalSawLocal.Should().BeTrue("global health tugamasdan lokal health boshlangan edi");
         connection.Route.Should().Be(ServerRoute.Global);
-        _global.Paths.Should().Equal([Api.Routes.Health, Api.Routes.Devices], "1 health + 1 so'rov");
+        _global.Paths.Should().Equal([Api.Routes.Health, Api.Routes.Employees], "1 health + 1 so'rov");
         _local.Paths.Should().Equal([Api.Routes.Health], "lokalga 1 health");
     }
 
@@ -243,7 +244,7 @@ public sealed class ServerConnectionTests : IAsyncLifetime
 
         await connection.RunAsync(Devices);
         connection.Route.Should().Be(ServerRoute.Global);
-        _global.Paths.Should().Equal([Api.Routes.Health, Api.Routes.Devices], "global avval tekshiriladi, so'ng SHU so'rov bir marta");
+        _global.Paths.Should().Equal([Api.Routes.Health, Api.Routes.Employees], "global avval tekshiriladi, so'ng SHU so'rov bir marta");
         learned.Should().Be(_serverId);
         routes.Should().Equal(ServerRoute.Global);
 

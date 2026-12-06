@@ -80,9 +80,10 @@ public sealed class V2SettingsTests : IAsyncLifetime
         var vm = await PageAsync();
         vm.HasKeyApi.Should().BeTrue();
         vm.HasJoinCode.Should().BeFalse();
-        await vm.CreateJoinCodeCommand.ExecuteAsync(null);
+        await vm.CreateAgentJoinCodeCommand.ExecuteAsync(null);
         vm.Error.Should().BeNull();
         vm.JoinCodeValue.Should().MatchRegex("^[0-9]{6}$");
+        vm.JoinCodeKindText.Should().Be(Strings.JoinCodeForAgent, "B4 (1c): tur server javobidan");
         vm.JoinCodeUntil.Should().Be(Strings.JoinCodeValidUntil(TimeZoneInfo.ConvertTime(_server.Clock.GetUtcNow().AddMinutes(10), Uz)));
         vm.InstallationIdText.Should().Be(_installation.ToString(), "kalit va ID shu o'rnatmaniki");
 
@@ -411,8 +412,8 @@ public sealed class V2SettingsTests : IAsyncLifetime
         var vm = await PageAsync();
         vm.HasNoTerminals.Should().BeTrue();
 
-        var desktop = new ServerClient("http://localhost", _apiKey, _server.CreateClient());
-        var code = (await desktop.CreateJoinCodeAsync(_installation)).Code;
+        var desktop = new ServerClient("http://localhost", _apiKey, await _server.AdminHttpAsync(_apiKey)); // B4 (1b): admin sessiyasi
+        var code = (await desktop.CreateJoinCodeAsync(_installation, ClientKind.Agent)).Code;
         var joined = await new ServerClient("http://localhost", null, _server.CreateClient()).JoinAsync(_installation, code, "Agent (1-zavod)", ClientKind.Agent);
         var agent = _server.CreateClient();
         agent.DefaultRequestHeaders.Add(Api.ApiKeyHeader, joined.ApiKey);

@@ -115,7 +115,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
 
     private async Task<string> JoinCodeAsync(HttpClient main, Guid installationId)
     {
-        var res = await main.PostAsync(Api.Routes.JoinCodes(installationId), null);
+        var res = await (await _server.AdminAsync(main)).PostAsJsonAsync(Api.Routes.JoinCodes(installationId), new CreateJoinCodeRequest(ClientKind.Agent), Api.Json);
         res.EnsureSuccessStatusCode();
         return (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
     }
@@ -259,7 +259,7 @@ public sealed class AgentConnectionTests : IAsyncLifetime
 
         // Boshqa serverdagi o'rnatmaga ulanish: avval tasdiq so'raladi (kod yuborilmaydi), tasdiq bilan — yangi kimlik va kalit.
         var (otherMain, otherInstallation) = await _other.RegisterAsync("Boshqa");
-        var res = await otherMain.PostAsync(Api.Routes.JoinCodes(otherInstallation), null);
+        var res = await (await _other.AdminAsync(otherMain)).PostAsJsonAsync(Api.Routes.JoinCodes(otherInstallation), new CreateJoinCodeRequest(ClientKind.Agent), Api.Json);
         var code = (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
         var r = await model.JoinAsync(null, Other, otherInstallation.ToString(), code);
         r.Outcome.Should().Be(AgentJoinOutcome.DifferentServer);

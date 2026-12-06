@@ -575,15 +575,23 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasJoinCode))] private string? _joinCodeValue;
     [ObservableProperty] private string? _joinCodeUntil;
+    /// <summary>B4 (1c): kod kim uchun («Agent uchun» / «Kompyuter uchun») — server javobidagi tur.</summary>
+    [ObservableProperty] private string? _joinCodeKindText;
     public bool HasJoinCode => JoinCodeValue is not null;
 
     [RelayCommand]
-    private Task CreateJoinCodeAsync() => RunAsync(async () =>
+    private Task CreateAgentJoinCodeAsync() => CreateJoinCodeAsync(ClientKind.Agent);
+
+    [RelayCommand]
+    private Task CreateDesktopJoinCodeAsync() => CreateJoinCodeAsync(ClientKind.Desktop);
+
+    private Task CreateJoinCodeAsync(ClientKind kind) => RunAsync(async () =>
     {
         if (KeyApi is not { } api)
             return;
-        var res = await api.CreateJoinCodeAsync();
+        var res = await api.CreateJoinCodeAsync(kind);
         JoinCodeValue = res.Code;
+        JoinCodeKindText = res.Kind == ClientKind.Agent ? Strings.JoinCodeForAgent : Strings.JoinCodeForDesktop;
         JoinCodeUntil = Strings.JoinCodeValidUntil(TimeZoneInfo.ConvertTime(res.ExpiresAt, _zone));
     });
 

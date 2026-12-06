@@ -70,9 +70,61 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
         var res = await CreateClient().PostAsJsonAsync(Api.Routes.Installations, new RegisterInstallationRequest(name, RegistrationKey, id), Api.Json);
         res.EnsureSuccessStatusCode();
         var body = (await res.Content.ReadFromJsonAsync<RegisterInstallationResponse>(Api.Json))!;
+        Remember(body);
         var client = CreateClient();
         client.DefaultRequestHeaders.Add(Api.ApiKeyHeader, body.ApiKey);
         return (client, body.InstallationId);
+    }
+
+    // B4 (1b): desktop kaliti boshqaruv yo'llarida (juftlash, join, qurilmalar, yuz, buyruqlar) v2 admin sessiyasi bilan yuradi
+    private readonly Dictionary<Guid, string> _adminPasswords = [];
+    private readonly Dictionary<string, Guid> _keyInstallations = [];
+    private readonly Dictionary<string, string> _adminTokens = [];
+
+    /// <summary>To'g'ridan ro'yxatdan o'tgan (eski klient orqali) o'rnatma — keyin <see cref="AdminAsync"/> ishlashi uchun.</summary>
+    public void Remember(RegisterInstallationResponse body)
+    {
+        _keyInstallations[body.ApiKey] = body.InstallationId;
+        if (body.AdminPassword is { } password)
+            _adminPasswords[body.InstallationId] = password;
+    }
+
+    /// <summary>
+    /// Kalitli (sessiyasiz) desktop klienti → o'sha kalit + o'rnatma admin sessiyasi (bir marta kiriladi, keshlanadi). Klientda sessiya
+    /// bo'lsa — o'zi. JOIN qilingan kalit uchun <paramref name="installationId"/> beriladi (admin paroli ro'yxatdan o'tishdan).
+    /// </summary>
+    public async Task<HttpClient> AdminAsync(HttpClient desktop, Guid? installationId = null)
+    {
+        if (desktop.DefaultRequestHeaders.Authorization is not null)
+            return desktop;
+        var key = desktop.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).Single();
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(Api.ApiKeyHeader, key);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await AdminTokenAsync(key, installationId));
+        return client;
+    }
+
+    /// <summary>
+    /// Eski klient (<c>Oylik.Data.Sync.ServerClient</c> — kalitni o'zi qo'shadi) uchun HttpClient: faqat admin sessiyasi (Bearer).
+    /// </summary>
+    public async Task<HttpClient> AdminHttpAsync(string apiKey, Guid? installationId = null)
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await AdminTokenAsync(apiKey, installationId));
+        return client;
+    }
+
+    /// <summary>O'rnatma admin sessiya tokeni — kalit bo'yicha bir marta kiriladi (kirish chegarasi: daqiqasiga 10).</summary>
+    public async Task<string> AdminTokenAsync(string apiKey, Guid? installationId = null)
+    {
+        if (_adminTokens.TryGetValue(apiKey, out var cached))
+            return cached;
+        var installation = installationId ?? (_keyInstallations.TryGetValue(apiKey, out var id) ? id
+            : throw new InvalidOperationException("Kalit o'rnatmasi noma'lum — installationId bering."));
+        var password = _adminPasswords.TryGetValue(installation, out var p) ? p
+            : throw new InvalidOperationException("Admin paroli noma'lum (RegisterAsync/RegisterV2Async orqali yarating).");
+        var (_, login) = await LoginV2Async(apiKey, "admin", password);
+        return _adminTokens[apiKey] = login.Token;
     }
 
     /// <summary>Bosqich 7: ro'yxatdan o'tish + admin bir martalik paroli; kalitli klient (sessiyasiz).</summary>
@@ -82,6 +134,7 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
         var res = await CreateClient().PostAsJsonAsync(Api.Routes.Installations, new RegisterInstallationRequest(name, RegistrationKey, id), Api.Json);
         res.EnsureSuccessStatusCode();
         var body = (await res.Content.ReadFromJsonAsync<RegisterInstallationResponse>(Api.Json))!;
+        Remember(body);
         var client = CreateClient();
         client.DefaultRequestHeaders.Add(Api.ApiKeyHeader, body.ApiKey);
         return (client, body.InstallationId, body.ApiKey, body.AdminPassword!);
@@ -103,7 +156,7 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
 
     public async Task<string> PairingCodeAsync(HttpClient desktop, Guid installationId)
     {
-        var res = await desktop.PostAsync(Api.Routes.PairingCodes(installationId), null);
+        var res = await (await AdminAsync(desktop, installationId)).PostAsync(Api.Routes.PairingCodes(installationId), null);
         res.EnsureSuccessStatusCode();
         return (await res.Content.ReadFromJsonAsync<PairingCodeResponse>(Api.Json))!.Code;
     }

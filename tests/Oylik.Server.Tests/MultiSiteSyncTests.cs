@@ -54,15 +54,22 @@ public sealed class MultiSiteSyncTests : IAsyncLifetime
 
     private ServerClient Client(Site site) => new(site.Service.Settings.ServerUrl!, site.Service.Settings.ApiKey, _http);
 
+    /// <summary>B4 (1b): join kodi — desktop kaliti + admin sessiyasi.</summary>
+    private async Task<ServerClient> AdminClientAsync(Site site) =>
+        new(site.Service.Settings.ServerUrl!, site.Service.Settings.ApiKey, await _server.AdminHttpAsync(site.Service.Settings.ApiKey!));
+
     /// <summary>1-zavod — asosiy (ro'yxatdan o'tadi), 2-zavod — ulanish kodi bilan qo'shiladi.</summary>
     private async Task<(Site Main, Site Second)> TwoSitesAsync()
     {
         var main = await OpenSiteAsync("main");
         var reg = await new ServerClient(_url, null, _http).RegisterAsync("Korxona", TestServer.RegistrationKey, main.Service.Settings.InstallationId);
+        _server.Remember(reg);
+        // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan (ikkala sayt bir o'rnatma)
+        _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await _server.AdminTokenAsync(reg.ApiKey));
         await main.Service.SaveServerConnectionAsync(null, _url, reg.ApiKey);
 
         var second = await OpenSiteAsync("second");
-        var code = await Client(main).CreateJoinCodeAsync(main.Service.Settings.InstallationId);
+        var code = await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.Service.Settings.InstallationId);
         var join = await new ServerClient(_url, null, _http).JoinAsync(main.Service.Settings.InstallationId, code.Code, "2-zavod");
         await second.Service.SaveJoinedInstallationAsync(null, _url, join.InstallationId, join.ApiKey, join.TabelBase);
         return (main, second);
@@ -170,7 +177,7 @@ public sealed class MultiSiteSyncTests : IAsyncLifetime
 
         // Yangi ulangan uchinchi zavod — o'chirilgan xodimni umuman yaratmaydi.
         var third = await OpenSiteAsync("third");
-        var code = await Client(main).CreateJoinCodeAsync(main.Service.Settings.InstallationId);
+        var code = await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.Service.Settings.InstallationId);
         var join = await new ServerClient(_url, null, _http).JoinAsync(main.Service.Settings.InstallationId, code.Code, "3-zavod");
         join.TabelBase.Should().Be(2_000_001);
         await third.Service.SaveJoinedInstallationAsync(null, _url, join.InstallationId, join.ApiKey, join.TabelBase);

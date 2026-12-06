@@ -21,9 +21,10 @@ public sealed class ClientPrimitivesTests : IDisposable
     private async Task<(ServerClient Agent1, ServerClient Agent2)> AgentsAsync()
     {
         var (desktop, installation) = await _server.RegisterAsync();
-        var desktopClient = Client(desktop.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).Single());
+        var key = desktop.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).Single();
+        var desktopClient = new ServerClient("http://localhost", key, await _server.AdminHttpAsync(key)); // B4 (1b): admin sessiyasi
         async Task<ServerClient> JoinAsync(string name) =>
-            Client((await Client(null).JoinAsync(installation, (await desktopClient.CreateJoinCodeAsync(installation)).Code, name, ClientKind.Agent)).ApiKey);
+            Client((await Client(null).JoinAsync(installation, (await desktopClient.CreateJoinCodeAsync(installation, ClientKind.Agent)).Code, name, ClientKind.Agent)).ApiKey);
         return (await JoinAsync("Agent 1"), await JoinAsync("Agent 2"));
     }
 

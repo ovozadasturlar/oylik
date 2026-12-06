@@ -65,8 +65,8 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
 
     private async Task<HttpClient> JoinAgentAsync(string name)
     {
-        var desktop = new ServerClient("http://localhost", _apiKey, _server.CreateClient());
-        var code = (await desktop.CreateJoinCodeAsync(_installation)).Code;
+        var desktop = new ServerClient("http://localhost", _apiKey, await _server.AdminHttpAsync(_apiKey));
+        var code = (await desktop.CreateJoinCodeAsync(_installation, ClientKind.Agent)).Code;
         var joined = await new ServerClient("http://localhost", null, _server.CreateClient()).JoinAsync(_installation, code, name, ClientKind.Agent);
         return KeyClient(joined.ApiKey);
     }
@@ -112,7 +112,7 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
     {
         var (desktop2, installation2, apiKey2, password2) = await _server.RegisterV2Async("2-korxona");
         var (bux2, _) = await _server.LoginV2Async(apiKey2, "admin", password2);
-        var code = (await new ServerClient("http://localhost", apiKey2, _server.CreateClient()).CreateJoinCodeAsync(installation2)).Code;
+        var code = (await new ServerClient("http://localhost", apiKey2, await _server.AdminHttpAsync(apiKey2)).CreateJoinCodeAsync(installation2, ClientKind.Agent)).Code;
         var agent2 = KeyClient((await new ServerClient("http://localhost", null, _server.CreateClient())
             .JoinAsync(installation2, code, "Agent (2-zavod)", ClientKind.Agent)).ApiKey);
         var res = await bux2.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Бекзод"), Api.Json);
@@ -135,20 +135,20 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
         (await EventsAsync(_olim.Id)).Should().ContainSingle().Which.DeviceId.Should().Be(deviceId);
 
         // har o'rnatmada o'z qatori va nomi (v1 devices — o'rnatma bo'yicha)
-        (await desktop2.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!
+        (await (await _server.AdminAsync(desktop2)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!
             .Should().ContainSingle(d => d.Id == deviceId).Which.Name.Should().Be("Darvoza");
-        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!
+        (await (await _server.AdminAsync(_desktop)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!
             .Should().ContainSingle(d => d.Id == deviceId).Which.Name.Should().Be("Kirish");
 
         // nomni o'zgartirish faqat o'z o'rnatmasida
         (await agent2.PutAsJsonAsync(ApiV2.Routes.Terminals, new List<TerminalConfigDto> { new("SN-IN", "Asosiy darvoza", TerminalMode.In, true) }, Api.Json))
             .EnsureSuccessStatusCode();
-        (await desktop2.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Asosiy darvoza");
-        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Kirish");
+        (await (await _server.AdminAsync(desktop2)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Asosiy darvoza");
+        (await (await _server.AdminAsync(_desktop)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Kirish");
 
         // bekor qilish ham faqat o'z o'rnatmasida
-        (await desktop2.PostAsync(Api.Routes.DeactivateDevice(deviceId), null)).EnsureSuccessStatusCode();
-        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).IsActive.Should().BeTrue();
+        (await (await _server.AdminAsync(desktop2)).PostAsync(Api.Routes.DeactivateDevice(deviceId), null)).EnsureSuccessStatusCode();
+        (await (await _server.AdminAsync(_desktop)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).IsActive.Should().BeTrue();
     }
 
     /// <summary>Telefon Id'si shu o'rnatmada terminal sifatida berilsa — rad (telefon qatori terminalga aylanmaydi).</summary>
@@ -159,7 +159,7 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
         var status = await _agent.PostAsJsonAsync(ApiV2.Routes.TerminalStatus,
             new List<TerminalStatusV2Dto> { new("SN-OUT", true, At(12, 9), null, 1, 1, 0, phoneId) }, Api.Json);
         await ProblemAsync(status, HttpStatusCode.BadRequest, ProblemCodes.Validation);
-        (await _desktop.GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == phoneId).Name.Should().Be("Qorovul-1");
+        (await (await _server.AdminAsync(_desktop)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == phoneId).Name.Should().Be("Qorovul-1");
     }
 
     [Fact]
@@ -257,7 +257,7 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
         using var server = new TestServer(legacyDesktopSync: false);
         var (desktop, installation) = await server.RegisterAsync();
         var desktopKey = desktop.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).Single();
-        var code = (await new ServerClient("http://localhost", desktopKey, server.CreateClient()).CreateJoinCodeAsync(installation)).Code;
+        var code = (await new ServerClient("http://localhost", desktopKey, await server.AdminHttpAsync(desktopKey)).CreateJoinCodeAsync(installation, ClientKind.Agent)).Code;
         var joined = await new ServerClient("http://localhost", null, server.CreateClient()).JoinAsync(installation, code, "Agent", ClientKind.Agent);
         var agent = server.CreateClient();
         agent.DefaultRequestHeaders.Add(Api.ApiKeyHeader, joined.ApiKey);

@@ -91,7 +91,7 @@ public sealed class SyncHubTests : IAsyncLifetime
         // Qurilma bog'lash va uzish → Devices
         var (_, deviceId) = await _server.PairAsync(desktop, installationId);
         (await NextAsync(nudges)).Should().Be(new SyncNudge(SyncTopic.Devices));
-        (await desktop.PostAsync($"/api/devices/{deviceId}/deactivate", null)).EnsureSuccessStatusCode();
+        (await (await _server.AdminAsync(desktop)).PostAsync($"/api/devices/{deviceId}/deactivate", null)).EnsureSuccessStatusCode();
         (await NextAsync(nudges)).Should().Be(new SyncNudge(SyncTopic.Devices));
     }
 
@@ -102,7 +102,7 @@ public sealed class SyncHubTests : IAsyncLifetime
         var (other, _) = await _server.RegisterAsync("Boshqa korxona");
 
         // 2-zavod shu o'rnatmaga ulanadi (alohida ApiKey, bir InstallationId — Bosqich 3)
-        var code = (await (await main.PostAsync(Api.Routes.JoinCodes(installationId), null))
+        var code = (await (await (await _server.AdminAsync(main)).PostAsync(Api.Routes.JoinCodes(installationId), null))
             .Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
         var join = (await (await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
             new JoinInstallationRequest(installationId, code, "2-zavod"), Api.Json)).Content.ReadFromJsonAsync<JoinInstallationResponse>(Api.Json))!;

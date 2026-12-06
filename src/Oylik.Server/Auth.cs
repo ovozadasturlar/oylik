@@ -92,8 +92,30 @@ public sealed class AuthFilter(CallerKind allowed) : IEndpointFilter
     }
 }
 
+/// <summary>
+/// B4 (1b): desktop kaliti yolg'iz (sessiyasiz, rolsiz) boshqaruv amallarini bajarmaydi — chaqiruvchi desktop kaliti bo'lsa v2 sessiya
+/// (<c>Authorization: Bearer</c>) va rol talab qilinadi (<see cref="V2.V2AuthFilter"/>). Agent kaliti va telefon tokeni o'zgarmaydi
+/// (ular uchun ruxsatni <see cref="AuthFilter"/> belgilaydi). <see cref="AuthFilter"/>dan KEYIN qo'yiladi.
+/// </summary>
+public sealed class DesktopUserGate(Contracts.V2.UserRole[] roles) : IEndpointFilter
+{
+    private readonly V2.V2AuthFilter _session = new(roles);
+
+    public ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        Caller.Get(context.HttpContext) is { IsDevice: false, IsAgent: false }
+            ? _session.InvokeAsync(context, next)
+            : next(context);
+}
+
 public static class AuthExtensions
 {
+    /// <summary>B4 (1b): telefon juftlash, join kodi, qurilmalar, yuz, terminal buyruqlari — desktop tomonidan faqat shu rollar.</summary>
+    public static readonly Contracts.V2.UserRole[] DeviceManagers = [Contracts.V2.UserRole.Admin, Contracts.V2.UserRole.Buxgalter];
+
     public static TBuilder RequireCaller<TBuilder>(this TBuilder builder, CallerKind kind) where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter(new AuthFilter(kind));
+
+    /// <summary><see cref="RequireCaller{TBuilder}"/> + desktop kaliti bo'lsa v2 sessiya va <see cref="DeviceManagers"/> roli.</summary>
+    public static TBuilder RequireCallerWithDesktopUser<TBuilder>(this TBuilder builder, CallerKind kind) where TBuilder : IEndpointConventionBuilder =>
+        builder.AddEndpointFilter(new AuthFilter(kind)).AddEndpointFilter(new DesktopUserGate(DeviceManagers));
 }

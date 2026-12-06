@@ -116,7 +116,7 @@ public sealed class AuthV2Tests : IDisposable
         (await phone.GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.OK, "v1 telefon yo'llari o'zgarmaydi");
 
         // Agent kaliti — v2 foydalanuvchi yo'llariga ham, kirishga ham 403
-        var code = (await (await desktop.PostAsync(Api.Routes.JoinCodes(id), null)).Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
+        var code = (await (await (await _server.AdminAsync(desktop)).PostAsJsonAsync(Api.Routes.JoinCodes(id), new CreateJoinCodeRequest(ClientKind.Agent), Api.Json)).Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
         var join = await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation, new JoinInstallationRequest(id, code, "agent", ClientKind.Agent), Api.Json);
         var agentKey = (await join.Content.ReadFromJsonAsync<JoinInstallationResponse>(Api.Json))!.ApiKey;
         await ProblemAsync(await LoginRawAsync(agentKey, "admin", password), HttpStatusCode.Forbidden, ProblemCodes.NoPermission);

@@ -55,12 +55,12 @@ public static class Endpoints
                 info.ServerId, host.Value.LanPort, Contracts.V2.ApiV2.Protocol));
 
         app.MapPost(Api.Routes.Installations, RegisterInstallation);
-        app.MapPost("/api/installations/{id:guid}/pairing-codes", CreatePairingCode).RequireCaller(CallerKind.Desktop);
+        app.MapPost("/api/installations/{id:guid}/pairing-codes", CreatePairingCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapPost(Api.Routes.PairDevice, PairDevice).RequireRateLimiting(PairRateLimitPolicy);
-        app.MapPost("/api/installations/{id:guid}/join-codes", CreateJoinCode).RequireCaller(CallerKind.Desktop);
+        app.MapPost("/api/installations/{id:guid}/join-codes", CreateJoinCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapPost(Api.Routes.JoinInstallation, JoinInstallation).RequireRateLimiting(JoinRateLimitPolicy);
-        app.MapGet(Api.Routes.Devices, ListDevices).RequireCaller(CallerKind.Desktop);
-        app.MapPost("/api/devices/{id:guid}/deactivate", DeactivateDevice).RequireCaller(CallerKind.Desktop);
+        app.MapGet(Api.Routes.Devices, ListDevices).RequireCallerWithDesktopUser(CallerKind.Desktop);
+        app.MapPost("/api/devices/{id:guid}/deactivate", DeactivateDevice).RequireCallerWithDesktopUser(CallerKind.Desktop);
 
         // Bosqich 5: agent kaliti — employees GET, PUT (faqat yangi tabel), events POST; qolganlari 403.
         var legacy = new LegacyDesktopGate();
@@ -135,9 +135,15 @@ public static class Endpoints
 
     // ---------- Ko'p-zavod: ulanish (Bosqich 3) ----------
 
-    /// <summary>Ikkinchi mashina uchun ulanish kodi: 6 xona, 10 daqiqa, bir martalik. Telefon kodlaridan alohida jadval.</summary>
-    private static async Task<IResult> CreateJoinCode(Guid id, HttpContext http, ServerDb db, TimeProvider clock)
+    /// <summary>
+    /// Ikkinchi mashina uchun ulanish kodi: 6 xona, 10 daqiqa, bir martalik. Telefon kodlaridan alohida jadval. B4 (1c): kalit turi
+    /// (<see cref="CreateJoinCodeRequest.Kind"/>; tana yo'q — Desktop) kodga yoziladi.
+    /// </summary>
+    private static async Task<IResult> CreateJoinCode(Guid id, CreateJoinCodeRequest? req, HttpContext http, ServerDb db, TimeProvider clock)
     {
+        var kind = req?.Kind ?? ClientKind.Desktop;
+        if (kind is not (ClientKind.Desktop or ClientKind.Agent))
+            return Problem(StatusCodes.Status400BadRequest, "Kod turi noto'g'ri.");
         var caller = Caller.Get(http);
         if (caller.InstallationId != id)
             return Problem(StatusCodes.Status403Forbidden, "Boshqa o'rnatma.");
@@ -148,9 +154,9 @@ public static class Endpoints
         while (await db.JoinCodes.AnyAsync(c => c.Code == code && c.InstallationId == id && c.UsedAt == null && c.ExpiresAt > now));
 
         var expiresAt = now + Api.PairingCodeLifetime;
-        db.JoinCodes.Add(new JoinCode { Code = code, InstallationId = id, ExpiresAt = expiresAt });
+        db.JoinCodes.Add(new JoinCode { Code = code, InstallationId = id, ExpiresAt = expiresAt, Kind = kind });
         await db.SaveChangesAsync();
-        return Results.Ok(new JoinCodeResponse(code, expiresAt));
+        return Results.Ok(new JoinCodeResponse(code, expiresAt, kind));
     }
 
     /// <summary>
@@ -179,10 +185,15 @@ public static class Endpoints
         var installation = await db.Installations.FirstOrDefaultAsync(i => i.Id == req.InstallationId);
         if (installation is null)
             return Problem(StatusCodes.Status400BadRequest, "Kod noto'g'ri.");
+        // B4 (1c): tur kodniki — agent kodi bilan desktop kaliti (va aksincha) olinmaydi; kod ishlatilmaydi (to'g'ri mashina ola oladi)
+        var kind = req.Kind == ClientKind.Agent ? ClientKind.Agent : ClientKind.Desktop;
+        if (kind != match.Kind)
+            return Problem(StatusCodes.Status400BadRequest, match.Kind == ClientKind.Agent
+                ? "Bu kod agent uchun — kompyuter uchun kod yarating."
+                : "Bu kod kompyuter uchun — agent uchun kod yarating.");
 
         match.UsedAt = now;
         // Bosqich 5: agent xodim yaratmaydi (terminal raqamlari bilan import qiladi) — sayt/tabel diapazoni olmaydi (TabelBase 0).
-        var kind = req.Kind == ClientKind.Agent ? ClientKind.Agent : ClientKind.Desktop;
         var siteIndex = 0;
         if (kind == ClientKind.Desktop)
         {

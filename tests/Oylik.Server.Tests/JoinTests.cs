@@ -20,7 +20,7 @@ public sealed class JoinTests : IDisposable
     }
 
     private async Task<string> JoinCodeAsync(HttpClient desktop, Guid installationId) =>
-        (await Read<JoinCodeResponse>(await desktop.PostAsync(Api.Routes.JoinCodes(installationId), null))).Code;
+        (await Read<JoinCodeResponse>(await (await _server.AdminAsync(desktop, installationId)).PostAsync(Api.Routes.JoinCodes(installationId), null))).Code;
 
     private Task<HttpResponseMessage> JoinAsync(Guid installationId, string code, string name = "2-zavod") =>
         _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation, new JoinInstallationRequest(installationId, code, name), Api.Json);
@@ -99,6 +99,43 @@ public sealed class JoinTests : IDisposable
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    /// <summary>
+    /// B4 (1c): kalit turini kodni YARATUVCHI belgilaydi — agent kodi bilan desktop kaliti (to'liq huquq) olinmaydi va aksincha;
+    /// tur mos kelmasa kod ishlatilmaydi (to'g'ri mashina shu kod bilan ulanadi). Tanasiz (eski klient) — Desktop.
+    /// </summary>
+    [Fact]
+    public async Task Join_kind_comes_from_the_code_not_from_the_joining_machine()
+    {
+        var (main, installationId) = await _server.RegisterAsync();
+        var admin = await _server.AdminAsync(main);
+
+        var agentCode = await Read<JoinCodeResponse>(await admin.PostAsJsonAsync(Api.Routes.JoinCodes(installationId),
+            new CreateJoinCodeRequest(ClientKind.Agent), Api.Json));
+        agentCode.Kind.Should().Be(ClientKind.Agent);
+        var asDesktop = await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
+            new JoinInstallationRequest(installationId, agentCode.Code, "begona", ClientKind.Desktop), Api.Json);
+        asDesktop.StatusCode.Should().Be(HttpStatusCode.BadRequest, "agent kodi bilan desktop kaliti olinmaydi");
+        // eski klient (JSON'da Kind yo'q) ham Desktop so'ragan hisoblanadi
+        (await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation, new { installationId, code = agentCode.Code, name = "eski" }, Api.Json))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var agent = await Read<JoinInstallationResponse>(await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
+            new JoinInstallationRequest(installationId, agentCode.Code, "Agent", ClientKind.Agent), Api.Json));
+        agent.TabelBase.Should().Be(0, "kod ishlatilmagan edi — agent oldi");
+
+        var desktopCode = await Read<JoinCodeResponse>(await admin.PostAsync(Api.Routes.JoinCodes(installationId), null));
+        desktopCode.Kind.Should().Be(ClientKind.Desktop, "tanasiz — Desktop");
+        (await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
+            new JoinInstallationRequest(installationId, desktopCode.Code, "Agent", ClientKind.Agent), Api.Json))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "kompyuter kodi bilan agent kaliti ham olinmaydi");
+        (await Read<JoinInstallationResponse>(await JoinAsync(installationId, desktopCode.Code))).TabelBase.Should().BeGreaterThan(0);
+
+        // Kalit turlari: bitta agent, bitta (yangi) desktop — begona tur yaratilmagan
+        using var scope = _server.Services.CreateScope();
+        var keys = await scope.ServiceProvider.GetRequiredService<ServerDb>().ApiKeys.AsNoTracking()
+            .Where(k => k.InstallationId == installationId).Select(k => k.Kind).ToListAsync();
+        keys.Should().BeEquivalentTo([ClientKind.Desktop, ClientKind.Agent, ClientKind.Desktop]);
+    }
+
     [Fact]
     public async Task Only_the_installations_desktop_can_create_join_codes()
     {
@@ -108,8 +145,8 @@ public sealed class JoinTests : IDisposable
 
         (await _server.CreateClient().PostAsync(Api.Routes.JoinCodes(installationId), null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await phone.PostAsync(Api.Routes.JoinCodes(installationId), null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await other.PostAsync(Api.Routes.JoinCodes(installationId), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await main.PostAsync(Api.Routes.JoinCodes(otherId), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await (await _server.AdminAsync(other)).PostAsync(Api.Routes.JoinCodes(installationId), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await (await _server.AdminAsync(main)).PostAsync(Api.Routes.JoinCodes(otherId), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

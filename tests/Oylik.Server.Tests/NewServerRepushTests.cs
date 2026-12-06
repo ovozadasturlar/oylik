@@ -70,9 +70,16 @@ public sealed class NewServerRepushTests : IAsyncLifetime
     private static async Task<Guid> ServerIdOf(HttpClient http) =>
         (await http.GetFromJsonAsync<HealthResponse>(Api.Routes.Health, Api.Json))!.ServerId!.Value;
 
-    private async Task<string> RegisterAsync(HttpClient http) =>
-        (await new ServerClient(http.BaseAddress!.ToString(), null, http)
-            .RegisterAsync("Korxona", TestServer.RegistrationKey, _desktop.Settings.InstallationId)).ApiKey;
+    private async Task<string> RegisterAsync(HttpClient http)
+    {
+        var res = await new ServerClient(http.BaseAddress!.ToString(), null, http)
+            .RegisterAsync("Korxona", TestServer.RegistrationKey, _desktop.Settings.InstallationId);
+        var server = http == _oldClient ? _old : _new;
+        server.Remember(res);
+        // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await server.AdminTokenAsync(res.ApiKey));
+        return res.ApiKey;
+    }
 
     private ServerClient Client(HttpClient http) => new(http.BaseAddress!.ToString(), _desktop.Settings.ApiKey, http);
 
@@ -87,7 +94,8 @@ public sealed class NewServerRepushTests : IAsyncLifetime
         await _desktop.SaveServerConnectionAsync(null, _oldClient.BaseAddress!.ToString(), await RegisterAsync(_oldClient), await ServerIdOf(_oldClient));
         await _sync.RunAsync(Client(_oldClient));
 
-        var code = await Client(_oldClient).CreatePairingCodeAsync(_desktop.Settings.InstallationId);
+        var code = await new ServerClient(_oldClient.BaseAddress!.ToString(), _desktop.Settings.ApiKey,
+            await _old.AdminHttpAsync(_desktop.Settings.ApiKey!, _desktop.Settings.InstallationId)).CreatePairingCodeAsync(_desktop.Settings.InstallationId);
         var pair = await _oldClient.PostAsJsonAsync(Api.Routes.PairDevice,
             new PairDeviceRequest(_desktop.Settings.InstallationId, code.Code, "Qorovul-1"), Api.Json);
         var phone = _old.Bearer((await pair.Content.ReadFromJsonAsync<PairDeviceResponse>(Api.Json))!.DeviceToken);
