@@ -60,7 +60,11 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
     {
         var service = new PayrollService(Paths, _server.Clock);
         await service.InitializeAsync(dailyBackup: false);
-        await service.SaveSettingsAsync(s => s.CompanyName = "Sinov korxona");
+        await service.SaveSettingsAsync(s =>
+        {
+            s.CompanyName = "Sinov korxona";
+            s.AbsentAfterMinutes = 45;
+        });
         var october = new MonthKey(2026, 10);
         await service.ImportAsync(ExcelImporter.Read(SamplePath(), 30), new ImportOptions(october));
         var oct = service.FindPeriod(october)!;
@@ -134,7 +138,8 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         var (phone, _) = await _server.PairAsync(desktop, installation);
         (await phone.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Should().Contain(e => e.Id == olim.Id && e.FullName == olim.FullName);
         (await phone.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0", Api.Json))!.Events.Should().HaveCount(2);
-        (await admin.GetFromJsonAsync<SettingsDto>(ApiV2.Routes.Settings, Api.Json))!.CompanyName.Should().Be("Sinov korxona");
+        var legacySettings = (await admin.GetFromJsonAsync<SettingsDto>(ApiV2.Routes.Settings, Api.Json))!;
+        (legacySettings.CompanyName, legacySettings.Policy.AbsentAfterMinutes).Should().Be(("Sinov korxona", 45), "H12 «Kelmadi» chegarasi ham ko'chadi");
         var audit = (await admin.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?limit=500", Api.Json))!;
         audit.Items.Should().Contain(a => a.UserLogin == LegacyImportEndpoints.ImportLogin).And.Contain(a => a.Action == "Installation.ImportLegacy");
 

@@ -27,6 +27,10 @@ public sealed partial class BranchRowV2(SettingsPageViewModel parent, BranchDto 
 
     [RelayCommand]
     private Task MoveDown() => parent.MoveBranchAsync(this, +1);
+
+    /// <summary>Server tekshiradi: xodimi (yoki oylarda qatori) bor tarmoq o'chmaydi.</summary>
+    [RelayCommand]
+    private Task Delete() => parent.DeleteBranchAsync(this);
 }
 
 /// <summary>Sozlamalar → Ish jadvallari: bitta shablon (biriktirilgani o'chirilmaydi).</summary>
@@ -237,6 +241,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _overtimeValue;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _greenPercent;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _yellowPercent;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDirty))] private decimal? _absentAfterMinutes;
 
     public bool HasOvertimeValue => OvertimeIndex > 0;
 
@@ -263,6 +268,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
         };
         GreenPercent = s.Policy.GreenPercent ?? 95;
         YellowPercent = s.Policy.YellowPercent ?? 75;
+        AbsentAfterMinutes = s.Policy.AbsentAfterMinutes ?? 60;
         _loadingSettings = false;
         OnPropertyChanged(nameof(IsDirty));
     }
@@ -276,7 +282,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             mode == OvertimeMode.Coefficient ? OvertimeValue ?? 1m : null,
             mode == OvertimeMode.HourlyRate ? (long)(OvertimeValue ?? 0) : null,
             (int)(GreenPercent ?? 95),
-            (int)(YellowPercent ?? 75));
+            (int)(YellowPercent ?? 75),
+            (int)(AbsentAfterMinutes ?? 60));
         return new UpdateSettingsRequest(CompanyName.Trim(), (int)(DaysInMonth ?? 0), (int)(HoursPerDay ?? 0), QuickEntry, policy, _settings?.RowVersion ?? "");
     }
 
@@ -375,6 +382,26 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>Qo'shni bilan SortOrder almashadi (ikki PATCH); teng tartib bo'lsa — indeks bo'yicha qayta raqamlanadi.</summary>
+    internal async Task DeleteBranchAsync(BranchRowV2 row)
+    {
+        if (_dialogs() is not { } dialogs || !await dialogs.ConfirmAsync(Strings.ConfirmDeleteBranch(row.Dto.Name), defaultNo: true))
+            return;
+        try
+        {
+            await _api.DeleteAsync(ApiV2.Routes.Branch(row.Dto.Id));
+            Error = null;
+        }
+        catch (ServerUnavailableException)
+        {
+            return;
+        }
+        catch (ApiException ex)
+        {
+            Error = ex.Detail == nameof(Core.Domain.DomainError.BranchInUse) ? Strings.BranchInUseV2(row.Dto.Name) : V2Errors.Text(ex);
+        }
+        await KeepErrorAsync(Error is null, ReloadBranchesAsync);
+    }
+
     internal async Task MoveBranchAsync(BranchRowV2 row, int delta)
     {
         var i = Branches.IndexOf(row);

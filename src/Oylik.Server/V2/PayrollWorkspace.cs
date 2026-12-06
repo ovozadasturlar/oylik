@@ -209,6 +209,7 @@ public sealed class PayrollWorkspace
     public void AddSchedule(Domain.WorkSchedule s) { db.Schedules.Add(s); Schedules[s.Id] = s; }
     public void RemoveSchedule(Domain.WorkSchedule s) { db.Schedules.Remove(s); Schedules.Remove(s.Id); }
     public void AddBranch(Domain.Branch b) { db.Branches.Add(b); Branches.Add(b); }
+    public void RemoveBranch(Domain.Branch b) { db.Branches.Remove(b); Branches.Remove(b); }
 
     public void RemoveEmployee(Domain.Employee e)
     {

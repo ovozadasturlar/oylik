@@ -268,6 +268,53 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Absent_after_minutes_is_saved_validated_and_moves_today_from_late_to_absent()
+    {
+        var settings = (await _rahbar.GetFromJsonAsync<SettingsDto>(ApiV2.Routes.Settings, Api.Json))!;
+        settings.Policy.AbsentAfterMinutes.Should().Be(60, "standart");
+        foreach (var bad in new[] { 0, -5, 24 * 60 + 1 })
+            await ProblemAsync(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(
+                Policy: settings.Policy with { AbsentAfterMinutes = bad }, RowVersion: settings.RowVersion), Api.Json), HttpStatusCode.BadRequest, ProblemCodes.Validation);
+        var updated = await Ok<SettingsDto>(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(
+            Policy: settings.Policy with { GreenPercent = null, AbsentAfterMinutes = null }, RowVersion: settings.RowVersion), Api.Json));
+        updated.Policy.AbsentAfterMinutes.Should().Be(60, "berilmasa — o'zgarmaydi");
+
+        var sardor = await CreateAsync("Сардор", CalcMode.Schedule);
+        var daytime = (await _rahbar.GetFromJsonAsync<List<ScheduleDto>>(ApiV2.Routes.Schedules, Api.Json))!.First(s => s.Kind == ScheduleKind.Weekly);
+        (await _bux.PutAsJsonAsync(ApiV2.Routes.EmployeeSchedule(sardor.Id), new AssignScheduleRequest(daytime.Id, new DateOnly(2026, 10, 1)), Api.Json))
+            .EnsureSuccessStatusCode();
+        _server.Clock.Now = At(12, 8, 30); // dushanba, smena 08:00 — 30 daqiqa kechikmoqda
+        var today = (await _qorovul.GetFromJsonAsync<TodayDto>(ApiV2.Routes.AttendanceToday, Api.Json))!;
+        today.Late.Should().ContainSingle(x => x.EmployeeId == sardor.Id && x.Minutes == 30);
+        today.Absent.Should().NotContain(x => x.EmployeeId == sardor.Id);
+
+        updated = await Ok<SettingsDto>(await _admin.PutAsJsonAsync(ApiV2.Routes.Settings, new UpdateSettingsRequest(
+            Policy: updated.Policy with { AbsentAfterMinutes = 20 }, RowVersion: updated.RowVersion), Api.Json));
+        updated.Policy.AbsentAfterMinutes.Should().Be(20);
+        today = (await _qorovul.GetFromJsonAsync<TodayDto>(ApiV2.Routes.AttendanceToday, Api.Json))!;
+        today.Absent.Should().ContainSingle(x => x.EmployeeId == sardor.Id, "20 daqiqadan oshdi — «Kelmadi»");
+        today.Late.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Branch_delete_only_when_unused()
+    {
+        var empty = await Ok<BranchDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Branches, new CreateBranchRequest("Bo'sh"), Api.Json));
+        var used = await Ok<BranchDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Branches, new CreateBranchRequest("Band"), Api.Json));
+        var nodir = await CreateAsync("Нодир");
+        (await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id), new UpdateEmployeeRequest(BranchId: used.Id, RowVersion: nodir.RowVersion), Api.Json))
+            .EnsureSuccessStatusCode();
+
+        await ProblemAsync(await _rahbar.DeleteAsync(ApiV2.Routes.Branch(empty.Id)), HttpStatusCode.Forbidden, ProblemCodes.NoPermission);
+        var problem = await ProblemAsync(await _bux.DeleteAsync(ApiV2.Routes.Branch(used.Id)), HttpStatusCode.Conflict, ProblemCodes.Validation);
+        problem.Detail.Should().Be("BranchInUse");
+        problem.Title.Should().Contain("avval xodimlarni boshqa tarmoqqa");
+        (await _bux.DeleteAsync(ApiV2.Routes.Branch(empty.Id))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await ProblemAsync(await _bux.DeleteAsync(ApiV2.Routes.Branch(empty.Id)), HttpStatusCode.NotFound, ProblemCodes.NotFound);
+        (await _rahbar.GetFromJsonAsync<List<BranchDto>>(ApiV2.Routes.Branches, Api.Json))!.Select(b => b.Id).Should().Contain(used.Id).And.NotContain(empty.Id);
+    }
+
+    [Fact]
     public async Task Settings_branches_audit_paging_and_face()
     {
         var settings = (await _rahbar.GetFromJsonAsync<SettingsDto>(ApiV2.Routes.Settings, Api.Json))!;

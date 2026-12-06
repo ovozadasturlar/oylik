@@ -13,6 +13,9 @@ namespace Oylik.Server.V2;
 /// </summary>
 public static class EmployeeEndpoints
 {
+    /// <summary>H12 «Kelmadi» chegarasi — eski desktop bilan bir xil (1 daqiqa – 1 sutka).</summary>
+    public const int MaxAbsentAfterMinutes = 24 * 60;
+
     public const int MaxNameLength = 100;
 
     public static void Map(WebApplication app)
@@ -36,6 +39,7 @@ public static class EmployeeEndpoints
         app.MapGet(ApiV2.Routes.Branches, ListBranches).RequireUser(readers);
         app.MapPost(ApiV2.Routes.Branches, CreateBranch).RequireUser(writers);
         app.MapMethods(ApiV2.Routes.Branches + "/{id:guid}", ["PATCH"], UpdateBranch).RequireUser(writers);
+        app.MapDelete(ApiV2.Routes.Branches + "/{id:guid}", DeleteBranch).RequireUser(writers);
 
         app.MapGet(ApiV2.Routes.Schedules, ListSchedules).RequireUser(readers);
         app.MapPost(ApiV2.Routes.Schedules, CreateSchedule).RequireUser(writers);
@@ -488,6 +492,23 @@ public static class EmployeeEndpoints
         Task.FromResult(Results.Ok(ws.Schedules.Values.OrderBy(s => s.SortOrder).ThenBy(s => s.Name, Domain.NameComparer.Instance)
             .Select(s => ToDto(ws, s)).ToList())));
 
+    /// <summary>3.9: faqat xodimi ham, oylarda qatori ham yo'q tarmoq (Core EnsureBranchUnused); aks holda 409 VALIDATION, detail = BranchInUse.</summary>
+    private static Task<IResult> DeleteBranch(Guid id, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
+        RunAsync(http, ws, write: true, async caller =>
+        {
+            if (ws.FindBranch(id) is not { } branch)
+                return V2Results.NotFound("Tarmoq topilmadi.");
+            if (ws.Staff.Any(e => e.BranchId == id) || ws.Periods.Any(p => p.Lines.Any(l => l.BranchId == id)))
+                return V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.Validation,
+                    $"«{branch.Name}» tarmog'ida xodimlar (yoki oylarda qatorlar) bor — avval xodimlarni boshqa tarmoqqa o'tkazing.",
+                    nameof(Domain.DomainError.BranchInUse));
+            var engine = ws.NewEngine();
+            engine.EnsureBranchUnused(branch, ws.Staff, ws.Periods);
+            ws.RemoveBranch(branch);
+            await SaveAsync(ws, engine, caller, sync, SyncTopic.Settings);
+            return Results.NoContent();
+        });
+
     private static Task<IResult> CreateSchedule(SaveScheduleRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
         RunAsync(http, ws, write: true, async caller =>
         {
@@ -562,6 +583,8 @@ public static class EmployeeEndpoints
             if (req.Policy is { } h12 && (h12.GreenPercent ?? row.GreenPercent) is var green && (h12.YellowPercent ?? row.YellowPercent) is var yellow
                 && (green is < 1 or > 100 || yellow < 0 || yellow >= green))
                 return V2Results.Validation("Rang chegaralari: 0 ≤ sariq < yashil ≤ 100 %.");
+            if (req.Policy?.AbsentAfterMinutes is < 1 or > MaxAbsentAfterMinutes)
+                return V2Results.Validation($"«Kelmadi» chegarasi 1–{MaxAbsentAfterMinutes} daqiqa.");
 
             var engine = ws.NewEngine();
             void Set<T>(string field, T current, T? value, Action<T> apply) where T : struct
@@ -592,6 +615,7 @@ public static class EmployeeEndpoints
                 Set("OvertimeValue", row.OvertimeValue, value, v => row.OvertimeValue = v);
                 Set("GreenPercent", row.GreenPercent, policy.GreenPercent, v => row.GreenPercent = v);
                 Set("YellowPercent", row.YellowPercent, policy.YellowPercent, v => row.YellowPercent = v);
+                Set("AbsentAfterMinutes", row.AbsentAfterMinutes, policy.AbsentAfterMinutes, v => row.AbsentAfterMinutes = v);
             }
             row.UpdatedAt = ws.Now;
 

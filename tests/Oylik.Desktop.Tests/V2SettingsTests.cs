@@ -84,6 +84,8 @@ public sealed class V2SettingsTests : IAsyncLifetime
         vm.OvertimeValue = 1.5m;
         vm.GreenPercent = 90;
         vm.YellowPercent = 60;
+        vm.AbsentAfterMinutes.Should().Be(60, "serverdan standart");
+        vm.AbsentAfterMinutes = 30;
         vm.IsDirty.Should().BeTrue();
         await vm.SaveSettingsAsync();
         vm.Error.Should().BeNull();
@@ -92,7 +94,7 @@ public sealed class V2SettingsTests : IAsyncLifetime
 
         var s = await ServerSettingsAsync();
         s.CompanyName.Should().Be("Namuna MChJ");
-        s.Policy.Should().Be(new SettingsPolicyDto(7, OvertimeMode.Coefficient, 1.5m, null, 90, 60));
+        s.Policy.Should().Be(new SettingsPolicyDto(7, OvertimeMode.Coefficient, 1.5m, null, 90, 60, 30));
     }
 
     [AvaloniaFact]
@@ -165,6 +167,34 @@ public sealed class V2SettingsTests : IAsyncLifetime
         await moved.CommitAsync();
         vm.Error.Should().NotBeNull();
         vm.Branches.Single(b => b.Dto.Id == moved.Dto.Id).NameText.Should().Be("Yunusobod");
+    }
+
+    [AvaloniaFact]
+    public async Task Branch_delete_asks_and_refuses_branch_with_employees()
+    {
+        var vm = await PageAsync();
+        _dialogs.Prompts.Enqueue("Bo'sh");
+        await vm.AddBranchAsync();
+        _dialogs.Prompts.Enqueue("Band");
+        await vm.AddBranchAsync();
+        var used = vm.Branches.Single(b => b.NameText == "Band");
+        var nodir = await _other.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Нодир"));
+        await _other.PatchAsync<EmployeeV2Dto>(ApiV2.Routes.Employee(nodir.Id), new UpdateEmployeeRequest(BranchId: used.Dto.Id, RowVersion: nodir.RowVersion));
+        var count = vm.Branches.Count;
+
+        _dialogs.Confirm = false;
+        await vm.Branches.Single(b => b.NameText == "Bo'sh").DeleteCommand.ExecuteAsync(null);
+        vm.Branches.Should().HaveCount(count, "tasdiqlanmadi");
+
+        _dialogs.Confirm = true;
+        await used.DeleteCommand.ExecuteAsync(null);
+        vm.Error.Should().Be(Strings.BranchInUseV2("Band"));
+        vm.Branches.Should().HaveCount(count);
+
+        await vm.Branches.Single(b => b.NameText == "Bo'sh").DeleteCommand.ExecuteAsync(null);
+        vm.Error.Should().BeNull();
+        vm.Branches.Select(b => b.NameText).Should().NotContain("Bo'sh").And.HaveCount(count - 1);
+        (await _other.GetAsync<List<BranchDto>>(ApiV2.Routes.Branches)).Should().NotContain(b => b.Name == "Bo'sh");
     }
 
     [AvaloniaFact]

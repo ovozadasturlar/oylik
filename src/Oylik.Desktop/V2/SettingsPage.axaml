@@ -96,6 +96,10 @@
               <TextBlock Text="{r:T YellowPercent}" Classes="label" />
               <NumericUpDown Value="{Binding YellowPercent}" Minimum="0" Maximum="99" Increment="1" FormatString="0" />
             </StackPanel>
+            <StackPanel Grid.Row="1" Grid.Column="2" Spacing="4" VerticalAlignment="Bottom">
+              <TextBlock Text="{r:T AbsentAfter}" Classes="label" />
+              <NumericUpDown Value="{Binding AbsentAfterMinutes}" Minimum="1" Maximum="1440" Increment="5" FormatString="0" />
+            </StackPanel>
           </Grid>
           <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
@@ -119,10 +123,12 @@
           <ItemsControl ItemsSource="{Binding Branches}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="v2:BranchRowV2">
-                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,3">
+                <Grid ColumnDefinitions="*,Auto,Auto,40" ColumnSpacing="8" Margin="0,3">
                   <TextBox Text="{Binding NameText}" MaxLength="100" KeyDown="OnBranchKeyDown" LostFocus="OnBranchLostFocus" />
                   <Button Grid.Column="1" Content="↑" Command="{Binding MoveUpCommand}" IsEnabled="{Binding CanMoveUp}" ToolTip.Tip="{r:T MoveUp}" />
                   <Button Grid.Column="2" Content="↓" Command="{Binding MoveDownCommand}" IsEnabled="{Binding CanMoveDown}" ToolTip.Tip="{r:T MoveDown}" />
+                  <Button Grid.Column="3" Classes="link" Content="✕" Foreground="{DynamicResource NegativeBrush}" HorizontalAlignment="Center"
+                          Command="{Binding DeleteCommand}" ToolTip.Tip="{r:T Delete}" />
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

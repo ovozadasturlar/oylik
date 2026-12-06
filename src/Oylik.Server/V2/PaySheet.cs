@@ -15,7 +15,7 @@ public static class PaySheet
         Domain.OvertimePolicy.FixedPerHour => new SettingsPolicyDto(s.LateGraceMinutes, OvertimeMode.HourlyRate,
             OvertimeHourlyRate: Domain.PayrollMath.RoundToSum(s.OvertimeValue)),
         _ => new SettingsPolicyDto(s.LateGraceMinutes, OvertimeMode.None),
-    }) with { GreenPercent = s.GreenPercent, YellowPercent = s.YellowPercent }; // H12 kun yakuni chegaralari
+    }) with { GreenPercent = s.GreenPercent, YellowPercent = s.YellowPercent, AbsentAfterMinutes = s.AbsentAfterMinutes }; // H12 chegaralari
 
     public static PaySheetRowDto Row(PayrollWorkspace ws, Domain.PayrollPeriod period, Domain.PayrollLine line)
     {

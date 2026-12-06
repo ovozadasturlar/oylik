@@ -1143,8 +1143,11 @@ public static partial class Strings
     public static string NoteRequired => L("Izoh majburiy.", "Комментарий обязателен.");
     // B2.5: Sozlamalar (server)
     public static string BranchesHintV2 => L(
-        "Korxona bitta, tarmoqlar bir nechta. Nomni shu yerda o'zgartiring (Enter), tartibni ↑ ↓ bilan. Hisob qoidalari tarmoqqa bog'liq emas.",
-        "Организация одна, филиалов несколько. Название меняется прямо здесь (Enter), порядок — кнопками ↑ ↓. Правила расчёта от филиала не зависят.");
+        "Korxona bitta, tarmoqlar bir nechta. Nomni shu yerda o'zgartiring (Enter), tartibni ↑ ↓ bilan. Xodimi bor tarmoqni o'chirib bo'lmaydi — avval xodimlarni boshqa tarmoqqa o'tkazing. Hisob qoidalari tarmoqqa bog'liq emas.",
+        "Организация одна, филиалов несколько. Название меняется прямо здесь (Enter), порядок — кнопками ↑ ↓. Филиал с сотрудниками удалить нельзя — сначала переведите их в другой филиал. Правила расчёта от филиала не зависят.");
+    public static string BranchInUseV2(string name) => F(
+        $"«{BranchName(name)}» tarmog'ida xodimlar (yoki oylarda qatorlar) bor — avval xodimlarni boshqa tarmoqqa o'tkazing.",
+        $"В филиале «{BranchName(name)}» есть сотрудники (или строки в месяцах) — сначала переведите сотрудников в другой филиал.");
     public static string MoveUp => L("Yuqoriga", "Выше");
     public static string MoveDown => L("Pastga", "Ниже");
     public static string NewBranchTitle => L("Yangi tarmoq", "Новый филиал");
