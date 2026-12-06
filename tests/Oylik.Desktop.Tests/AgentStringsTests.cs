@@ -29,7 +29,7 @@ public sealed partial class AgentStringsTests : IDisposable
         ServerConfigured = true, LastSyncAt = At, UpdatedAt = At,
     };
 
-    [GeneratedRegex(@"https?://\S+|agent\.secrets|agent\.json|\b(OK|QR|URL|ID|API|Oylik|Wi|Fi|LAN|Windows|Agent|N|Terminal)\b")]
+    [GeneratedRegex(@"https?://\S+|agent\.secrets|agent\.json|autoClockFix|\b(OK|QR|URL|ID|API|Oylik|Wi|Fi|LAN|Windows|Agent|N|Terminal|true|false)\b")]
     private static partial Regex AllowedLatin();
 
     [GeneratedRegex("[A-Za-z]")]

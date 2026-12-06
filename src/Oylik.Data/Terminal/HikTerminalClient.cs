@@ -191,6 +191,30 @@ public sealed class HikTerminalClient : IDisposable
     }
 
     /// <summary>
+    /// Terminal soatini qo'yadi (ISAPI <c>PUT /System/time</c>, <c>timeMode=manual</c>; zona — offsetdan, Hikvision yozuvi <c>CST-5:00:00</c> —
+    /// belgisi teskari). Reja §2.7: agent farq &gt; 2 daqiqa bo'lsa (avtomatik yoki oynadan) server/agent vaqtini yozadi. Xato — <see cref="TerminalException"/>.
+    /// </summary>
+    public async Task SetTimeAsync(DateTimeOffset time, CancellationToken ct = default)
+    {
+        var offset = time.Offset;
+        var sign = offset >= TimeSpan.Zero ? "-" : "+";
+        var abs = offset.Duration();
+        var xml = "<Time><timeMode>manual</timeMode>"
+                  + $"<localTime>{time.ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)}</localTime>"
+                  + $"<timeZone>CST{sign}{abs.Hours}:{abs.Minutes:00}:00</timeZone></Time>";
+        using var content = new StringContent(xml, Encoding.UTF8, "application/xml");
+        try
+        {
+            using var resp = await _http.PutAsync(new Uri(_base, "ISAPI/System/time"), content, ct);
+            await EnsureOkAsync(resp, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new TerminalException($"Terminal soatini qo'yib bo'lmadi: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// <paramref name="from"/>–<paramref name="to"/> oralig'idagi yuz voqealari, <paramref name="afterSerial"/> dan katta
     /// SerialNo'lilar (vaqt bo'yicha o'sish tartibida). Sahifalab to'liq o'qiydi.
     /// </summary>

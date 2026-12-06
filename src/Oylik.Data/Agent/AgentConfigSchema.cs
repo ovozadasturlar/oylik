@@ -19,6 +19,11 @@ public static class AgentConfigSchema
     "$schema": {
       "type": "string"
     },
+    "autoClockFix": {
+      "type": "boolean",
+      "default": false,
+      "description": "Terminal soati agent soatidan 2 daqiqadan ko'p farq qilsa agent o'zi tuzatadi (kuniga bir marta, log). false — faqat ogohlantirish (holatda clockDriftSec)."
+    },
     "server": {
       "type": "object",
       "description": "Server manzillari: lokal (asosiy, LAN) va global (zaxira, domen). Ikkalasi bitta serverga tegishli bo'lishi kerak.",
@@ -106,6 +111,7 @@ public static class AgentConfigSchema
         "local": "http://192.168.1.10:5000",
         "global": "https://oylik.example.uz"
       },
+      "autoClockFix": false,
       "terminals": [
         {
           "serial": "DS-K1T343MX20230001",

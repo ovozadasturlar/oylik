@@ -55,6 +55,13 @@ public sealed class AgentConfigTests : IDisposable
         c.Terminals[1].Key.Should().Be("DS-0002");
         c.ActiveTerminal.Should().Be(c.Terminals[0], "birinchi yoqilgan");
         c.WaitingTerminals.Should().BeEmpty();
+        c.AutoClockFix.Should().BeFalse("standart — faqat ogohlantirish");
+
+        AgentConfigParser.Parse("{ \"autoClockFix\": true, \"terminals\": [] }").Config!.AutoClockFix.Should().BeTrue();
+        AgentConfigParser.Parse("{ \"autoClockFix\": \"ha\" }").Errors.Should().ContainSingle().Which.ToString().Should().Be("agent.json 1-qator: \"autoClockFix\" true yoki false bo'lishi kerak");
+        var text = System.Text.Encoding.UTF8.GetString(AgentConfigWriter.Serialize(AgentConfig.Empty.WithAutoClockFix(true), _ => false));
+        text.Should().Contain("\"autoClockFix\": true");
+        AgentConfigParser.Parse(text).Config!.AutoClockFix.Should().BeTrue("yozib-o'qish bir xil");
     }
 
     [Fact]

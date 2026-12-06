@@ -277,12 +277,19 @@ public static class AgentConfigParser
 
         var lines = new AgentConfigLines();
         string? local = null, global = null;
+        var autoClockFix = false;
         var terminals = new List<TerminalConfig>();
         foreach (var (name, nameLine, value) in rootObject.Props)
         {
             switch (name)
             {
                 case "$schema":
+                    break;
+                case "autoClockFix":
+                    if (value is ValueNode { Type: JsonTokenType.True or JsonTokenType.False } flag)
+                        autoClockFix = flag.Type == JsonTokenType.True;
+                    else
+                        errors.Add(new("\"autoClockFix\" true yoki false bo'lishi kerak", nameLine));
                     break;
                 case "server":
                     if (value is not ObjectNode server)
@@ -361,12 +368,12 @@ public static class AgentConfigParser
                     }
                     break;
                 default:
-                    errors.Add(new($"noma'lum maydon \"{name}\" (server | terminals)", nameLine));
+                    errors.Add(new($"noma'lum maydon \"{name}\" (server | terminals | autoClockFix)", nameLine));
                     break;
             }
         }
 
-        var config = new AgentConfig { Server = new ServerConfig(local, global), Terminals = terminals }.Normalized();
+        var config = new AgentConfig { Server = new ServerConfig(local, global), Terminals = terminals, AutoClockFix = autoClockFix }.Normalized();
         errors.AddRange(config.Validate(lines));
         var passwords = new Dictionary<string, string>(StringComparer.Ordinal);
         if (errors.Count == 0)
@@ -438,6 +445,7 @@ public static class AgentConfigWriter
             w.WriteString("local", config.Server.LocalUrl);
             w.WriteString("global", config.Server.GlobalUrl);
             w.WriteEndObject();
+            w.WriteBoolean("autoClockFix", config.AutoClockFix);
             w.WritePropertyName("terminals");
             w.WriteStartArray();
             foreach (var t in config.Terminals)

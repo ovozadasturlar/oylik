@@ -165,6 +165,9 @@ ko'rsatadi; `docs/agent.schema.json` bilan bir xil, agent o'zi yozib qo'yadi) va
   | `out` | Faqat chiqish | tugmasiz | har tanish = Ketdi |
 
   Bir xodimning 2 daqiqa ichidagi bir xil turdagi takrori (A10) manbalar orasida ham yozilmaydi (`Skipped`).
+- **Terminal soati (`autoClockFix`, standart `false`).** Agent har ulanishda terminal soatini o'qiydi; farq ±2 daqiqadan oshsa log va holatda
+  (`clockDriftSec`). `"autoClockFix": true` — agent o'zi terminalga o'z (server bilan sinxron) vaqtini yozadi, kuniga bir marta (log
+  «Terminal soati tuzatildi»). Qo'lda: Sozlamalar → Terminal amallari → «Soatni tuzatish» (natija oynada va jurnalda).
 - **Xato faylda** (noma'lum rejim/maydon, takror seriya/nom/manzil, nom uzun, JSON sintaksisi) — fayl butunlay rad etiladi, agent
   **oxirgi to'g'ri sozlama** bilan ishlaydi; log va trayda qator bilan: `agent.json 12-qator: rejim noma'lum "kirish" (button | auto | in | out)`.
 - **Qayta ishga tushirmasdan.** Fayl kuzatiladi (1 s debounce) — saqlangach sikl darhol yangi sozlama bilan tick qiladi. Agent o'zi

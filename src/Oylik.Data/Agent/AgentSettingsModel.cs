@@ -86,6 +86,12 @@ public sealed record AgentTerminalResult(AgentTerminalOutcome Outcome, TerminalI
     public bool Ok => Outcome == AgentTerminalOutcome.Ok;
 }
 
+/// <summary>«Soatni tuzatish» natijasi: tuzatishdan oldin/keyin farq (soniya) yoki xato.</summary>
+public sealed record AgentClockFixResult(AgentTerminalOutcome Outcome, int? DriftBefore = null, int? DriftAfter = null, string? Error = null)
+{
+    public bool Ok => Outcome == AgentTerminalOutcome.Ok;
+}
+
 /// <summary>Bosqich 8: ro'yxatdagi terminal — sozlama + paroli bormi (sirlar ko'rsatilmaydi).</summary>
 public sealed record AgentTerminalItem(TerminalConfig Config, bool HasPassword);
 
@@ -630,6 +636,38 @@ public sealed class AgentSettingsModel(
         catch (IOException)
         {
             return [];
+        }
+    }
+
+    /// <summary>
+    /// §2.7 «Soatni tuzatish» (oynadan, to'g'ridan terminalga — xizmat jarayoni shart emas): terminal soatiga agent (server bilan sinxron)
+    /// vaqti yoziladi; oldingi/keyingi farq qaytadi, jurnalga yoziladi. <paramref name="terminalKey"/> null — faol (birinchi yoqilgan) terminal.
+    /// </summary>
+    public async Task<AgentClockFixResult> FixClockAsync(string? terminalKey = null, CancellationToken ct = default)
+    {
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        var terminal = terminalKey is null ? store.Config.ActiveTerminal : store.Config.FindByKey(terminalKey);
+        if (terminal is null)
+            return new(AgentTerminalOutcome.UrlRequired);
+        var password = store.Secrets.GetTerminalPassword(terminal.Key);
+        if (string.IsNullOrEmpty(password))
+            return new(AgentTerminalOutcome.PasswordRequired);
+        try
+        {
+            using var client = _terminalClient(terminal.Url, password);
+            var before = await client.GetTimeAsync(ct);
+            var driftBefore = (int)Math.Round((before - _clock.GetUtcNow()).TotalSeconds);
+            await client.SetTimeAsync(_clock.GetUtcNow().ToOffset(before.Offset), ct);
+            var driftAfter = (int)Math.Round((await client.GetTimeAsync(ct) - _clock.GetUtcNow()).TotalSeconds);
+            _log($"Terminal soati tuzatildi ({terminal.Name}, oynadan): farq {driftBefore:+#;-#;0} s → {driftAfter:+#;-#;0} s");
+            Saved?.Invoke(); // sikl darhol yangi farqni o'lchaydi (holat)
+            return new(AgentTerminalOutcome.Ok, driftBefore, driftAfter);
+        }
+        catch (Exception ex) when (ex is TerminalException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            _log($"Terminal soatini tuzatib bo'lmadi ({terminal.Name}): {ex.Message}");
+            return new(AgentTerminalOutcome.Failed, Error: ex.Message);
         }
     }
 

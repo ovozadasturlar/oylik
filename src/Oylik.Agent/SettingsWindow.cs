@@ -94,6 +94,7 @@ public sealed class SettingsWindow : Window
     private readonly Button _capture = new();
     private readonly Button _pushAll = new();
     private readonly Button _wipe = new();
+    private readonly Button _fixClock = new();
     private readonly Image _captured = new() { MaxWidth = 160, MaxHeight = 200, HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
     private readonly StackPanel _recentCommands = new() { Spacing = 4 };
 
@@ -143,6 +144,7 @@ public sealed class SettingsWindow : Window
         _capture.Click += async (_, _) => await GuardAsync(CaptureFaceAsync);
         _pushAll.Click += async (_, _) => await GuardAsync(() => RunActionAsync(TerminalCommandType.PushAll, null));
         _wipe.Click += async (_, _) => await GuardAsync(WipeAsync);
+        _fixClock.Click += async (_, _) => await GuardAsync(FixClockAsync);
         _refreshJournal.Click += async (_, _) => await GuardAsync(RefreshJournalAsync);
         _openLogs.Click += (_, _) => OpenLogs();
         for (var i = 0; i < _languages.Length; i++)
@@ -372,6 +374,7 @@ public sealed class SettingsWindow : Window
         _wipe.Content = AgentStrings.AgentActionWipe;
         if (!_wipe.Classes.Contains("Danger"))
             _wipe.Classes.Add("Danger");
+        _fixClock.Content = AgentStrings.AgentActionFixClock;
         _refreshJournal.Content = AgentStrings.AgentJournalRefresh;
         _openLogs.Content = AgentStrings.AgentJournalOpenFolder;
         _configErrorText.Foreground = new SolidColorBrush(Color.FromRgb(0xC6, 0x28, 0x28));
@@ -426,6 +429,7 @@ public sealed class SettingsWindow : Window
             Card(Field(AgentStrings.AgentTabTerminal, _actionTerminal), Field(AgentStrings.AgentActionEmployee, _employee), _capture, Muted(AgentStrings.AgentActionCaptureHint), _captured),
             Card(_pushAll, Muted(AgentStrings.AgentActionPushAllHint)),
             Card(_wipe, Muted(AgentStrings.AgentActionWipeHint)),
+            Card(_fixClock, Muted(AgentStrings.AgentActionFixClockHint)),
             Card(new TextBlock { Text = AgentStrings.AgentJournalCommands, FontWeight = FontWeight.SemiBold }, _recentCommands));
 
         // Jurnal
@@ -595,7 +599,7 @@ public sealed class SettingsWindow : Window
             _actionsTerminal.Text = _actionTerminals.Count == 0 ? AgentStrings.AgentActionNoTerminal
                 : _actionTerminals.Count == 1 ? $"{AgentStrings.AgentTabTerminal}: {_actionTerminals[0].Name} · {_actionTerminals[0].Url}" : "";
             _actionsTerminal.IsVisible = _actionTerminals.Count <= 1;
-            _capture.IsEnabled = _pushAll.IsEnabled = _wipe.IsEnabled = _actionTerminals.Count > 0;
+            _capture.IsEnabled = _pushAll.IsEnabled = _wipe.IsEnabled = _fixClock.IsEnabled = _actionTerminals.Count > 0;
         }
         finally
         {
@@ -920,6 +924,31 @@ public sealed class SettingsWindow : Window
         await RunActionAsync(TerminalCommandType.CaptureFace, _employees[_employee.SelectedIndex].Id);
     }
 
+    /// <summary>§2.7: terminal soatiga agent vaqti — to'g'ridan terminalga (oyna jarayonidan), natija xabar va jurnalda.</summary>
+    private async Task FixClockAsync()
+    {
+        Say(AgentStrings.AgentActionClockBusy);
+        SetBusy(true);
+        try
+        {
+            var key = _actionTerminal.SelectedIndex >= 0 && _actionTerminal.SelectedIndex < _actionTerminals.Count ? _actionTerminals[_actionTerminal.SelectedIndex].Key : null;
+            var r = await _model.FixClockAsync(key, _closing.Token);
+            Say(r.Outcome switch
+            {
+                AgentTerminalOutcome.Ok => AgentStrings.AgentActionClockFixed(r.DriftBefore ?? 0, r.DriftAfter ?? 0),
+                AgentTerminalOutcome.UrlRequired => AgentStrings.AgentActionNoTerminal,
+                AgentTerminalOutcome.PasswordRequired => AgentStrings.TerminalPasswordRequired,
+                _ => AgentStrings.AgentActionFailed(r.Error ?? ""),
+            });
+            _saved();
+            await RefreshJournalAsync();
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async Task WipeAsync()
     {
         if (!await ConfirmAsync(AgentStrings.AgentActionWipeConfirm))
@@ -1023,7 +1052,7 @@ public sealed class SettingsWindow : Window
         _continueImport.IsEnabled = !busy;
         _add.IsEnabled = _test.IsEnabled = _save.IsEnabled = _cancel.IsEnabled = !busy;
         var hasTerminal = _model.Current?.TerminalList.Any(t => t.Config.Enabled) == true;
-        _capture.IsEnabled = _pushAll.IsEnabled = _wipe.IsEnabled = !busy && hasTerminal;
+        _capture.IsEnabled = _pushAll.IsEnabled = _wipe.IsEnabled = _fixClock.IsEnabled = !busy && hasTerminal;
         foreach (var b in _terminalList.Children.OfType<Border>().Select(x => x.Child).OfType<DockPanel>().SelectMany(d => d.Children.OfType<StackPanel>()).SelectMany(p => p.Children.OfType<Button>()))
             b.IsEnabled = !busy;
     }

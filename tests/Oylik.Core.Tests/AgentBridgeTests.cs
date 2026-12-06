@@ -767,6 +767,80 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         (await _store.GetCursorRowAsync(FakeTerminal.Serial))!.Epoch.Should().Be(1);
     }
 
+    // ---------- §2.7: terminal soatini tuzatish (avtomatik — agent.json autoClockFix; oynadan — model) ----------
+
+    [Fact]
+    public async Task Clock_drift_is_fixed_automatically_once_a_day_when_enabled()
+    {
+        await _store.SaveConfigAsync(c => c.WithAutoClockFix(true));
+        _terminal.ClockOffset = TimeSpan.FromMinutes(5);
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        _clock.Now = At(9);
+
+        var tick = await bridge.TickAsync();
+        tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
+        _terminal.TimeSets.Should().Be(1, "farq 300 s > 2 daqiqa — soat qo'yildi");
+        _terminal.ClockOffset.Should().Be(TimeSpan.Zero);
+        bridge.Status.Terminals.Single().ClockDriftSec.Should().Be(0);
+        log.Should().ContainSingle(l => l.Contains("soati tuzatildi") && l.Contains("+300 s → 0 s"));
+        log.Should().NotContain(l => l.Contains("soati farqi"), "tuzatilgach ogohlantirish yo'q");
+        _server.TerminalStatuses[FakeTerminal.Serial].ClockDriftSec.Should().Be(0);
+
+        // O'sha kuni yana farq — ikkinchi marta tuzatilmaydi (kuniga bir marta), faqat ogohlantirish.
+        _terminal.ClockOffset = TimeSpan.FromMinutes(-4);
+        _clock.Now += TimeSpan.FromHours(2);
+        await bridge.TickAsync();
+        _terminal.TimeSets.Should().Be(1);
+        log.Should().ContainSingle(l => l.Contains("soati farqi") && l.Contains("-240 s"));
+        bridge.Status.Terminals.Single().ClockDriftSec.Should().Be(-240);
+
+        // Ertasi kun — yana tuzatiladi.
+        _clock.Now += TimeSpan.FromDays(1);
+        await bridge.TickAsync();
+        _terminal.TimeSets.Should().Be(2);
+        _terminal.ClockOffset.Should().Be(TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task Clock_drift_is_only_reported_when_auto_fix_is_off()
+    {
+        _terminal.ClockOffset = TimeSpan.FromMinutes(5);
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        await bridge.TickAsync();
+        _terminal.TimeSets.Should().Be(0, "autoClockFix standart — o'chiq");
+        _terminal.ClockOffset.Should().Be(TimeSpan.FromMinutes(5));
+        log.Should().ContainSingle(l => l.Contains("soati farqi") && l.Contains("+300 s"));
+    }
+
+    [Fact]
+    public async Task Clock_can_be_fixed_from_the_window_and_failure_is_reported()
+    {
+        using var bridge = Bridge();
+        await bridge.TickAsync(); // seriya aniqlanadi — kalit seriya
+        _terminal.ClockOffset = TimeSpan.FromMinutes(5);
+        var log = new List<string>();
+        var model = new AgentSettingsModel(_store, _clock, terminalClientFactory: (url, pass) => new HikTerminalClient(url, "admin", pass, new HttpClient(_terminal)), log: log.Add);
+        var saved = 0;
+        model.Saved += () => saved++;
+
+        var r = await model.FixClockAsync();
+        r.Ok.Should().BeTrue(r.Error);
+        r.DriftBefore.Should().Be(300);
+        r.DriftAfter.Should().Be(0);
+        _terminal.TimeSets.Should().Be(1);
+        saved.Should().Be(1, "sikl darhol qayta o'lchaydi");
+        log.Should().ContainSingle(l => l.Contains("soati tuzatildi") && l.Contains("oynadan"));
+
+        (await model.FixClockAsync("url:http://192.0.2.99")).Outcome.Should().Be(AgentTerminalOutcome.UrlRequired, "ro'yxatda yo'q terminal");
+        _terminal.Online = false;
+        var failed = await model.FixClockAsync();
+        failed.Outcome.Should().Be(AgentTerminalOutcome.Failed);
+        failed.Error.Should().NotBeNullOrEmpty();
+        log.Should().ContainSingle(l => l.Contains("tuzatib bo'lmadi"));
+    }
+
     // ---------- Bosqich 8 §6: oynadan lokal buyruqlar (baza navbati) ----------
 
     [Fact]
@@ -1144,6 +1218,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         public string SerialNo { get; set; } = Serial;
         /// <summary>Terminal soati = agent soati + shu farq (/ISAPI/System/time).</summary>
         public TimeSpan ClockOffset { get; set; }
+        public int TimeSets { get; private set; }
         public Func<DateTimeOffset>? Now { get; set; }
         public bool Online { get; set; } = true;
         public Dictionary<string, (string Name, bool Enabled)> Users { get; } = [];
@@ -1164,7 +1239,18 @@ public sealed class AgentBridgeTests : IAsyncLifetime
             if (path.EndsWith("/ISAPI/System/deviceInfo", StringComparison.Ordinal))
                 return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{SerialNo}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
             if (path.EndsWith("/ISAPI/System/time", StringComparison.Ordinal))
+            {
+                if (request.Method == HttpMethod.Put)
+                {
+                    // Soat qo'yildi: terminal vaqti = yozilgan vaqt → farq = yozilgan − hozir
+                    var start = body.IndexOf("<localTime>", StringComparison.Ordinal) + "<localTime>".Length;
+                    var written = DateTimeOffset.Parse(body[start..body.IndexOf("</localTime>", StringComparison.Ordinal)], System.Globalization.CultureInfo.InvariantCulture);
+                    ClockOffset = written - (Now?.Invoke() ?? DateTimeOffset.UtcNow);
+                    TimeSets++;
+                    return Text("<ResponseStatus><statusCode>1</statusCode></ResponseStatus>", "application/xml");
+                }
                 return Text($"<Time><timeMode>manual</timeMode><localTime>{((Now?.Invoke() ?? DateTimeOffset.UtcNow) + ClockOffset).ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)}</localTime></Time>", "application/xml");
+            }
             if (path.EndsWith("/ISAPI/AccessControl/AcsEvent", StringComparison.Ordinal))
             {
                 using (var q = JsonDocument.Parse(body))

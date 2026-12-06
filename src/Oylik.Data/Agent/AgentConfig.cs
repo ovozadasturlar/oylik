@@ -102,6 +102,9 @@ public sealed record AgentConfig
 
     public IReadOnlyList<TerminalConfig> Terminals { get; init; } = [];
 
+    /// <summary>§2.7: terminal soati agent soatidan ±2 daqiqadan ko'p farq qilsa agent o'zi tuzatadi (kuniga bir marta, log). Standart — faqat ogohlantirish.</summary>
+    public bool AutoClockFix { get; init; }
+
     /// <summary>Bu bosqichda agent faqat BIRINCHI yoqilgan terminal bilan ishlaydi (ko'p terminal oqimi Contracts'dan keyin).</summary>
     public TerminalConfig? ActiveTerminal => Terminals.FirstOrDefault(t => t.Enabled);
 
@@ -111,6 +114,8 @@ public sealed record AgentConfig
     public TerminalConfig? FindByKey(string key) => Terminals.FirstOrDefault(t => t.Key == key);
 
     public AgentConfig WithServer(string? localUrl, string? globalUrl) => this with { Server = new ServerConfig(localUrl, globalUrl) };
+
+    public AgentConfig WithAutoClockFix(bool enabled) => this with { AutoClockFix = enabled };
 
     /// <summary>Kalit bo'yicha yangilaydi (o'rnida), yo'q bo'lsa oxiriga qo'shadi. <paramref name="replaceKey"/> — tahrirda eski kalit (seriya/manzil o'zgarsa).</summary>
     public AgentConfig WithTerminal(TerminalConfig terminal, string? replaceKey = null)

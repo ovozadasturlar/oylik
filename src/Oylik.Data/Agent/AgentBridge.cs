@@ -145,6 +145,8 @@ public sealed class AgentBridge(
         public bool ModeApplied;
         public int? ClockDriftSec;
         public bool DriftWarned;
+        /// <summary>Avtomatik tuzatish qachon bo'ldi (kuniga bir marta).</summary>
+        public DateTimeOffset? ClockFixedAt;
     }
 
     /// <summary>Bitta terminalning tick natijasi.</summary>
@@ -841,16 +843,37 @@ public sealed class AgentBridge(
         }
     }
 
-    /// <summary>§2.7: terminal soati − agent soati (soniya); ±2 daqiqadan oshsa bir marta ogohlantirish; vaqt API bo'lmasa — null.</summary>
+    /// <summary>
+    /// §2.7: terminal soati − agent soati (soniya); ±2 daqiqadan oshsa bir marta ogohlantirish; vaqt API bo'lmasa — null.
+    /// agent.json <c>autoClockFix</c> yoqiq bo'lsa — farq chegaradan oshganda agent soatini (server bilan sinxron) terminalga yozadi, kuniga bir marta.
+    /// </summary>
     private async Task MeasureClockAsync(HikTerminalClient client, TerminalConfig terminal, TerminalRuntime rt, CancellationToken ct)
     {
         try
         {
+            var now = _clock.GetUtcNow();
             var terminalTime = await client.GetTimeAsync(ct);
-            var drift = (int)Math.Round((terminalTime - _clock.GetUtcNow()).TotalSeconds);
+            var drift = (int)Math.Round((terminalTime - now).TotalSeconds);
             rt.ClockDriftSec = drift;
             if (Math.Abs(drift) > _options.ClockDriftWarning.TotalSeconds)
             {
+                if (store.Config.AutoClockFix && (rt.ClockFixedAt is null || rt.ClockFixedAt.Value.Date != now.Date))
+                {
+                    rt.ClockFixedAt = now;
+                    try
+                    {
+                        await client.SetTimeAsync(now.ToOffset(terminalTime.Offset), ct);
+                        var after = (int)Math.Round((await client.GetTimeAsync(ct) - _clock.GetUtcNow()).TotalSeconds);
+                        rt.ClockDriftSec = after;
+                        _log($"Terminal soati tuzatildi ({terminal.Name}): farq {drift:+#;-#;0} s → {after:+#;-#;0} s");
+                        rt.DriftWarned = Math.Abs(after) > _options.ClockDriftWarning.TotalSeconds;
+                        return;
+                    }
+                    catch (Exception ex) when (IsTerminalError(ex) && !ct.IsCancellationRequested)
+                    {
+                        _log($"Terminal soatini tuzatib bo'lmadi ({terminal.Name}): {ex.Message}");
+                    }
+                }
                 if (!rt.DriftWarned)
                     _log($"Terminal soati farqi ({terminal.Name}): {drift:+#;-#;0} s — terminal vaqtini tekshiring");
                 rt.DriftWarned = true;

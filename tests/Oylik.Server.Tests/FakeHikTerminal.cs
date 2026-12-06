@@ -17,6 +17,8 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
     /// <summary>/ISAPI/System/time javobidagi <c>localTime</c> matni (null — 404).</summary>
     public string? LocalTime { get; set; } = "2026-10-12T08:01:30+05:00";
     public int Requests { get; private set; }
+    /// <summary>PUT /ISAPI/System/time soni (soat tuzatildi); yozilgan vaqt — <see cref="LocalTime"/>.</summary>
+    public int TimeSets { get; private set; }
     public string? AttendanceMode { get; private set; }
     public int KeysWritten { get; private set; }
     public Dictionary<string, (string Name, bool Enabled)> Users { get; } = [];
@@ -32,9 +34,18 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
         var isMultipart = request.Content?.Headers.ContentType?.MediaType == "multipart/form-data";
         var body = request.Content is null || isMultipart ? "" : await request.Content.ReadAsStringAsync(ct);
         if (path.EndsWith("/ISAPI/System/time", StringComparison.Ordinal))
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                var start = body.IndexOf("<localTime>", StringComparison.Ordinal) + "<localTime>".Length;
+                LocalTime = body[start..body.IndexOf("</localTime>", StringComparison.Ordinal)];
+                TimeSets++;
+                return Text("<ResponseStatus><statusCode>1</statusCode><statusString>OK</statusString></ResponseStatus>", "application/xml");
+            }
             return LocalTime is null
                 ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
                 : Text($"<Time><timeMode>NTP</timeMode><localTime>{LocalTime}</localTime><timeZone>CST-5:00:00</timeZone></Time>", "application/xml");
+        }
         if (path.EndsWith("/ISAPI/System/deviceInfo", StringComparison.Ordinal))
             return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{SerialNo}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
         if (path.EndsWith("/ISAPI/AccessControl/AcsEvent", StringComparison.Ordinal))

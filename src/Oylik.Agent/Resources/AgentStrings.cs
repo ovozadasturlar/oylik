@@ -186,6 +186,9 @@ public static class AgentStrings
     public static string AgentCmdPushAll => L("Hammasini yozish", "Ҳаммасини ёзиш", "Записать всех");
     public static string AgentCmdSetMode => L("Rejim", "Режим", "Режим");
     public static string AgentCmdWipeUsers => L("Hammasini o'chirish", "Ҳаммасини ўчириш", "Удалить всех");
+    public static string AgentActionFixClock => L("Soatni tuzatish", "Соатни тузатиш", "Исправить часы");
+    public static string AgentActionFixClockHint => L("Terminal soatiga agent (server bilan sinxron) vaqti yoziladi. agent.json da «autoClockFix»: true bo'lsa farq 2 daqiqadan oshganda agent o'zi tuzatadi (kuniga bir marta).", "Терминал соатига агент (сервер билан синхрон) вақти ёзилади. agent.json да «autoClockFix»: true бўлса фарқ 2 дақиқадан ошганда агент ўзи тузатади (кунига бир марта).", "В часы терминала записывается время агента (синхронизированное с сервером). При «autoClockFix»: true в agent.json агент сам исправляет расхождение больше 2 минут (раз в день).");
+    public static string AgentActionClockBusy => L("Terminal soati tekshirilmoqda…", "Терминал соати текширилмоқда…", "Проверка часов терминала…");
 
     // ---- parametrli ----
     public static string AgentTerminalConnected(DateTimeOffset at) => F($"Terminal: ulangan · oxirgi {at.ToLocalTime():HH:mm}", $"Терминал: уланган · охирги {at.ToLocalTime():HH:mm}", $"Терминал: подключён · последний {at.ToLocalTime():HH:mm}");
@@ -205,6 +208,7 @@ public static class AgentStrings
     public static string TerminalTestOk(string model, string fw) => F($"Ulandi: {model} (proshivka {fw}).", $"Уланди: {model} (прошивка {fw}).", $"Подключено: {model} (прошивка {fw}).");
     public static string AgentActionFailed(string error) => F($"Bajarilmadi: {error}", $"Бажарилмади: {error}", $"Не выполнено: {error}");
     public static string AgentTerminalsLine(int online, int total) => F($"Terminallar: {online}/{total} ulangan", $"Терминаллар: {online}/{total} уланган", $"Терминалы: подключено {online}/{total}");
+    public static string AgentActionClockFixed(int before, int after) => F($"Soat tuzatildi: farq {before:+#;-#;0} s → {after:+#;-#;0} s.", $"Соат тузатилди: фарқ {before:+#;-#;0} с → {after:+#;-#;0} с.", $"Часы исправлены: расхождение {before:+#;-#;0} с → {after:+#;-#;0} с.");
 
     // ---- tarkibli ----
     public static string AgentTerminalLine(AgentStatus s) =>
