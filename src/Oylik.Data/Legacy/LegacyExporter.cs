@@ -108,13 +108,14 @@ public static class LegacyExporter
         var i = Array.IndexOf(args, "--export-legacy");
         if (i < 0 || i + 2 >= args.Length)
         {
-            await log.WriteLineAsync("Foydalanish: Oylik.exe --export-legacy <oylik.db> <chiqish.json>");
+            await log.WriteLineAsync("Foydalanish: Oylik.LegacyExport.exe <oylik.db> <chiqish.json>");
             return 2;
         }
         var (dbPath, outPath) = (Path.GetFullPath(args[i + 1]), Path.GetFullPath(args[i + 2]));
         try
         {
             var result = await ExportAsync(dbPath, clock);
+            Directory.CreateDirectory(Path.GetDirectoryName(outPath)!); // chiqish papkasi hali yo'q bo'lishi mumkin (fleshka, yangi papka)
             await WriteJsonAsync(outPath, result.Export);
             var summaryPath = SummaryPathOf(outPath);
             await WriteJsonAsync(summaryPath, result.Summary);
@@ -127,6 +128,10 @@ public static class LegacyExporter
             return 1;
         }
     }
+
+    /// <summary>Vosita argumentlari: <c>&lt;db&gt; &lt;json&gt;</c> yoki <c>--export-legacy &lt;db&gt; &lt;json&gt;</c> → <see cref="RunCliAsync"/> ko'rinishi.</summary>
+    public static string[] CliArgs(string[] args) =>
+        Array.IndexOf(args, "--export-legacy") >= 0 ? args : ["--export-legacy", .. args];
 
     public static string SummaryPathOf(string outPath) => Path.ChangeExtension(outPath, null) + ".summary.json";
 

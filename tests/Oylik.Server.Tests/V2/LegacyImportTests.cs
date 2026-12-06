@@ -188,6 +188,15 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         var summary = System.Text.Json.JsonSerializer.Deserialize<ImportLegacyResponse>(await File.ReadAllTextAsync(LegacyExporter.SummaryPathOf(output)), Api.Json)!;
         summary.Tables.Single(t => t.Name == "Employees").Rows.Should().Be(57);
         (await LegacyExporter.RunCliAsync(["--export-legacy", Path.Combine(_root, "yoq.db"), output], _server.Clock, log)).Should().Be(1);
+
+        // B2.8a: tools/Oylik.LegacyExport — «<db> <json>» (va eski «--export-legacy <db> <json>») bir xil natija beradi
+        var toolOutput = Path.Combine(_root, "yangi-papka", "vosita.json");
+        (await LegacyExporter.RunCliAsync(LegacyExporter.CliArgs([Paths.Database, toolOutput]), _server.Clock, log)).Should().Be(0, log.ToString());
+        (await File.ReadAllTextAsync(LegacyExporter.SummaryPathOf(toolOutput))).Should().Be(await File.ReadAllTextAsync(LegacyExporter.SummaryPathOf(output)));
+        LegacyExporter.CliArgs(["--export-legacy", "a", "b"]).Should().Equal("--export-legacy", "a", "b");
+        var usage = new StringWriter();
+        (await LegacyExporter.RunCliAsync(LegacyExporter.CliArgs([]), _server.Clock, usage)).Should().Be(2);
+        usage.ToString().Should().Contain("Oylik.LegacyExport.exe");
     }
 
     /// <summary>Tranzaksiya: birinchi saqlash (oylar, xodimlar, voqealar) o'tgandan keyin oxirgi saqlashda xato — hech narsa qolmaydi.</summary>

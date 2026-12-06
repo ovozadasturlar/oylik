@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    B2.8a: eski desktop bazasini (oylik.db) import-legacy JSON'iga eksport qiluvchi konsol vosita — o'tkazish paketiga kiradi.
+    Desktop (v2) endi Oylik.Data/EF/SQLite'ga bog'lanmaydi; eski bazani faqat shu vosita o'qiydi.
+    Publish: dotnet publish tools/Oylik.LegacyExport -c Release -r win-x64 -o <papka> → bitta Oylik.LegacyExport.exe
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>Oylik.LegacyExport</AssemblyName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Oylik.Data\Oylik.Data.csproj" />
+  </ItemGroup>
+</Project>

@@ -9,7 +9,7 @@ Mijoz nomi/IP/parol bu hujjatga yozilmaydi (misollar `192.0.2.x`, `example`). Ba
    kompyuterda (oylik yuritilgan) — o'sha `oylik.db` manba.
 2. **Mashq** (mijoz serverida vaqtinchalik konteyner, `docs/server-postgres.md` §5): yangi `oylik-server:<teg>` tasviri + mijoz
    dump'i nusxasi → migratsiyalar (Events timestamptz, PayrollTables, EventsNote, Terminals) → `admin/bootstrap` → `import-legacy`
-   manba `oylik.db` NUSXASIDAN → javobdagi qator sonlari va oy yig'indilari `Oylik.exe --export-legacy` xulosasi bilan bir xil.
+   manba `oylik.db` NUSXASIDAN → javobdagi qator sonlari va oy yig'indilari `Oylik.LegacyExport.exe` xulosasi bilan bir xil.
    Farq bo'lsa — o'tkazish qilinmaydi, `oy` ga.
 3. Zaxira: `pg_dump` (compose backup konteyneri) + offsite; tiklash mashqi; eski `Oylik.exe` va `oylik.db` nusxalari saqlanadi.
 4. Mijozga aytiladigan shartlar: server doim yoqiq (UPS, avtomatik yonish, Docker autostart); server o'chiq bo'lsa Oylik ishlamaydi;
@@ -22,8 +22,10 @@ Mijoz nomi/IP/parol bu hujjatga yozilmaydi (misollar `192.0.2.x`, `example`). Ba
 3. Server yangilanadi: `.env` `OYLIK_VERSION=<teg>` → `docker compose -p oylik up -d --no-deps oylik-server` → `/api/health`
    `protocol: 2`, loglarda migratsiyalar.
 4. Admin hisobi: `POST /api/v2/admin/bootstrap {registrationKey, installationId}` → `admin` + bir martalik parol (faqat foydalanuvchiga).
-5. Eski baza eksporti (oylik yuritilgan kompyuterda): `Oylik.exe --export-legacy <oylik.db> <chiqish.json>` → xulosa (jadval
-   sonlari, oy yig'indilari) ekranda/faylda.
+5. Eski baza eksporti (oylik yuritilgan kompyuterda, 2-qadamdagi NUSXADAN): `Oylik.LegacyExport.exe <oylik.db> <chiqish.json>`
+   (o'tkazish paketidagi alohida vosita; `dotnet publish tools/Oylik.LegacyExport -c Release -r win-x64 -o <papka>` → bitta exe)
+   → `chiqish.json` va yonida `chiqish.summary.json` (jadval sonlari, oy yig'indilari). Chiqish kodi 0 — tayyor, 1 — xato (xabar ekranda).
+   B2.7 versiyadagi `Oylik.exe --export-legacy <oylik.db> <chiqish.json>` ham xuddi shu natijani beradi; B2.8 dan Oylik.exe da yo'q.
 6. Import: `POST /api/v2/admin/import-legacy` (Admin sessiyasi) ← `chiqish.json` → javob: jadval sonlari, oy yig'indilari,
    ogohlantirishlar (seed almashganlar). 5-qadam xulosasi bilan taqqoslanadi — mos bo'lmasa to'xtash (`oy` ga), server
    dump'dan qaytariladi.
