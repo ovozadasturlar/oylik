@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Oylik.Contracts;
 using Oylik.Contracts.V2;
 using Oylik.Core.Domain;
@@ -17,24 +18,33 @@ namespace Oylik.Server.Tests.V2;
 /// <c>import-legacy</c>: jadval sonlari va oy yig'indilari eksport xulosasi bilan teng, har oy sahifasi eski PayrollService bilan bir xil,
 /// voqealar Id bo'yicha birlashadi, ikkinchi import — 409, sirlar eksportda yo'q.
 /// </summary>
-public sealed class LegacyImportTests : IAsyncLifetime
+public abstract class LegacyImportScenarios : IAsyncLifetime
 {
-    private readonly TestServer _server = new();
+    private TestServer _server = null!;
+    private readonly List<TestServer> _extra = [];
+
+    /// <summary>null — o'tkazib yuboriladi (PG berilmagan).</summary>
+    protected abstract TestServer? CreateServer(Action<IServiceCollection>? services = null);
+
+    protected virtual Task CleanupAsync() => Task.CompletedTask;
     private readonly string _root = Path.Combine(Path.GetTempPath(), "oylik-legacy-" + Guid.NewGuid().ToString("N"));
     private AppPaths Paths => new(_root);
 
     public Task InitializeAsync()
     {
         Paths.EnsureCreated();
+        _server = CreateServer()!;
         return Task.CompletedTask;
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
-        _server.Dispose();
+        _server?.Dispose();
+        foreach (var s in _extra)
+            s.Dispose();
         SqliteConnection.ClearAllPools();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
-        return Task.CompletedTask;
+        await CleanupAsync();
     }
 
     private static string SamplePath()
@@ -72,8 +82,7 @@ public sealed class LegacyImportTests : IAsyncLifetime
         return (service, manual);
     }
 
-    [Fact]
-    public async Task Export_then_import_reproduces_three_months_exactly()
+    protected async Task Export_then_import_reproduces_three_months_exactly()
     {
         var (service, manual) = await DesktopAsync();
         using var _ = service;
@@ -132,8 +141,7 @@ public sealed class LegacyImportTests : IAsyncLifetime
         (await again.Content.ReadFromJsonAsync<ProblemDto>(Api.Json))!.Code.Should().Be(ProblemCodes.InstallationNotEmpty);
     }
 
-    [Fact]
-    public async Task Import_is_admin_only_and_all_or_nothing()
+    protected async Task Import_is_admin_only_and_all_or_nothing()
     {
         var (service, _) = await DesktopAsync();
         using var __ = service;
@@ -159,8 +167,7 @@ public sealed class LegacyImportTests : IAsyncLifetime
         (await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    [Fact]
-    public async Task Cli_writes_export_and_summary_files()
+    protected async Task Cli_writes_export_and_summary_files()
     {
         var (service, _) = await DesktopAsync();
         service.Dispose();
@@ -174,4 +181,83 @@ public sealed class LegacyImportTests : IAsyncLifetime
         summary.Tables.Single(t => t.Name == "Employees").Rows.Should().Be(57);
         (await LegacyExporter.RunCliAsync(["--export-legacy", Path.Combine(_root, "yoq.db"), output], _server.Clock, log)).Should().Be(1);
     }
+
+    /// <summary>Tranzaksiya: birinchi saqlash (oylar, xodimlar, voqealar) o'tgandan keyin oxirgi saqlashda xato — hech narsa qolmaydi.</summary>
+    protected async Task Failure_at_the_final_save_rolls_everything_back()
+    {
+        var probe = new LegacyImportEndpoints.Probe { BeforeFinalSave = () => throw new InvalidOperationException("sinov: oxirgi saqlashda xato") };
+        var server = CreateServer(s => s.AddSingleton(probe))!;
+        _extra.Add(server);
+        var (service, _) = await DesktopAsync();
+        using var __ = service;
+        var (_, _, apiKey, password) = await server.RegisterV2Async();
+        var (admin, _) = await server.LoginV2Async(apiKey, "admin", password);
+        var export = (await LegacyExporter.ExportAsync(Paths.Database, server.Clock)).Export;
+
+        (await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        (await admin.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Should().BeEmpty();
+        (await admin.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true", Api.Json))!.Should().BeEmpty();
+        var audit = (await admin.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?limit=500", Api.Json))!;
+        audit.Items.Should().NotContain(a => a.UserLogin == LegacyImportEndpoints.ImportLogin);
+
+        probe.BeforeFinalSave = null; // xato yo'qolsa — to'liq o'tadi (yarim yozuv to'sqinlik qilmaydi)
+        (await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+}
+
+public sealed class LegacyImportTests : LegacyImportScenarios
+{
+    protected override TestServer CreateServer(Action<IServiceCollection>? services = null) => new() { ExtraServices = services };
+
+    [Fact]
+    public Task Export_then_import_reproduces_three_months_exactly_() => Export_then_import_reproduces_three_months_exactly();
+
+    [Fact]
+    public Task Import_is_admin_only_and_all_or_nothing_() => Import_is_admin_only_and_all_or_nothing();
+
+    [Fact]
+    public Task Cli_writes_export_and_summary_files_() => Cli_writes_export_and_summary_files();
+
+    [Fact]
+    public Task Failure_at_the_final_save_rolls_everything_back_() => Failure_at_the_final_save_rolls_everything_back();
+}
+
+/// <summary>Xuddi shu ssenariylar haqiqiy PostgreSQL'da (timestamptz, kompozit FK, tranzaksiya) — faqat <c>OYLIK_TEST_PG</c> bilan.</summary>
+public sealed class LegacyImportPostgresTests : LegacyImportScenarios
+{
+    private readonly List<string> _databases = [];
+
+    private static string? Admin => Environment.GetEnvironmentVariable(PostgresFactAttribute.Variable);
+
+    protected override TestServer? CreateServer(Action<IServiceCollection>? services = null)
+    {
+        if (string.IsNullOrWhiteSpace(Admin))
+            return null;
+        var database = "oylik_test_" + Guid.NewGuid().ToString("N");
+        _databases.Add(database);
+        return new TestServer(new Npgsql.NpgsqlConnectionStringBuilder(Admin) { Database = database }.ConnectionString) { ExtraServices = services };
+    }
+
+    protected override async Task CleanupAsync()
+    {
+        if (_databases.Count == 0)
+            return;
+        Npgsql.NpgsqlConnection.ClearAllPools();
+        await using var conn = new Npgsql.NpgsqlConnection(Admin);
+        await conn.OpenAsync();
+        foreach (var database in _databases)
+        {
+            await using var cmd = new Npgsql.NpgsqlCommand($"DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)", conn);
+            await cmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    [PostgresFact]
+    public Task Export_then_import_reproduces_three_months_exactly_() => Export_then_import_reproduces_three_months_exactly();
+
+    [PostgresFact]
+    public Task Import_is_admin_only_and_all_or_nothing_() => Import_is_admin_only_and_all_or_nothing();
+
+    [PostgresFact]
+    public Task Failure_at_the_final_save_rolls_everything_back_() => Failure_at_the_final_save_rolls_everything_back();
 }

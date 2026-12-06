@@ -177,6 +177,20 @@ public sealed class HikTerminalClient : IDisposable
     }
 
     /// <summary>
+    /// Terminal soati (ISAPI <c>/System/time</c>, <c>&lt;localTime&gt;</c> — offset bilan). Agent server vaqti bilan solishtiradi
+    /// (reja §2.7: farq &gt; 2 daqiqa). Offsetsiz yoki noto'g'ri qiymat — <see cref="TerminalException"/>.
+    /// </summary>
+    public async Task<DateTimeOffset> GetTimeAsync(CancellationToken ct = default)
+    {
+        var text = Tag(await GetStringAsync("ISAPI/System/time", ct), "localTime").Trim();
+        var hasOffset = text.EndsWith('Z') || (text.Length > 6 && text[^6] is '+' or '-' && text[^3] == ':');
+        if (!hasOffset || !DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var time))
+            throw new TerminalException($"Terminal vaqti tushunarsiz: «{text}»");
+        return time;
+    }
+
+    /// <summary>
     /// <paramref name="from"/>–<paramref name="to"/> oralig'idagi yuz voqealari, <paramref name="afterSerial"/> dan katta
     /// SerialNo'lilar (vaqt bo'yicha o'sish tartibida). Sahifalab to'liq o'qiydi.
     /// </summary>

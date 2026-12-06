@@ -27,6 +27,9 @@ public sealed class TestServer(string? postgres = null, bool legacyDesktopSync =
 
     public FakeClock Clock { get; } = new(new DateTimeOffset(2026, 10, 12, 8, 0, 0, TimeSpan.FromHours(5)));
 
+    /// <summary>Qo'shimcha test xizmatlari (masalan, xato kiritish probasi) — server yaratilishidan oldin beriladi.</summary>
+    public Action<IServiceCollection>? ExtraServices { get; init; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         if (postgres is null)
@@ -44,7 +47,11 @@ public sealed class TestServer(string? postgres = null, bool legacyDesktopSync =
         }
         builder.UseSetting("Oylik:RegistrationKey", RegistrationKey);
         builder.UseSetting("Oylik:LegacyDesktopSync", legacyDesktopSync ? "true" : "false");
-        builder.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(Clock));
+        builder.ConfigureTestServices(s =>
+        {
+            s.AddSingleton<TimeProvider>(Clock);
+            ExtraServices?.Invoke(s);
+        });
     }
 
     protected override void Dispose(bool disposing)

@@ -13,6 +13,9 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
     public string SerialNo { get; init; } = Serial;
 
     public bool Online { get; set; } = true;
+
+    /// <summary>/ISAPI/System/time javobidagi <c>localTime</c> matni (null — 404).</summary>
+    public string? LocalTime { get; set; } = "2026-10-12T08:01:30+05:00";
     public int Requests { get; private set; }
     public string? AttendanceMode { get; private set; }
     public int KeysWritten { get; private set; }
@@ -28,6 +31,10 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
         var path = request.RequestUri!.AbsolutePath;
         var isMultipart = request.Content?.Headers.ContentType?.MediaType == "multipart/form-data";
         var body = request.Content is null || isMultipart ? "" : await request.Content.ReadAsStringAsync(ct);
+        if (path.EndsWith("/ISAPI/System/time", StringComparison.Ordinal))
+            return LocalTime is null
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+                : Text($"<Time><timeMode>NTP</timeMode><localTime>{LocalTime}</localTime><timeZone>CST-5:00:00</timeZone></Time>", "application/xml");
         if (path.EndsWith("/ISAPI/System/deviceInfo", StringComparison.Ordinal))
             return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{SerialNo}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
         if (path.EndsWith("/ISAPI/AccessControl/AcsEvent", StringComparison.Ordinal))

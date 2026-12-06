@@ -25,6 +25,12 @@ public static class LegacyImportEndpoints
 
     private sealed class BadData(string message) : Exception(message);
 
+    /// <summary>Faqat testlar ro'yxatdan o'tkazadi: tranzaksiya oxiridagi (ikkinchi) saqlashdan oldin chaqiriladi — xato kiritish uchun.</summary>
+    public sealed class Probe
+    {
+        public Func<Task>? BeforeFinalSave { get; set; }
+    }
+
     private static List<T> Table<T>(LegacyExportDto dto, string name)
     {
         if (!dto.Tables.TryGetValue(name, out var json))
@@ -70,6 +76,8 @@ public static class LegacyImportEndpoints
             await ws.SyncSnapshotsAsync(staffIds);
             V2Audit.Add(db, caller, clock.GetUtcNow(), "Installation", installation, "ImportLegacy", null,
                 $"{dto.SourcePath}: {string.Join(", ", summary.Tables.Where(t => t.Rows > 0).Select(t => $"{t.Name}={t.Rows}"))}");
+            if (http.RequestServices.GetService<Probe>()?.BeforeFinalSave is { } probe)
+                await probe();
             await db.SaveChangesAsync();
             await tx.CommitAsync();
 

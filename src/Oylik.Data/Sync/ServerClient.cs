@@ -5,9 +5,12 @@ using Oylik.Core.Domain;
 
 namespace Oylik.Data.Sync;
 
-public sealed class ServerException(HttpStatusCode status, string message) : Exception(message)
+public sealed class ServerException(HttpStatusCode status, string message, string? code = null) : Exception(message)
 {
     public HttpStatusCode Status { get; } = status;
+
+    /// <summary>v2 ProblemDto kodi (<c>ROW_CONFLICT</c>, <c>TERMINAL_OWNED</c>, …); v1 javoblarida null.</summary>
+    public string? Code { get; } = code;
 }
 
 /// <summary>TZ 6 endpointlari (desktop tomoni). DTO'lar faqat Oylik.Contracts dan.</summary>
@@ -71,20 +74,40 @@ public sealed class ServerClient
     {
         if (res.IsSuccessStatusCode)
             return;
-        string? title = null;
+        string? title = null, code = null;
         try
         {
             var problem = await res.Content.ReadFromJsonAsync<ProblemBody>(Api.Json, ct);
-            title = problem?.Title;
+            (title, code) = (problem?.Title, problem?.Code);
         }
         catch (Exception)
         {
             // matn JSON emas
         }
-        throw new ServerException(res.StatusCode, title ?? $"{(int)res.StatusCode} {res.ReasonPhrase}");
+        throw new ServerException(res.StatusCode, title ?? $"{(int)res.StatusCode} {res.ReasonPhrase}", code);
     }
 
-    private sealed record ProblemBody(string? Title);
+    private sealed record ProblemBody(string? Title, string? Code);
+
+    /// <summary>
+    /// Umumiy chaqiruv (agent v2 yo'llari uchun): X-Api-Key, tana va javob — <see cref="Api.Json"/>; xato — <see cref="ServerException"/>
+    /// (status, ProblemDto kodi, sarlavha). 204 / bo'sh tana — <c>default</c>.
+    /// </summary>
+    public async Task<T?> SendAsync<T>(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
+    {
+        using var res = await _http.SendAsync(Request(method, path, body), ct);
+        await EnsureSuccessAsync(res, ct);
+        if (res.StatusCode == HttpStatusCode.NoContent || res.Content.Headers.ContentLength == 0)
+            return default;
+        return await res.Content.ReadFromJsonAsync<T>(Api.Json, ct);
+    }
+
+    /// <summary>Javobsiz (204) chaqiruv.</summary>
+    public async Task SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
+    {
+        using var res = await _http.SendAsync(Request(method, path, body), ct);
+        await EnsureSuccessAsync(res, ct);
+    }
 
     public Task<HealthResponse> HealthAsync(CancellationToken ct = default) =>
         SendAsync<HealthResponse>(Request(HttpMethod.Get, Api.Routes.Health), ct);
