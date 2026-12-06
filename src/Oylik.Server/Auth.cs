@@ -109,6 +109,10 @@ public sealed class DesktopUserGate(Contracts.V2.UserRole[] roles) : IEndpointFi
 
 public static class AuthExtensions
 {
+    /// <summary>B4 (1d): ro'yxat kaliti bilan yo'llar — IP bo'yicha va jami cheklov.</summary>
+    public static RouteHandlerBuilder RequireRegistrationLimits(this RouteHandlerBuilder builder) =>
+        RegistrationGlobalLimit.RequireRegistrationLimits(builder);
+
     /// <summary>B4 (1b): telefon juftlash, join kodi, qurilmalar, yuz, terminal buyruqlari — desktop tomonidan faqat shu rollar.</summary>
     public static readonly Contracts.V2.UserRole[] DeviceManagers = [Contracts.V2.UserRole.Admin, Contracts.V2.UserRole.Buxgalter];
 
@@ -118,4 +122,35 @@ public static class AuthExtensions
     /// <summary><see cref="RequireCaller{TBuilder}"/> + desktop kaliti bo'lsa v2 sessiya va <see cref="DeviceManagers"/> roli.</summary>
     public static TBuilder RequireCallerWithDesktopUser<TBuilder>(this TBuilder builder, CallerKind kind) where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter(new AuthFilter(kind)).AddEndpointFilter(new DesktopUserGate(DeviceManagers));
+}
+
+/// <summary>
+/// B4 (1d): ro'yxat kaliti bilan yo'llarning JAMI cheklovi (barcha IP'lar) — IP bo'yicha cheklovni ko'p manzildan aylanishga qarshi.
+/// Daqiqasiga <see cref="ServerOptions.RegistrationGlobalPermitsPerMinute"/>; oshsa 429. DI singleton — barcha yo'llar bitta hisobda
+/// (<see cref="RequireRegistrationLimits"/>; <c>AddEndpointFilter&lt;T&gt;</c> har yo'lga alohida nusxa yaratardi).
+/// </summary>
+public sealed class RegistrationGlobalLimit(Microsoft.Extensions.Options.IOptions<ServerOptions> options) : IEndpointFilter, IDisposable
+{
+    /// <summary>IP bo'yicha (<see cref="Endpoints.RegistrationRateLimitPolicy"/>) + jami (shu singleton) cheklov.</summary>
+    public static RouteHandlerBuilder RequireRegistrationLimits(RouteHandlerBuilder builder) =>
+        builder.RequireRateLimiting(Endpoints.RegistrationRateLimitPolicy)
+            .AddEndpointFilter((context, next) =>
+                context.HttpContext.RequestServices.GetRequiredService<RegistrationGlobalLimit>().InvokeAsync(context, next));
+
+    private readonly System.Threading.RateLimiting.FixedWindowRateLimiter _limiter = new(new()
+    {
+        PermitLimit = Math.Max(1, options.Value.RegistrationGlobalPermitsPerMinute),
+        Window = TimeSpan.FromMinutes(1),
+        QueueLimit = 0,
+    });
+
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        using var lease = _limiter.AttemptAcquire();
+        if (!lease.IsAcquired)
+            return Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: "Juda ko'p urinish — birozdan keyin qayta urining.");
+        return await next(context);
+    }
+
+    public void Dispose() => _limiter.Dispose();
 }

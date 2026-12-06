@@ -59,6 +59,8 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 // Bog'lash kodini taxmin qilishdan himoya: IP bo'yicha daqiqasiga N urinish → 429.
 var pairPermits = builder.Configuration.GetValue("Oylik:PairPermitsPerMinute", 5);
 var loginPermits = builder.Configuration.GetValue("Oylik:LoginPermitsPerMinute", 10);
+var registrationPermits = builder.Configuration.GetValue("Oylik:RegistrationPermitsPerMinute", 5);
+builder.Services.AddSingleton<RegistrationGlobalLimit>();
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -70,6 +72,10 @@ builder.Services.AddRateLimiter(o =>
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = loginPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // Bosqich 3: ulanish kodi ham xuddi shunday cheklanadi (alohida hisob — telefon bog'lash urinishlari bilan aralashmaydi).
+    // B4 (1d): ro'yxat kaliti bilan yo'llar — IP bo'yicha (jami cheklov — RegistrationGlobalLimit).
+    o.AddPolicy(Endpoints.RegistrationRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = registrationPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.AddPolicy(Endpoints.JoinRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = pairPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -120,8 +126,12 @@ using (var scope = app.Services.CreateScope())
     app.Logger.LogInformation("Baza: {Provider} · Server ID: {ServerId}", provider, info.ServerId);
 }
 
-if (string.IsNullOrEmpty(app.Configuration["Oylik:RegistrationKey"]))
+var registrationKey = app.Configuration["Oylik:RegistrationKey"] ?? "";
+if (registrationKey.Length == 0)
     app.Logger.LogWarning("Oylik:RegistrationKey berilmagan — yangi o'rnatmalar ro'yxatdan o'ta olmaydi.");
+else if (registrationKey.Length < ServerOptions.MinRegistrationKeyLength)
+    app.Logger.LogWarning("Oylik:RegistrationKey juda qisqa ({Length} < {Min} belgi) — ro'yxat YOPIQ. Uzun tasodifiy kalit yozing (.env.example).",
+        registrationKey.Length, ServerOptions.MinRegistrationKeyLength);
 
 app.UseForwardedHeaders();
 app.UseExceptionHandler();

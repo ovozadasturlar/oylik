@@ -6,8 +6,19 @@ namespace Oylik.Server;
 
 public sealed class ServerOptions
 {
-    /// <summary>Yangi o'rnatma ro'yxatdan o'tishi uchun kalit. Bo'sh bo'lsa ro'yxatdan o'tish yopiq.</summary>
+    /// <summary>
+    /// Yangi o'rnatma ro'yxatdan o'tishi (va hisobsiz o'rnatmada bootstrap) uchun kalit. Bo'sh yoki
+    /// <see cref="MinRegistrationKeyLength"/> dan qisqa bo'lsa ro'yxatdan o'tish YOPIQ (B4 1d — qisqa kalitni taxmin qilish oson).
+    /// </summary>
     public string RegistrationKey { get; set; } = "";
+
+    public const int MinRegistrationKeyLength = 32;
+
+    /// <summary>Amaldagi ro'yxat kaliti: yetarli uzun bo'lsa o'zi, aks holda null (ro'yxat yopiq).</summary>
+    public string? EffectiveRegistrationKey => RegistrationKey.Length >= MinRegistrationKeyLength ? RegistrationKey : null;
+
+    /// <summary>Ro'yxat kaliti bilan chaqiriladigan yo'llar (ro'yxat, bootstrap) — barcha IP'lar bo'yicha daqiqasiga jami urinish.</summary>
+    public int RegistrationGlobalPermitsPerMinute { get; set; } = 30;
 
     /// <summary>
     /// Bosqich 7: eski (v1) desktop sinxroni — xodimlar PUT/GET, voqealar POST/GET desktop kaliti bilan. Sukut <c>false</c> (B4 xavfsizlik:
@@ -47,6 +58,8 @@ public static class Endpoints
     public const int MaxReasonLength = 200;
     public const string PairRateLimitPolicy = "pair";
     public const string JoinRateLimitPolicy = "join";
+    /// <summary>B4 (1d): ro'yxat kaliti bilan yo'llar (POST /api/installations, admin/bootstrap) — IP bo'yicha.</summary>
+    public const string RegistrationRateLimitPolicy = "registration";
 
     public static void Map(WebApplication app)
     {
@@ -54,7 +67,8 @@ public static class Endpoints
             new HealthResponse("ok", clock.GetUtcNow(), typeof(Endpoints).Assembly.GetName().Version?.ToString(3) ?? "0",
                 info.ServerId, host.Value.LanPort, Contracts.V2.ApiV2.Protocol));
 
-        app.MapPost(Api.Routes.Installations, RegisterInstallation);
+        app.MapPost(Api.Routes.Installations, RegisterInstallation)
+            .RequireRegistrationLimits();
         app.MapPost("/api/installations/{id:guid}/pairing-codes", CreatePairingCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapPost(Api.Routes.PairDevice, PairDevice).RequireRateLimiting(PairRateLimitPolicy);
         app.MapPost("/api/installations/{id:guid}/join-codes", CreateJoinCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
@@ -91,8 +105,8 @@ public static class Endpoints
     private static async Task<IResult> RegisterInstallation(
         RegisterInstallationRequest req, HttpContext http, ServerDb db, IOptions<ServerOptions> options, TimeProvider clock, ILoggerFactory logs)
     {
-        var expected = options.Value.RegistrationKey;
-        if (string.IsNullOrEmpty(expected) || !Secrets.FixedTimeEquals(req.RegistrationKey ?? "", expected))
+        var expected = options.Value.EffectiveRegistrationKey;
+        if (expected is null || !Secrets.FixedTimeEquals(req.RegistrationKey ?? "", expected))
             return Problem(StatusCodes.Status403Forbidden, "Ro'yxatdan o'tish kaliti noto'g'ri.");
         if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Trim().Length > 200)
             return Problem(StatusCodes.Status400BadRequest, "Nom noto'g'ri.");

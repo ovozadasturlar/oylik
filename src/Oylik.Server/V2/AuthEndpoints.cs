@@ -15,7 +15,8 @@ public static class AuthEndpoints
     {
         app.MapPost(ApiV2.Routes.Login, Login).RequireRateLimiting(LoginRateLimitPolicy);
         app.MapPost(ApiV2.Routes.Logout, Logout).RequireUser();
-        app.MapPost(ApiV2.Routes.AdminBootstrap, BootstrapAdmin).RequireRateLimiting(LoginRateLimitPolicy);
+        app.MapPost(ApiV2.Routes.AdminBootstrap, BootstrapAdmin)
+            .RequireRegistrationLimits();
 
         app.MapGet(ApiV2.Routes.Users, ListUsers).RequireUser(UserRole.Admin);
         app.MapPost(ApiV2.Routes.Users, CreateUser).RequireUser(UserRole.Admin);
@@ -96,8 +97,8 @@ public static class AuthEndpoints
     private static async Task<IResult> BootstrapAdmin(BootstrapAdminRequest req, HttpContext http, ServerDb db, TimeProvider clock,
         Microsoft.Extensions.Options.IOptions<ServerOptions> options, SyncNotifier sync, ILoggerFactory logs)
     {
-        var expected = options.Value.RegistrationKey;
-        if (string.IsNullOrEmpty(expected) || !Secrets.FixedTimeEquals(req.RegistrationKey ?? "", expected))
+        var expected = options.Value.EffectiveRegistrationKey;
+        if (expected is null || !Secrets.FixedTimeEquals(req.RegistrationKey ?? "", expected))
             return V2Results.Problem(StatusCodes.Status403Forbidden, ProblemCodes.InvalidCredentials, "Ro'yxatdan o'tish kaliti noto'g'ri.");
         if (!await db.Installations.AnyAsync(i => i.Id == req.InstallationId))
             return V2Results.NotFound("O'rnatma topilmadi.");

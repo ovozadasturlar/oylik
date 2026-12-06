@@ -23,10 +23,19 @@ public sealed class FakeClock(DateTimeOffset now) : TimeProvider
 /// </summary>
 public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync = true) : WebApplicationFactory<Program>
 {
-    public const string RegistrationKey = "test-registration-key";
+    public const string RegistrationKey = "test-registration-key-0123456789abcdef"; // ≥ 32 belgi (B4 1d)
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "oylik-server-tests-" + Guid.NewGuid().ToString("N"));
 
     public FakeClock Clock { get; } = new(new DateTimeOffset(2026, 10, 12, 8, 0, 0, TimeSpan.FromHours(5)));
+
+    /// <summary>
+    /// B4 (1d): ro'yxat/bootstrap limitlari serverning o'z sukutida (5/daq/IP, jami 30/daq). Aks holda testlar ko'p o'rnatma
+    /// ochadi — limit baland qo'yiladi.
+    /// </summary>
+    public bool DefaultRegistrationLimits { get; init; }
+
+    /// <summary>Ro'yxat kaliti sozlamasi (null — <see cref="RegistrationKey"/>).</summary>
+    public string? RegistrationKeySetting { get; init; }
 
     /// <summary>Qo'shimcha test xizmatlari (masalan, xato kiritish probasi) — server yaratilishidan oldin beriladi.</summary>
     public Action<IServiceCollection>? ExtraServices { get; init; }
@@ -46,7 +55,12 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
             builder.UseSetting("Oylik:Database", "postgres");
             builder.UseSetting("ConnectionStrings:Oylik", postgres);
         }
-        builder.UseSetting("Oylik:RegistrationKey", RegistrationKey);
+        builder.UseSetting("Oylik:RegistrationKey", RegistrationKeySetting ?? RegistrationKey);
+        if (!DefaultRegistrationLimits)
+        {
+            builder.UseSetting("Oylik:RegistrationPermitsPerMinute", "10000");
+            builder.UseSetting("Oylik:RegistrationGlobalPermitsPerMinute", "10000");
+        }
         if (legacyDesktopSync is { } legacy)
             builder.UseSetting("Oylik:LegacyDesktopSync", legacy ? "true" : "false");
         builder.ConfigureTestServices(s =>
