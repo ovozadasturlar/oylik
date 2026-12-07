@@ -120,7 +120,11 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
 
 - **Idempotentlik.** `CreateAdvanceRequest.Id`, `CreateManualEventRequest.Id` — klient Guid'i (dialog ochilganda bir marta;
   qayta urinishda o'sha). Shu Id bor va maydonlar bir xil → o'sha yozuv qaytadi (yangisi yozilmaydi); farqli → `409 ID_CONFLICT`.
-  `ImportRequest.RequestId` — Excel import kaliti: bajarilgan bo'lsa avvalgi `ImportResponse` qaytadi.
+  `ImportRequest.RequestId` — Excel import kaliti: bajarilgan bo'lsa avvalgi `ImportResponse` (30 kun saqlanadi); boshqa mazmun →
+  `409 ID_CONFLICT`. Kalit oy/qator tekshiruvidan oldin: oy keyin yopilgan bo'lsa ham takror avvalgi natijani oladi.
+  **Ma'lum cheklov:** o'chirilgan avans yoki voqea uchun tombstone yo'q — o'chirilgandan KEYIN kelgan eski takror (o'sha Id) uni
+  qayta yaratadi. Desktop saqlagach Id'ni yangilaydi, shuning uchun bu faqat javob yo'qolib, keyin o'chirilib, so'ng eski so'rov
+  qayta yuborilgan holatda bo'ladi.
 - **Chegaralar** (`ApiV2.MaxMoney` = 10 mlrd, `MaxOvertimeCoefficient` = 10, `MaxDaysWorked` = 31) — hamma pul/kun kiritishida,
   **commit'dan oldin** `400 VALIDATION`. Avans sanasi — oy ichida.
 - **Excel import** mavjud xodim kartasini o'zgartirmaydi (oklad/stavka faqat oy qatoriga); kartani yangilash — faqat `employeesOnly`.
