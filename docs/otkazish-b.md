@@ -73,9 +73,8 @@ o'z kalitlari bilan ishlashda davom etadi.
       voqealar bo'lsa — yaqin takror xavfi: merge dry-run va `period-diff` dagi «Yaqin takror» qatori 0 bo'lishi shart (§1.7).
    6. Vaqtinchalik konteyner va nusxa baza o'chiriladi.
 3. **Zaxira:** `pg_dump` (mijoz compose'ida zaxira xizmati bo'lsa — o'sha; repodagi compose'da yo'q — `docs/server-postgres.md`
-   «Zaxira nusxa» buyrug'i jadval bilan) + offsite; tiklash mashqi; eski `Oylik.exe` va `oylik.db`, agent papkasidan
-   **to'rttalasi birga**: `Oylik.Agent.exe`, `agent.json`, `agent.db`, `agent.secrets` (agent kaliti va terminal parollari,
-   DPAPI — faqat shu kompyuterda ochiladi; yo'qolsa terminal parollari qayta kiritiladi).
+   «Zaxira nusxa» buyrug'i jadval bilan) + offsite; tiklash mashqi. Eski exe/baza/agent fayllari nusxasi — o'tkazish kuni §1.1–§1.2
+   (to'xtatilgandan keyin, izchil holat).
 4. **Mijozga aytiladigan shartlar:** server doim yoqiq (UPS, avtomatik yonish, Docker autostart); server o'chiq bo'lsa Oylik
    ishlamaydi («Server yo'q» ekrani); o'tkazish paytida (~1–2 soat) Oylik ishlatilmaydi; telefon va terminal tanishlari shu paytda
    o'zida saqlanadi va keyin yetib keladi.
@@ -86,7 +85,9 @@ o'z kalitlari bilan ishlashda davom etadi.
    Oylik ekranidagi **Jami / Avans / Qoldiq** va xodimlar soni yozib olinadi (qog'oz yoki skrinshot — faqat foydalanuvchida). Bu
    eksport faylidan mustaqil tekshiruv (§1.7).
 1. **To'xtatish.** Barcha kompyuterlarda Oylik yopiladi. Agent to'xtatiladi: xizmat — `sc stop OylikAgent` (Admin); tray rejimida —
-   tray menyusidan chiqish (terminal tanishlari terminalda qoladi, kursor saqlanadi).
+   tray menyusidan chiqish (terminal tanishlari terminalda qoladi, kursor saqlanadi). Agent to'xtagach agent papkasidan
+   **to'rttalasi birga** zaxiraga: `Oylik.Agent.exe`, `agent.json`, `agent.db`, `agent.secrets` (agent kaliti va terminal
+   parollari, DPAPI — faqat shu kompyuterda ochiladi; yo'qolsa terminal parollari qayta kiritiladi). Eski `Oylik.exe` ham zaxiraga.
 2. **Eski baza eksporti** (oylik yuritilgan kompyuterda): `oylik.db` (+`-wal`/`-shm`) `%LOCALAPPDATA%\Oylik\backups\pre-b-<sana>\`
    ga nusxalanadi, eksport shu NUSXADAN:
    ```
@@ -113,7 +114,8 @@ o'z kalitlari bilan ishlashda davom etadi.
    ```
    Hisobot (dry-run va haqiqiy chiqishi faylga saqlanadi — §1.7 da kerak): har tabel — «ism mos: ha/yo'q», voqealar soni kunlar
    bo'yicha, yuzlar, qurilmalar; «Yaqin takror (≤2 daq): N — tabel …» (B dagi tirik voqeaga ≤ 2 daqiqa yaqin A voqealari: N > 0 —
-   to'xtash, `oy` ga); oxirida **iz**. «Yo'q» bo'lsa —
+   to'xtash, `oy` ga); «Yaqin, turi boshqa (≤2 daq)» va «B da bekor qilingan, A da tirik (aniq vaqt)» — faqat ma'lumot (ikkinchisi:
+   buxgalter B da bekor qilgan tap A dan qayta kelmaydi, A da qoladi); oxirida **iz**. «Yo'q» bo'lsa —
    to'xtash: foydalanuvchi ismlarni desktop ekranida solishtiradi (ism hisobotga ham, chatga ham chiqmaydi); faqat uning qarori bilan
    `--allow-name-mismatch <tabel,…>`. `--events-since` — shu sanadan oldingi A voqealari ko'chirilmaydi (A bilan qoladi). Tasdiqdan
    keyin haqiqiy: o'sha buyruq `--dry-run` siz, `--expect <iz>` bilan (orada yangi voqea kelgan bo'lsa to'xtaydi; texnik rejim
@@ -145,11 +147,16 @@ o'z kalitlari bilan ishlashda davom etadi.
       $LASTEXITCODE
       ```
       Chiqish: farqli qatorlar «tabel N · Jadval|Kunbay · fayl Jami / daqiqa → server Jami / daqiqa · farq», jami farq, «Kunbay qatorda
-      farq: bor/yo'q», «Yaqin takror (≤2 daq): N». Kod: **0** — davom; **3** — to'xtash (kunbay qatorda farq, faylda bor/serverda yo'q
-      qator yoki yaqin takror); 1/2 — fayl/argument xatosi (yo'l, oy). Kod 0 bo'lsa ham: har farqli **Jadval** tabeli merge
-      hisobotidagi (§1.5) «tabel N: … voqea K (sana: son)» qatorida SHU oy sanasi bilan bo'lishi shart — buxgalter ularni desktopda
-      ko'rib tasdiqlaydi. Hisobotda shu oy voqeasi yo'q tabelda farq → **to'xtash**, `oy` ga. Yopiq oylar uchun ham shu buyruq —
-      «Farq yo'q» va kod 0 kutiladi.
+      farq: bor/yo'q», «Yaqin takror (≤2 daq): N». Har farqli Jadval qatorida «tushuntirish: faylda yo'q K, bekor holati farqli V» —
+      serverda shu xodimning oydagi faylda yo'q tirik voqealari va bekor holati farqli voqealari. «Yaqin, turi boshqa» — faqat
+      ma'lumot. Kod: **0** — davom; **0 dan boshqa har qanday kod — to'xtash** (3 — kunbay qatorda farq, faylda bor/serverda yo'q
+      qator, voqeasiz Jadval farqi «— voqeadan emas», yopiq oyda HAR QANDAY farq yoki ochiq oyda yaqin takror; 1/2 —
+      fayl/argument xatosi: yo'l, oy). Yopiq oyda yaqin takror — faqat ma'lumot. Tugagach fayl
+      konteynerdan o'chiriladi (ism va oylik bor): `docker exec -u 0 <konteyner> rm -f /tmp/chiqish.json`. Kod 0 bo'lsa ham: har
+      farqli **Jadval** tabeli merge hisobotida (§1.5) «tabel N: … voqea K (sana: son)» qatorida SHU oy sanasi bilan bo'lishi kutiladi.
+      Bo'lmasa — buxgalter desktopda Davomat'da o'sha xodimning faylda yo'q voqealarini ko'radi (eksportdan keyin kelgan telefon/
+      terminal voqeasi — normal); tushunib bo'lmasa → **to'xtash**, `oy` ga. Yopiq oylar uchun ham shu buyruq — «Farq yo'q» va kod 0
+      kutiladi.
 8. **Hisoblar:** Sozlamalar → Hisoblar: buxgalter (Buxgalter), rahbar (Rahbar), kerak bo'lsa qorovul (parol ≥ 8 belgi); `admin`
    paroli almashtiriladi (o'z paroli — joriy parol so'raladi). Ketma-ket 5 noto'g'ri parol hisobni vaqtincha qulflaydi (1, 2, 4, 8,
    ko'pi bilan 15 daqiqa; ekranda qolgan daqiqa) — kutish yoki Admin parol o'rnatadi / server konsolida `admin reset-password`.
