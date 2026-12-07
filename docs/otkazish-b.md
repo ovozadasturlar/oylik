@@ -25,7 +25,9 @@ o'z kalitlari bilan ishlashda davom etadi.
 
 ## 0. Oldindan (o'tkazish kunidan 1–2 kun oldin)
 
-1. **Holatni o'lchash** (faqat o'qish): `admin list` — o'rnatmalar (Id, nom, xodim/voqea/oy soni, kalit turlari). Bittadan ko'p
+1. **Holatni o'lchash** (faqat o'qish): `admin list` — o'rnatmalar (Id, nom, xodim/voqea/oy soni, kalit turlari). Xodim soni
+   `xodim N (v1 M)`: 0.2.0 dan yangilangan bazada import-legacy'gacha `N` = 0 — xodimlar hali v1 jadvalida (`M`); `xodim 0 (v1 0)`
+   bo'lgan o'rnatmada xodim yo'q — u haqiqiy deb tanlansa **to'xtash**. Bittadan ko'p
    o'rnatma bo'lsa — qaysi biri haqiqiy (pul shu yerda), foydalanuvchi tasdiqlaydi; qolganlari §1.5 da birlashtiriladi. Oylik qaysi
    kompyuterda yuritilgan — o'sha kompyuterning `oylik.db` si manba. Shu kompyuterdagi eski Oylik'da Sozlamalar → «Server»
    bo'limidagi **Kompyuter ID** yozib olinadi — u haqiqiy o'rnatma Id'si bilan bir xil bo'lishi kerak (import buni tekshiradi:
@@ -82,7 +84,8 @@ o'z kalitlari bilan ishlashda davom etadi.
 3. **Server yangilanadi:** `docker compose stop oylik-server` (shu paytdan telefonlar o'z navbatida saqlaydi) → `pg_dump` →
    `docker load -i oylik-server-<sana>.tar` → `.env` da `OYLIK_VERSION=<sana>`; compose/`.env` da `Oylik__LegacyDesktopSync` `true`
    qilib qo'yilmagan (sukut `false` — eski exe'lar «Dastur yangilansin» oladi va yoza olmaydi) → `docker compose up -d --no-deps
-   oylik-server` → **darhol** `admin maintenance on` (telefon va agent yozuvlari 503 — ular navbatda kutadi) → `GET /api/health`:
+   oylik-server` → **darhol** `admin maintenance on` (telefon va agent yozuvlari 503 — ular navbatda kutadi; server bayroqni ~5 s
+   ichida o'qiydi — keyingi qadamdan oldin 10 s kuting; `off` ham shunday) → `GET /api/health`:
    `status: ok`, `version: 0.3.0`, `protocol: 2`; loglarda migratsiyalar xatosiz. `admin maintenance` (argumentsiz) — «YOQIQ».
    Rejimda o'tadi: o'qish (GET), login/logout, JOIN, ulanish kodi, eski bazadan ko'chirish, kalitlar, hisoblar; qolgan yozuvlar —
    503 (navbatda kutadi). Rejimda yuz yuklamang va terminal buyrug'i bermang (natijasi 503 — buyruq «bajarilmoqda» bo'lib qoladi).

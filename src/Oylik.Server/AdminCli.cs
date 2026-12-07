@@ -92,6 +92,8 @@ public static class AdminCli
         foreach (var i in installations)
         {
             var staff = await db.Staff.CountAsync(e => EF.Property<Guid>(e, ServerDb.InstallationColumn) == i.Id);
+            // R1: 0.2.0 dan yangilangan bazada xodimlar hali faqat v1 jadvalida (import-legacy'gacha Staff bo'sh) — «xodim 0» chalg'itadi
+            var v1 = await db.Employees.CountAsync(e => e.InstallationId == i.Id);
             var events = await db.Events.CountAsync(e => e.InstallationId == i.Id);
             var periods = await db.Periods.CountAsync(p => EF.Property<Guid>(p, ServerDb.InstallationColumn) == i.Id);
             var users = await db.Users.CountAsync(u => u.InstallationId == i.Id);
@@ -100,7 +102,7 @@ public static class AdminCli
             var active = keys.Where(k => !k.Revoked).ToList();
             var revoked = keys.Count - active.Count; // B4 (4b-A): bekor qilinganlar faollar qatoriga kirmaydi
             output.WriteLine($"{i.Id}  «{i.Name}»  yaratilgan {i.CreatedAt:yyyy-MM-dd}");
-            output.WriteLine($"    xodim {staff} · voqea {events} · oy {periods} · hisob {users} · kalitlar: desktop {active.Count(k => k.Kind == ClientKind.Desktop)}, agent {active.Count(k => k.Kind == ClientKind.Agent)}"
+            output.WriteLine($"    xodim {staff} (v1 {v1}) · voqea {events} · oy {periods} · hisob {users} · kalitlar: desktop {active.Count(k => k.Kind == ClientKind.Desktop)}, agent {active.Count(k => k.Kind == ClientKind.Agent)}"
                 + (revoked > 0 ? $", bekor qilingan {revoked}" : ""));
         }
         return Ok;

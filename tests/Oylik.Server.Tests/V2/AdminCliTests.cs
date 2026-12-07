@@ -55,6 +55,39 @@ public sealed class AdminCliTests : IDisposable
         output.Should().NotContain("Sinov Xodim", "xodim ismlari konsolga chiqmaydi");
     }
 
+    /// <summary>
+    /// R1: 0.2.0 dan yangilangan bazada xodimlar faqat v1 jadvalida (Staff bo'sh) — list v1 sonini ham ko'rsatadi (yo'riqnoma §0.1
+    /// «0 xodim → to'xtash» qoidasi shu songa tayanadi); v2 xodim ikkalasida (v1 nusxa) sanaladi. Ism chiqmaydi.
+    /// </summary>
+    [Fact]
+    public async Task List_counts_v1_employees_of_an_upgraded_database_next_to_v2_staff()
+    {
+        var (_, legacy, _, _) = await _server.RegisterV2Async("Eski korxona");
+        using (var scope = _server.Services.CreateScope()) // 0.2.0 bazasi: faqat v1 jadvali (import-legacy'gacha)
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+            foreach (var (name, active) in new[] { ("Sinov Bir", true), ("Sinov Ikki", false) })
+                db.Employees.Add(new EmployeeSnapshot
+                {
+                    InstallationId = legacy, EmployeeId = Guid.NewGuid(), FullName = name, IsActive = active, UpdatedAt = _server.Clock.GetUtcNow(),
+                });
+            await db.SaveChangesAsync();
+        }
+        var (_, current, apiKey, password) = await _server.RegisterV2Async("Yangi korxona");
+        var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        (await admin.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Sinov Uch"), Api.Json)).EnsureSuccessStatusCode();
+
+        var (code, output) = await CliAsync("list");
+
+        code.Should().Be(AdminCli.Ok);
+        var lines = output.Split(Environment.NewLine, StringSplitOptions.TrimEntries);
+        lines[Array.FindIndex(lines, l => l.StartsWith(legacy.ToString(), StringComparison.Ordinal)) + 1]
+            .Should().StartWith("xodim 0 (v1 2) ·", "v1 xodimlar (nofaol ham) — import-legacy'gacha Staff bo'sh");
+        lines[Array.FindIndex(lines, l => l.StartsWith(current.ToString(), StringComparison.Ordinal)) + 1]
+            .Should().StartWith("xodim 1 (v1 1) ·");
+        output.Should().NotContain("Sinov Bir").And.NotContain("Sinov Uch");
+    }
+
     [Fact]
     public async Task Reset_password_gives_a_new_admin_password_closes_admin_sessions_and_is_audited()
     {
