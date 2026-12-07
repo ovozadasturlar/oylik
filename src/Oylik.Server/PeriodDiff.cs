@@ -26,6 +26,12 @@ namespace Oylik.Server;
 /// (<c>Yaqin takror (≤2 daq): N — tabel 5 (2), 12 (1)</c>), manbasi farqli juftlar soni. M2: yopiq oyda — faqat ma'lumot
 /// («(yopiq oy — ma'lumot)»: telefon v1 va eski qo'lda kiritilganlar A10 dan o'tmagan, haqiqiy tarix). M4: «Yaqin, turi boshqa» (toggle
 /// terminal — bitta tap In va Out) — faqat ma'lumot.</item>
+/// <item>Har juft alohida qatorda (oylik, 0.3.2: buxgalter o'tish kuni juftni Davomat'da ko'r-ko'rona qidirmasin; runbook §1.7 (4)):
+/// <c>tabel 9 · 2026-10-06 · Keldi · 08:00:12 (fayl, qo'lda) ↔ 08:01:40 (merge, telefon) → bekor: 08:01:40</c>. Vaqt — o'rnatma zonasida,
+/// soniyagacha; <c>fayl</c> — Id eksport faylida bor (noutbuk nusxasi), <c>merge</c> — yo'q (A'dan ko'chgan yoki eksportdan keyin kelgan);
+/// manba — faqat turi (<c>qo'lda</c>, <c>telefon</c>, <c>terminal</c>, <c>qurilma</c>) — qurilma NOMI chiqmaydi (telefon nomida ism
+/// bo'lishi mumkin). Belgi — merge nusxasi; ikkalasi fayl yoki ikkalasi merge, yoki vaqt va manba bir xil — «istalgan bittasi».
+/// «Turi boshqa» juftlari — o'sha formatda, belgisiz. Hamma juft chiqadi (N &gt; 20 da ham), kod mantig'iga ta'sir qilmaydi.</item>
 /// <item>Kod: kunbay qatorda farq (rejimi o'zgargan yoki faqat serverda bor kunbay qator ham), faylda bor, serverda yo'q qator, voqeasiz
 /// Jadval farqi, yopiq oyda HAR QANDAY farq (R2: yopiq oylar aynan mos; tushuntirish tashxis uchun chiqadi) yoki ochiq oyda yaqin takror →
 /// <see cref="Stop"/> (to'xtash); aks holda 0. Fayl/argument xatosi — <see cref="AdminCli.Failed"/>/<see cref="AdminCli.Usage"/>.</item>
@@ -86,7 +92,12 @@ public static class PeriodDiff
     /// <summary>Serverdagi voqea (oy oynasi ± <see cref="NearMinutes"/>, bekor qilinganlar ham).</summary>
     private sealed record Event(Guid Id, Guid EmployeeId, AttendanceType Type, DateTimeOffset At, Guid? DeviceId, bool IsVoided);
 
-    private sealed record Pair(Guid EmployeeId, bool OtherSource);
+    /// <summary>Vaqt tartibidagi qo'shni ikki voqea (<see cref="A"/> oldin).</summary>
+    private sealed record Pair(Event A, Event B)
+    {
+        public Guid EmployeeId => A.EmployeeId;
+        public bool OtherSource => A.DeviceId != B.DeviceId;
+    }
 
     /// <summary>Yaqin voqealar oralig'i: bir xodim, shuncha daqiqa ichida, boshqa Id.</summary>
     public const int NearMinutes = 2;
@@ -203,15 +214,21 @@ public static class PeriodDiff
 
         // ---------- H1: yaqin voqealar (eski desktopdagi qo'lda/terminal voqeasi A'dagisidan boshqa Id bilan) ----------
         var tabelOf = ws.Staff.ToDictionary(e => e.Id, e => e.TabelNo);
+        var sources = await SourcesAsync(db, request.Installation);
         var duplicates = NearPairs(events, start, end, sameType: true);
         output.WriteLine($"Yaqin takror (≤{NearMinutes} daq): {duplicates.Count}"
                          + (duplicates.Count > 0 ? " — tabel " + ByTabel(duplicates, tabelOf) + (closed ? " (yopiq oy — ma'lumot)" : "") : ""));
+        // 0.3.2: har juft — qaysi nusxa bekor qilinadi (runbook §1.7 (4): merge nusxasi; yopiq oyda — ma'lumot, bekor qilish majburiy emas)
+        foreach (var line in PairLines(duplicates, tabelOf, file.Events, sources, ws.Zone, mark: true))
+            output.WriteLine("  " + line);
         if (duplicates.Count(d => d.OtherSource) is > 0 and var otherSource)
             output.WriteLine($"  shundan manbasi farqli (qurilma ↔ qo'lda/boshqa qurilma): {otherSource}");
-        // M4: toggle terminal — bitta tap In va Out; faqat ma'lumot
+        // M4: toggle terminal — bitta tap In va Out; faqat ma'lumot (belgisiz)
         var otherType = NearPairs(events, start, end, sameType: false);
         output.WriteLine($"Yaqin, turi boshqa (≤{NearMinutes} daq): {otherType.Count}"
                          + (otherType.Count > 0 ? " — tabel " + ByTabel(otherType, tabelOf) : ""));
+        foreach (var line in PairLines(otherType, tabelOf, file.Events, sources, ws.Zone, mark: false))
+            output.WriteLine("  " + line);
 
         // M2: yopiq oyda yaqin takror — haqiqiy tarix (telefon v1, eski qo'lda kiritilgan — A10 dan o'tmagan), faqat ma'lumot
         if (dailyDiffers || missing > 0 || unexplained > 0 || closedDiffs > 0 || (duplicates.Count > 0 && !closed))
@@ -263,7 +280,7 @@ public static class PeriodDiff
             {
                 var (a, b) = (ordered[i - 1], ordered[i]);
                 if ((a.Type == b.Type) == sameType && b.At - a.At <= Near && (InMonth(a) || InMonth(b)))
-                    result.Add(new Pair(a.EmployeeId, a.DeviceId != b.DeviceId));
+                    result.Add(new Pair(a, b));
             }
         }
         return result;
@@ -274,6 +291,69 @@ public static class PeriodDiff
             .Select(g => (Tabel: tabelOf.GetValueOrDefault(g.Key), Employee: g.Key, Count: g.Count()))
             .OrderBy(x => x.Tabel).ThenBy(x => x.Employee)
             .Select(x => x.Tabel > 0 ? $"{x.Tabel} ({x.Count})" : $"xodim {x.Employee} ({x.Count})"));
+
+    /// <summary>
+    /// Qurilma Id → manba TURI (nomi o'qilmaydi): Devices — terminal qatori (<see cref="TerminalDevices.TokenPrefix"/>) yoki telefon;
+    /// Devices'da yo'q, Terminals'da bor — terminal. Ikkalasida ham yo'q — <c>qurilma</c> (<see cref="SourceOf"/>).
+    /// </summary>
+    private static async Task<Dictionary<Guid, string>> SourcesAsync(ServerDb db, Guid installation)
+    {
+        var sources = await db.Devices.AsNoTracking().Where(d => d.InstallationId == installation)
+            .Select(d => new { d.Id, Terminal = d.TokenHash.StartsWith(TerminalDevices.TokenPrefix) })
+            .ToDictionaryAsync(d => d.Id, d => d.Terminal ? "terminal" : "telefon");
+        foreach (var id in await db.Terminals.AsNoTracking().Where(t => t.InstallationId == installation && t.DeviceId != null)
+                     .Select(t => t.DeviceId!.Value).ToListAsync())
+            sources.TryAdd(id, "terminal");
+        return sources;
+    }
+
+    private static string SourceOf(Event e, Dictionary<Guid, string> sources) =>
+        e.DeviceId is not { } device ? "qo'lda" : sources.GetValueOrDefault(device, "qurilma");
+
+    /// <summary>Juftning bir tomoni: ko'rsatiladigan vaqt (kuni juft kunidan boshqa bo'lsa — sana bilan), fayldami, manba turi.</summary>
+    private sealed record Side(string Stamp, bool InFile, string Source)
+    {
+        public override string ToString() => $"{Stamp} ({(InFile ? "fayl" : "merge")}, {Source})";
+    }
+
+    /// <summary>
+    /// Juftlar qatorma-qator, tabel va vaqt tartibida: <c>tabel N · sana · Keldi · vaqt (fayl, qo'lda) ↔ vaqt (merge, telefon) → bekor: vaqt</c>.
+    /// Turi boshqa juftda tur — <c>Keldi ↔ Ketdi</c>. <paramref name="mark"/> — qaysi nusxa bekor qilinadi (<see cref="Mark"/>).
+    /// </summary>
+    private static IEnumerable<string> PairLines(List<Pair> pairs, Dictionary<Guid, int> tabelOf, Dictionary<Guid, bool> file,
+        Dictionary<Guid, string> sources, TimeZoneInfo zone, bool mark) =>
+        pairs.Select(p => (Pair: p, Tabel: tabelOf.GetValueOrDefault(p.EmployeeId)))
+            .OrderBy(x => x.Tabel).ThenBy(x => x.Pair.EmployeeId).ThenBy(x => x.Pair.A.At).ThenBy(x => x.Pair.B.At)
+            .Select(x =>
+            {
+                var (p, tabel) = x;
+                var (localA, localB) = (TimeZoneInfo.ConvertTime(p.A.At, zone), TimeZoneInfo.ConvertTime(p.B.At, zone));
+                var day = DateOnly.FromDateTime(localA.DateTime);
+                Side SideOf(Event e, DateTimeOffset local) => new(
+                    (DateOnly.FromDateTime(local.DateTime) == day ? "" : local.ToString("yyyy-MM-dd ", CultureInfo.InvariantCulture))
+                    + local.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                    file.ContainsKey(e.Id), SourceOf(e, sources));
+                var (a, b) = (SideOf(p.A, localA), SideOf(p.B, localB));
+                var type = p.A.Type == p.B.Type ? TypeName(p.A.Type) : $"{TypeName(p.A.Type)} ↔ {TypeName(p.B.Type)}";
+                return $"{(tabel > 0 ? $"tabel {tabel}" : $"tabelsiz (xodim {p.EmployeeId})")} · {day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} · {type} · {a} ↔ {b}"
+                       + (mark ? " → bekor: " + Mark(a, b) : "");
+            });
+
+    /// <summary>
+    /// Qaysi nusxa bekor qilinadi (runbook §1.7 (4): merge nusxasi, noutbuk nusxasi qoladi). Ikkalasi fayl yoki ikkalasi merge — farqi yo'q;
+    /// vaqt (soniyagacha) va manba turi bir xil — Davomat'da ajratib bo'lmaydi, natija bir xil. Vaqt bir xil, manba boshqa — vaqt va manba.
+    /// </summary>
+    private static string Mark(Side a, Side b)
+    {
+        if (a.Stamp == b.Stamp && a.Source == b.Source)
+            return "istalgan bittasi (vaqt va manba bir xil)";
+        if (a.InFile == b.InFile)
+            return $"istalgan bittasi (ikkalasi {(a.InFile ? "fayl" : "merge")})";
+        var merge = a.InFile ? b : a;
+        return a.Stamp == b.Stamp ? $"{merge.Stamp} ({merge.Source})" : merge.Stamp;
+    }
+
+    private static string TypeName(AttendanceType type) => type == AttendanceType.In ? "Keldi" : "Ketdi";
 
     private sealed class BadFile(string message) : Exception(message);
 

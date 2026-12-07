@@ -50,9 +50,10 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
 
     /// <summary>
     /// Eski desktop: oktabr (ochiq — server soati 12-oktabr): tabel 1 jadvalli (sutkalik smena, bitta navbat), tabel 2 kunbay 20 kun,
-    /// tabel 3 kunbay bo'sh qator; <paramref name="closeOctober"/> — oktabr yopilgan (noyabr ochiq). Eksport → import → eksport fayli diskda.
+    /// tabel 3 kunbay bo'sh qator; <paramref name="closeOctober"/> — oktabr yopilgan (noyabr ochiq); <paramref name="legacy"/> — eksportdan oldin
+    /// noutbukda qo'shimcha (qorovul, hisobchi). Eksport → import → eksport fayli diskda.
     /// </summary>
-    private async Task<World> SeedAsync(bool closeOctober = false)
+    private async Task<World> SeedAsync(bool closeOctober = false, Func<PayrollService, Employee, Employee, Task>? legacy = null)
     {
         var (_, installation, apiKey, password) = await Server.RegisterV2Async();
         var (admin, _) = await Server.LoginV2Async(apiKey, "admin", password);
@@ -72,6 +73,8 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
             await service.AddManualEventAsync(g, AttendanceEventType.In, new DateTimeOffset(2026, 10, 1, 8, 10, 0, Uz), "test");
             await service.AddManualEventAsync(g, AttendanceEventType.Out, new DateTimeOffset(2026, 10, 2, 8, 0, 0, Uz), "test");
             await service.SetDaysWorkedAsync(oct, oct.FindLine(o.Id)!, 20);
+            if (legacy is not null)
+                await legacy(service, g, o);
             if (closeOctober)
                 await service.ClosePeriodAsync(oct);
         }
@@ -97,14 +100,46 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
         CliAsync("period-diff", "--installation", w.Installation.ToString(), "--year", "2026", "--month", month.ToString(CultureInfo.InvariantCulture),
             "--against", file ?? w.File);
 
-    private static List<string> Rows(string output) => output.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.StartsWith("  tabel", StringComparison.Ordinal)).ToList();
+    /// <summary>Farqli qatorlar (yaqin juft qatorlari — <see cref="Pairs"/> — kirmaydi).</summary>
+    private static List<string> Rows(string output) => Lines(output).Where(l => l.StartsWith("  tabel", StringComparison.Ordinal) && !l.Contains(" ↔ ")).ToList();
+
+    /// <summary>Yaqin juft qatorlari (takror va turi boshqa).</summary>
+    private static List<string> Pairs(string output) => Lines(output).Where(l => l.StartsWith("  tabel", StringComparison.Ordinal) && l.Contains(" ↔ ")).ToList();
+
+    private static IEnumerable<string> Lines(string output) => output.Split('\n').Select(l => l.TrimEnd('\r'));
 
     private static string Money(long value) => value.ToString("#,0", CultureInfo.InvariantCulture).Replace(',', ' ');
 
     private async Task<PayrollLineDto> LineAsync(World w, Guid employee) =>
         (await w.Admin.GetFromJsonAsync<PayrollPageDto>($"{ApiV2.Routes.Periods}/{w.Period}", Api.Json))!.Lines.Single(l => l.EmployeeId == employee);
 
-    private static DateTimeOffset At(int day, int hour, int minute) => new(2026, 10, day, hour, minute, 0, Uz);
+    private static DateTimeOffset At(int day, int hour, int minute, int second = 0) => new(2026, 10, day, hour, minute, second, Uz);
+
+    /// <summary>Server qurilmasi: telefon (token xeshi) yoki terminal qatori (<see cref="TerminalDevices.TokenHashOf"/>). Nomi — ataylab ismli.</summary>
+    private async Task<Guid> AddDeviceAsync(World w, string name, bool terminal)
+    {
+        using var scope = Server.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+        var id = Guid.NewGuid();
+        db.Devices.Add(new Device
+        {
+            Id = id, InstallationId = w.Installation, Name = name, PairedAt = Server.Clock.GetUtcNow(),
+            TokenHash = terminal ? TerminalDevices.TokenHashOf(w.Installation, id) : Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    /// <summary>Faqat Terminals ro'yxatida (agent holat xabaridagi DeviceId; Devices qatori hali yo'q).</summary>
+    private async Task<Guid> AddTerminalOnlyAsync(World w, string name)
+    {
+        using var scope = Server.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+        var id = Guid.NewGuid();
+        db.Terminals.Add(new Terminal { InstallationId = w.Installation, Serial = "SINOV-" + id.ToString("N")[..8], Name = name, DeviceId = id, UpdatedAt = Server.Clock.GetUtcNow() });
+        await db.SaveChangesAsync();
+        return id;
+    }
 
     /// <summary>To'g'ridan bazaga (merge kabi — qator qayta hisoblanmaydi). Qaytaradi: Id'lar.</summary>
     private async Task<List<Guid>> AddEventsAsync(World w, params (Guid Employee, AttendanceType Type, DateTimeOffset At, Guid? Device)[] events)
@@ -237,12 +272,62 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
             .And.Contain("TO'XTASH").And.NotContain("Sinov", "ism chiqmaydi");
         // M4: turi boshqa (toggle terminal) — 09:00 In / 09:01 Out va 09:01 Out / 09:02 In; faqat ma'lumot
         output.Should().Contain("Yaqin, turi boshqa (≤2 daq): 2 — tabel 2 (2)" + Environment.NewLine);
+        Pairs(output).Should().HaveCount(5, "har juft alohida qatorda: 3 takror + 2 turi boshqa");
 
         await VoidAsync([.. dups]);
         (code, output) = await DiffAsync(w);
         code.Should().Be(AdminCli.Ok, "bekor qilinganlar hisoblanmaydi, turi boshqa — to'xtatmaydi: " + output);
         output.Should().Contain("Yaqin takror (≤2 daq): 0" + Environment.NewLine).And.NotContain("manbasi farqli")
             .And.Contain("Yaqin, turi boshqa (≤2 daq): 1 — tabel 2 (1)" + Environment.NewLine);
+        Pairs(output).Should().ContainSingle().Which.Should().Be("  tabel 2 · 2026-10-05 · Keldi ↔ Ketdi · 09:00:00 (merge, qo'lda) ↔ 09:01:00 (merge, qo'lda)");
+    }
+
+    /// <summary>
+    /// 0.3.2 (oylik): har yaqin juft alohida qatorda — sana, tur, soniyagacha vaqt, fayl/merge, manba TURI (qurilma nomi va xodim ismi
+    /// chiqmaydi) va qaysi nusxa bekor qilinadi: fayl + merge — merge nusxasi (u oldin bo'lsa ham); ikkalasi fayl, ikkalasi merge yoki vaqt
+    /// va manba bir xil — istalgan bittasi; 3 ta ketma-ket — ikki qator, har birida o'z belgisi; turi boshqa — belgisiz. Kod o'zgarmagan.
+    /// </summary>
+    protected async Task Near_pairs_are_listed_one_per_line_with_source_kind_and_the_copy_to_void()
+    {
+        var laptopTerminal = Guid.NewGuid();
+        var w = await SeedAsync(legacy: async (service, _, office) =>
+        {
+            // Noutbukda: qo'lda va eski desktop o'zi o'qigan terminal (importda «ko'chirilgan terminal» qurilmasi) — ikkalasi faylda
+            await service.AddManualEventAsync(office, AttendanceEventType.In, At(5, 9, 0), "test");
+            await service.ApplyServerEventsAsync([new Oylik.Core.Domain.AttendanceEvent { EmployeeId = office.Id, Type = AttendanceEventType.In, OccurredAt = At(5, 9, 1, 30), DeviceId = laptopTerminal }], 0);
+            await service.AddManualEventAsync(office, AttendanceEventType.Out, At(5, 18, 0), "test");
+        });
+        var phone = await AddDeviceAsync(w, "Sinov Karimov telefoni", terminal: false);
+        var door = await AddDeviceAsync(w, "Sinov Karimov eshigi", terminal: true);
+        var bridge = await AddTerminalOnlyAsync(w, "Sinov Karimov kirishi");
+        await AddEventsAsync(w,
+            (w.Guard, AttendanceType.In, At(1, 8, 11, 40), phone), // fayldagi 08:10:00 (qo'lda) dan keyin
+            (w.Guard, AttendanceType.Out, At(2, 7, 59, 5), door), // fayldagi 08:00:00 dan OLDIN — belgi baribir merge nusxasida
+            (w.Office, AttendanceType.In, At(5, 9, 2, 10), Guid.NewGuid()), // 3 ta ketma-ket: 09:00:00 · 09:01:30 (fayl) · 09:02:10 (merge, noma'lum)
+            (w.Office, AttendanceType.Out, At(5, 18, 0).AddMilliseconds(400), phone), // soniyasi bir xil, manba boshqa
+            (w.Helper, AttendanceType.In, At(6, 7, 0), phone),
+            (w.Helper, AttendanceType.In, At(6, 7, 0), phone), // vaqt va manba bir xil
+            (w.Helper, AttendanceType.Out, At(6, 18, 0), phone),
+            (w.Helper, AttendanceType.Out, At(6, 18, 1), null), // ikkalasi merge
+            (w.Helper, AttendanceType.In, At(7, 7, 0), null),
+            (w.Helper, AttendanceType.Out, At(7, 7, 0, 45), bridge)); // turi boshqa (toggle terminal)
+
+        var (code, output) = await DiffAsync(w);
+        code.Should().Be(PeriodDiff.Stop, "kod mantig'i o'zgarmagan — ochiq oyda yaqin takror: " + output);
+        output.Should().Contain(string.Join(Environment.NewLine,
+            "Yaqin takror (≤2 daq): 7 — tabel 1 (2), 2 (3), 3 (2)",
+            "  tabel 1 · 2026-10-01 · Keldi · 08:10:00 (fayl, qo'lda) ↔ 08:11:40 (merge, telefon) → bekor: 08:11:40",
+            "  tabel 1 · 2026-10-02 · Ketdi · 07:59:05 (merge, terminal) ↔ 08:00:00 (fayl, qo'lda) → bekor: 07:59:05",
+            "  tabel 2 · 2026-10-05 · Keldi · 09:00:00 (fayl, qo'lda) ↔ 09:01:30 (fayl, terminal) → bekor: istalgan bittasi (ikkalasi fayl)",
+            "  tabel 2 · 2026-10-05 · Keldi · 09:01:30 (fayl, terminal) ↔ 09:02:10 (merge, qurilma) → bekor: 09:02:10",
+            "  tabel 2 · 2026-10-05 · Ketdi · 18:00:00 (fayl, qo'lda) ↔ 18:00:00 (merge, telefon) → bekor: 18:00:00 (telefon)",
+            "  tabel 3 · 2026-10-06 · Keldi · 07:00:00 (merge, telefon) ↔ 07:00:00 (merge, telefon) → bekor: istalgan bittasi (vaqt va manba bir xil)",
+            "  tabel 3 · 2026-10-06 · Ketdi · 18:00:00 (merge, telefon) ↔ 18:01:00 (merge, qo'lda) → bekor: istalgan bittasi (ikkalasi merge)",
+            "  shundan manbasi farqli (qurilma ↔ qo'lda/boshqa qurilma): 6",
+            "Yaqin, turi boshqa (≤2 daq): 1 — tabel 3 (1)",
+            "  tabel 3 · 2026-10-07 · Keldi ↔ Ketdi · 07:00:00 (merge, qo'lda) ↔ 07:00:45 (merge, terminal)") + Environment.NewLine);
+        output.Should().NotContain("Karimov", "qurilma nomi chiqmaydi (telefon nomida ism bo'lishi mumkin)")
+            .And.NotContain("Sinov", "xodim ismi chiqmaydi").And.Contain("TO'XTASH");
     }
 
     /// <summary>
@@ -294,6 +379,8 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
         code.Should().Be(AdminCli.Ok, output);
         output.Should().Contain("(yopiq)").And.Contain("Farq yo'q")
             .And.Contain("Yaqin takror (≤2 daq): 1 — tabel 1 (1) (yopiq oy — ma'lumot)" + Environment.NewLine).And.NotContain("TO'XTASH");
+        Pairs(output).Should().ContainSingle().Which.Should().Be(
+            "  tabel 1 · 2026-10-01 · Keldi · 08:10:00 (fayl, qo'lda) ↔ 08:11:00 (merge, qurilma) → bekor: 08:11:00", "yopiq oyda ham — ma'lumot, belgi bilan");
 
         // Import xatosi kabi: muzlatilgan qator fayldagidan farq qiladi (08:11 voqeasi uni «tushuntirgandek» — K = 1)
         using (var scope = Server.Services.CreateScope())
@@ -337,6 +424,7 @@ public sealed class PeriodDiffTests : PeriodDiffScenarios
     [Fact] public Task Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop_() => Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop();
     [Fact] public Task Near_duplicate_live_events_are_listed_by_tabel_and_stop_() => Near_duplicate_live_events_are_listed_by_tabel_and_stop();
     [Fact] public Task Schedule_row_difference_is_explained_by_events_otherwise_stops_() => Schedule_row_difference_is_explained_by_events_otherwise_stops();
+    [Fact] public Task Near_pairs_are_listed_one_per_line_with_source_kind_and_the_copy_to_void_() => Near_pairs_are_listed_one_per_line_with_source_kind_and_the_copy_to_void();
     [Fact] public Task Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops_() => Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops();
     [Fact] public Task Bad_arguments_and_files_are_reported_without_touching_anything_() => Bad_arguments_and_files_are_reported_without_touching_anything();
 }
@@ -367,6 +455,7 @@ public sealed class PeriodDiffPostgresTests : PeriodDiffScenarios
     [PostgresFact] public Task Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop_() => Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop();
     [PostgresFact] public Task Near_duplicate_live_events_are_listed_by_tabel_and_stop_() => Near_duplicate_live_events_are_listed_by_tabel_and_stop();
     [PostgresFact] public Task Schedule_row_difference_is_explained_by_events_otherwise_stops_() => Schedule_row_difference_is_explained_by_events_otherwise_stops();
+    [PostgresFact] public Task Near_pairs_are_listed_one_per_line_with_source_kind_and_the_copy_to_void_() => Near_pairs_are_listed_one_per_line_with_source_kind_and_the_copy_to_void();
     [PostgresFact] public Task Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops_() => Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops();
     [PostgresFact] public Task Bad_arguments_and_files_are_reported_without_touching_anything_() => Bad_arguments_and_files_are_reported_without_touching_anything();
 }
