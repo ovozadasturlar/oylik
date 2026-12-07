@@ -89,8 +89,11 @@ o'z kalitlari bilan ishlashda davom etadi.
    Hisobot: har tabel — «ism mos: ha/yo'q», voqealar soni kunlar bo'yicha, yuzlar, qurilmalar; oxirida **iz**. «Yo'q» bo'lsa —
    to'xtash: foydalanuvchi ismlarni desktop ekranida solishtiradi (ism hisobotga ham, chatga ham chiqmaydi); faqat uning qarori bilan
    `--allow-name-mismatch <tabel,…>`. `--events-since` — shu sanadan oldingi A voqealari ko'chirilmaydi (A bilan qoladi). Tasdiqdan
-   keyin haqiqiy: o'sha buyruq `--dry-run` siz, `--expect <iz>` bilan (orada yangi voqea kelgan bo'lsa to'xtaydi). Natija: voqealar
-   (DeviceId bilan), yuzlar, terminal qurilmasi va holati haqiqiy o'rnatmada; A kalitlari bekor. A o'chirilmaydi (§3 dan keyin).
+   keyin haqiqiy: o'sha buyruq `--dry-run` siz, `--expect <iz>` bilan (orada yangi voqea kelgan bo'lsa to'xtaydi; texnik rejim
+   o'chiq bo'lsa ishlamaydi). Natija: voqealar (DeviceId bilan, yangi Seq), yuzlar, terminal qurilmasi va holati, telefonlar (token
+   o'sha — qayta juftlash shart emas; telefon A xodim Id'lari bilan yuborsa server B xodimiga o'giradi) haqiqiy o'rnatmada; A kalitlari
+   bekor. A da qoladi: sanadan oldingi va B da takror voqealar. A o'chirilmaydi (§3 dan keyin). B da yo'q tabel to'xtatadi, faqat
+   nofaol, voqeasiz va yuzsiz A xodimi o'tkaziladi. Desktoplar ko'chgan voqealarni keyingi yangilashda ko'radi.
 6. **Yangi `Oylik.exe`** (birinchi kompyuter — oylik yuritilgan kompyuter): eski exe almashtiriladi (eskisi zaxiraga). Birinchi
    ishga tushirishda **«Serverga ulanish»** ekrani:
    - lokal (Wi-Fi/LAN) va/yoki global manzil → «Tekshirish» (ikkalasi bitta server, protokol 2);
