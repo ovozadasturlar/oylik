@@ -1125,6 +1125,24 @@ public static partial class Strings
         $"Ko'p marta noto'g'ri parol kiritildi — hisob vaqtincha qulflangan. {minutes} daqiqadan keyin qayta urinib ko'ring.",
         $"Слишком много неверных попыток — учётная запись временно заблокирована. Повторите через {minutes} мин.");
     // ---------- /B4 (1i) ----------
+    // ---------- B4 (1h): Sozlamalar → Kompyuterlar (mashina kalitlari) ----------
+    public static string ComputersSection => L("Kompyuterlar", "Компьютеры");
+    public static string ComputersHint => L(
+        "Serverga ulangan kompyuterlar va agentlar. Yo'qolgan yoki almashtirilgan kompyuterning kalitini bekor qiling — u boshqa ulana olmaydi (qayta ulash uchun yangi ulanish kodi kerak).",
+        "Компьютеры и агенты, подключённые к серверу. Отзовите ключ потерянного или заменённого компьютера — он больше не сможет подключиться (для повторного подключения нужен новый код).");
+    public static string ComputerKindDesktop => L("kompyuter", "компьютер");
+    public static string ComputerKindAgent => L("agent", "агент");
+    public static string ComputerCurrent => L("shu kompyuter", "этот компьютер");
+    public static string ComputerActive => L("faol", "активен");
+    public static string ComputerRevoked => L("bekor qilingan", "отозван");
+    public static string ComputerAdded(DateTimeOffset at) => F($"Qo'shilgan: {at:dd.MM.yyyy}", $"Добавлен: {at:dd.MM.yyyy}");
+    public static string ComputerNeverSeen => L("hali ulanmagan", "ещё не подключался");
+    public static string RevokeComputer => L("Bekor qilish", "Отозвать");
+    public static string ConfirmRevokeComputer(string name) => F(
+        $"«{name}» kaliti bekor qilinsinmi? Bu kompyuter serverga ulana olmaydi, ochiq sessiyalari yopiladi. Qaytarib bo'lmaydi — qayta ulash uchun yangi ulanish kodi kerak bo'ladi.",
+        $"Отозвать ключ «{name}»? Этот компьютер не сможет подключаться к серверу, его сеансы будут закрыты. Отменить нельзя — для повторного подключения понадобится новый код.");
+    public static string ComputerRevokedInfo(string name) => F($"«{name}» kaliti bekor qilindi.", $"Ключ «{name}» отозван.");
+    // ---------- /B4 (1h) ----------
     public static string ConfirmCloseSessions(string login, int count) => F(
         $"«{login}» ning {count} ta sessiyasi yopilsinmi? Qayta kirish kerak bo'ladi.",
         $"Закрыть сеансы «{login}» ({count})? Потребуется войти заново.");

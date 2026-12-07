@@ -311,6 +311,35 @@
         </StackPanel>
       </Border>
 
+      <!-- B4 (1h): kompyuterlar va agentlar — mashina kalitlari; joriy kalitda tugma yo'q -->
+      <Border x:Name="ComputersCard" Classes="card" Padding="24">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{r:T ComputersSection}" Classes="section" />
+          <TextBlock Text="{r:T ComputersHint}" Classes="muted" TextWrapping="Wrap" />
+          <ItemsControl x:Name="ComputersList" ItemsSource="{Binding Computers}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="v2:ComputerRowV2">
+                <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,8">
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="{r:T RevokeComputer}" Command="{Binding RevokeCommand}" IsVisible="{Binding CanRevoke}"
+                            VerticalAlignment="Center" Margin="12,0,0,0" />
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                      <WrapPanel ItemSpacing="12">
+                        <TextBlock Text="{Binding KindText}" Classes="muted" />
+                        <TextBlock Text="{Binding StateText}" Classes="muted" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding AddedText}" Classes="muted" />
+                        <TextBlock Text="{Binding LastSeenText}" Classes="muted" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
       <!-- Server ulanishi (6.1) — «Yangi rejimga o'tish» B2.7 da -->
       <Border x:Name="ServerCard" Classes="card" Padding="24">
         <StackPanel Spacing="12">

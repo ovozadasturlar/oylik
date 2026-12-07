@@ -154,6 +154,25 @@ public sealed class DeviceRowV2(DeviceDto dto, TimeZoneInfo zone, Func<DeviceRow
 }
 
 /// <summary>
+/// B4 (1h): mashina kaliti (kompyuter yoki agent) — Sozlamalar → «Kompyuterlar» (GET /api/v2/admin/keys). Joriy kalitda «Bekor qilish»
+/// yo'q (server ham 409 beradi — Admin o'zini qulflab qo'ymasin); bekor qilingan — qaytarib bo'lmaydi, tugma yo'q.
+/// </summary>
+public sealed class ComputerRowV2(ApiKeyDto dto, TimeZoneInfo zone, Func<ComputerRowV2, Task> revoke)
+{
+    public ApiKeyDto Dto { get; } = dto;
+    public string Name => Dto.Name;
+    public string KindText => Dto.Kind == ClientKind.Agent ? Strings.ComputerKindAgent : Strings.ComputerKindDesktop;
+    public string StateText => Dto.IsRevoked ? Strings.ComputerRevoked : Dto.IsCurrent ? Strings.ComputerCurrent : Strings.ComputerActive;
+    public string AddedText => Strings.ComputerAdded(TimeZoneInfo.ConvertTime(Dto.CreatedAt, zone));
+    public string LastSeenText => Dto.LastSeenAt is { } at ? Strings.DeviceLastSeen(TimeZoneInfo.ConvertTime(at, zone)) : Strings.ComputerNeverSeen;
+    public bool IsCurrent => Dto.IsCurrent;
+    public bool IsRevoked => Dto.IsRevoked;
+    public bool CanRevoke => !Dto.IsRevoked && !Dto.IsCurrent;
+    private IAsyncRelayCommand? _revoke;
+    public IAsyncRelayCommand RevokeCommand => _revoke ??= new AsyncRelayCommand(() => revoke(this));
+}
+
+/// <summary>
 /// B2.5 Sozlamalar (TZ 5.6, faqat Admin): Ko'rinish (lokal), Korxona va siyosat (H5, H7, H12; PUT RowVersion bilan), Tarmoqlar,
 /// Ish jadvallari (H1 tahrir oynasi), Hisoblar (rol, faollik, parol, sessiyalar), Face ID terminallar (faqat ko'rish — sozlama agentda),
 /// Server ulanishi (6.1 manzillar, holat). Turtkilar: Settings, Schedules, Users, Terminals.
@@ -658,6 +677,32 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             await ReloadDevicesAsync();
     }
 
+    // ---------- B4 (1h): Kompyuterlar — mashina kalitlari (Admin; o'tkazish yo'riqnomasi §1.9/§1.10) ----------
+
+    public ObservableCollection<ComputerRowV2> Computers { get; } = [];
+
+    /// <summary>Server tartibi: faollari oldin, qo'shilgan vaqti bo'yicha.</summary>
+    private void ShowComputers(IEnumerable<ApiKeyDto> keys)
+    {
+        Computers.Clear();
+        foreach (var k in keys)
+            Computers.Add(new ComputerRowV2(k, _zone, RevokeComputerAsync));
+    }
+
+    private Task ReloadComputersAsync() =>
+        RunAsync(async () => { var list = await _api.GetAsync<List<ApiKeyDto>>(ApiV2.Routes.AdminKeys); _ui(() => ShowComputers(list)); });
+
+    /// <summary>Bekor qilish — tasdiq bilan (qaytarib bo'lmaydi: kalit 401, sessiyalari yopiladi; qayta ulash — yangi ulanish kodi).</summary>
+    internal async Task RevokeComputerAsync(ComputerRowV2 row)
+    {
+        if (!row.CanRevoke || _dialogs() is not { } dialogs || !await dialogs.ConfirmAsync(Strings.ConfirmRevokeComputer(row.Name), defaultNo: true))
+            return;
+        var ok = await RunAsync(() => _api.PostAsync(ApiV2.Routes.RevokeKey(row.Dto.Id), null));
+        if (ok)
+            Info = Strings.ComputerRevokedInfo(row.Name);
+        await KeepErrorAsync(ok, ReloadComputersAsync);
+    }
+
     // ---------- Server ulanishi (6.1) ----------
 
     public string LocalUrl => _server?.LocalUrl is { Length: > 0 } u ? u : Strings.NotSet;
@@ -689,10 +734,12 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             var sessions = _api.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions);
             var terminals = _api.GetAsync<List<TerminalViewDto>>(ApiV2.Routes.Terminals);
             var devices = KeyApi?.GetDevicesAsync() ?? Task.FromResult(new List<DeviceDto>());
-            await Task.WhenAll(settings, branches, schedules, users, sessions, terminals, devices);
+            var computers = _api.GetAsync<List<ApiKeyDto>>(ApiV2.Routes.AdminKeys);
+            await Task.WhenAll(settings, branches, schedules, users, sessions, terminals, devices, computers);
             if (version != _version)
                 return;
             ShowDevices(devices.Result);
+            ShowComputers(computers.Result);
             if (!IsDirty)
                 ShowSettings(settings.Result); // 3c: to'liq qayta o'qishda yozilgan, saqlanmagan qiymatlar ustidan yozilmaydi
             ShowBranches(branches.Result);
@@ -706,8 +753,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     {
         SyncTopic.Settings => Task.WhenAll(LoadSettingsAsync(force: false), ReloadBranchesAsync()),
         SyncTopic.Schedules => ReloadSchedulesAsync(),
-        SyncTopic.Users => ReloadUsersAsync(),
-        SyncTopic.Devices => Task.WhenAll(ReloadTerminalsAsync(), ReloadDevicesAsync()),
+        SyncTopic.Users => Task.WhenAll(ReloadUsersAsync(), ReloadComputersAsync()), // kalit bekor qilinishi — Users turtkisi
+        SyncTopic.Devices => Task.WhenAll(ReloadTerminalsAsync(), ReloadDevicesAsync(), ReloadComputersAsync()),
         SyncTopic.Terminals or SyncTopic.Terminal => ReloadTerminalsAsync(),
         SyncTopic.All => LoadAsync(),
         _ => Task.CompletedTask,
@@ -727,6 +774,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
         ShowSchedules(Schedules.Select(s => s.Dto).ToList());
         ShowTerminals(Terminals.Select(t => t.View).ToList());
         ShowDevices(Devices.Select(d => d.Dto).ToList());
+        ShowComputers(Computers.Select(c => c.Dto).ToList());
         OnPropertyChanged(nameof(LanguageIndex));
         OnPropertyChanged(nameof(ServerStateText));
         OnPropertyChanged(nameof(RealtimeText));

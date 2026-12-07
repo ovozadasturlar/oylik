@@ -114,6 +114,66 @@ public sealed class V2SettingsTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// B4 (1h): Sozlamalar → «Kompyuterlar» — joriy kalit (tugmasiz), JOIN qilgan kompyuter va agent; boshqasini «Bekor qilish» tasdiq bilan,
+    /// bekor qilingan kalit bilan kirib bo'lmaydi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Computers_list_shows_machine_keys_and_revokes_another_one()
+    {
+        var vm = await PageAsync();
+        var current = vm.Computers.Should().ContainSingle().Subject;
+        (current.IsCurrent, current.CanRevoke, current.KindText, current.StateText)
+            .Should().Be((true, false, Strings.ComputerKindDesktop, Strings.ComputerCurrent));
+        current.LastSeenText.Should().NotBe(Strings.ComputerNeverSeen, "shu kalit bilan so'rov keldi");
+
+        async Task<string> JoinAsync(ClientKind kind, string name)
+        {
+            _server.Clock.Advance(TimeSpan.FromMinutes(1)); // qo'shilgan vaqti farqli — server tartibi aniq
+            await (kind == ClientKind.Agent ? vm.CreateAgentJoinCodeCommand : vm.CreateDesktopJoinCodeCommand).ExecuteAsync(null);
+            var res = await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
+                new JoinInstallationRequest(_installation, vm.JoinCodeValue!, name, kind), Api.Json);
+            res.EnsureSuccessStatusCode();
+            return (await res.Content.ReadFromJsonAsync<JoinInstallationResponse>(Api.Json))!.ApiKey;
+        }
+        var kassaKey = await JoinAsync(ClientKind.Desktop, "Kassa-PC");
+        await vm.OnNudge(new SyncNudge(SyncTopic.All)); // 3c: qayta ulanishdagi to'liq qayta o'qish
+        vm.Computers.Select(c => c.Name).Should().Equal(current.Name, "Kassa-PC");
+        await JoinAsync(ClientKind.Agent, "Ombor-agent");
+        await vm.OnNudge(new SyncNudge(SyncTopic.Devices));
+        vm.Computers.Select(c => c.Name).Should().Equal(current.Name, "Kassa-PC", "Ombor-agent");
+        var kassa = vm.Computers[1];
+        (kassa.CanRevoke, kassa.KindText, kassa.StateText, kassa.LastSeenText)
+            .Should().Be((true, Strings.ComputerKindDesktop, Strings.ComputerActive, Strings.ComputerNeverSeen));
+        vm.Computers[2].KindText.Should().Be(Strings.ComputerKindAgent);
+
+        // Joriy kalit — tugma yo'q, buyruq ham hech narsa so'ramaydi
+        await vm.Computers[0].RevokeCommand.ExecuteAsync(null);
+        _dialogs.Messages.Should().BeEmpty();
+
+        _dialogs.Confirm = false;
+        await kassa.RevokeCommand.ExecuteAsync(null);
+        _dialogs.Messages.Should().Equal(Strings.ConfirmRevokeComputer("Kassa-PC"));
+        vm.Computers[1].IsRevoked.Should().BeFalse("«Yo'q» — o'zgarmaydi");
+
+        var otherAdmin = await PageAsync(); // boshqa Admin oynasi — Users turtkisi bilan yangilanadi
+        _dialogs.Confirm = true;
+        await vm.Computers[1].RevokeCommand.ExecuteAsync(null);
+        vm.Error.Should().BeNull();
+        vm.Info.Should().Be(Strings.ComputerRevokedInfo("Kassa-PC"));
+        var revoked = vm.Computers.Single(c => c.Name == "Kassa-PC");
+        (revoked.IsRevoked, revoked.CanRevoke, revoked.StateText).Should().Be((true, false, Strings.ComputerRevoked));
+        vm.Computers.Last().Should().BeSameAs(revoked, "bekor qilinganlar oxirida");
+        otherAdmin.Computers.Single(c => c.Name == "Kassa-PC").IsRevoked.Should().BeFalse();
+        await otherAdmin.OnNudge(new SyncNudge(SyncTopic.Users));
+        otherAdmin.Computers.Single(c => c.Name == "Kassa-PC").IsRevoked.Should().BeTrue();
+
+        var kassaHttp = _server.CreateClient();
+        kassaHttp.DefaultRequestHeaders.Add(Api.ApiKeyHeader, kassaKey);
+        (await kassaHttp.PostAsJsonAsync(ApiV2.Routes.Login, new LoginRequest("admin", _password, "Kassa-PC"), Api.Json))
+            .StatusCode.Should().Be(System.Net.HttpStatusCode.Unauthorized, "bekor qilingan kalit");
+    }
+
     /// <summary>B2.8: telefon QR'i eski formatda (telefon ilovasi o'qiydi), bog'langan telefon ro'yxatda, «Uzish» tasdiq bilan.</summary>
     [AvaloniaFact]
     public async Task Phone_qr_pairs_a_phone_and_it_can_be_deactivated()
@@ -588,6 +648,12 @@ public sealed class V2SettingsLayoutTests : IDisposable
             [ApiV2.Routes.Users] = Enum.GetValues<UserRole>().Select((r, i) => new UserDto(i == 0 ? SelfId : Guid.NewGuid(),
                 $"login_juda_uzun_{i}_buxgalteriya", "Баходир ака Алишер ўғли Жамшидов-Бекзодов", r, i != 2, now, "v")).ToList(),
             [ApiV2.Routes.Sessions] = Enumerable.Range(0, 12).Select(i => new SessionDto(Guid.NewGuid(), SelfId, "x", "pc", now, now, now)).ToList(),
+            [ApiV2.Routes.AdminKeys] = new List<ApiKeyDto>
+            {
+                new(Guid.NewGuid(), "BUXGALTERIYA-KOMPYUTERI-01 (asosiy ofis, 2-qavat, bosh hisobchi xonasi)", ClientKind.Desktop, now, now, false, true),
+                new(Guid.NewGuid(), "Agent (ishlab chiqarish sexi, 2-zavod kompyuteri, terminal yonida)", ClientKind.Agent, now, null, false, false),
+                new(Guid.NewGuid(), "Eski noutbuk (o'g'irlangan, 2026-yil oktyabr)", ClientKind.Desktop, now, now, true, false),
+            },
             [ApiV2.Routes.Terminals] = new List<TerminalViewDto>
             {
                 new(new TerminalConfigDto("FX1234567890ABCDEF", "Asosiy kirish eshigi (ma'muriy bino, 1-qavat, qorovulxona yonida)", TerminalMode.Button, false,
@@ -636,6 +702,10 @@ public sealed class V2SettingsLayoutTests : IDisposable
             checkedBlocks++;
         }
         checkedBlocks.Should().BeGreaterThan(60);
+
+        // B4 (1h): «Bekor qilish» faqat faol, joriy bo'lmagan kalitda
+        page.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "ComputersList").GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible).Should().ContainSingle().Which.Content.Should().Be(Strings.RevokeComputer);
     }
 
     private static readonly Guid SelfId = Guid.NewGuid();
