@@ -51,7 +51,16 @@ public sealed class LegacyExporterTests : IDisposable
         Rows(closed, "Advances").Should().Be(1);
         closed.Summary.Warnings.Should().NotContain(w => w.Contains("-wal"));
 
-        // Oylik.exe yana ochiq: o'zgarish -wal'da; eksport paytida (oylar o'qilgach) yana avans yoziladi
+        // Oylik.exe yana ochiq: o'zgarish -wal'da; eksport paytida (oylar o'qilgach) yana avans yoziladi.
+        // «Boshqa jarayon» — hovuzsiz ulanish test oxirigacha ochiq: parallel test sinfi Dispose'da global SqliteConnection.ClearAllPools()
+        // chaqirib servisning bo'sh ulanishini yopsa ham, bu bazaga oxirgi ulanish emas — SQLite checkpoint qilib -wal'ni o'chirmaydi.
+        using var otherProcess = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Paths.Database, Pooling = false }.ToString());
+        otherProcess.Open();
+        using (var read = otherProcess.CreateCommand())
+        {
+            read.CommandText = "SELECT COUNT(*) FROM sqlite_master"; // WAL indeksini ochadi (ochilgan, lekin o'qimagan ulanish hisobga kirmaydi)
+            read.ExecuteScalar();
+        }
         using var open = await OpenAsync();
         await open.SaveSettingsAsync(s => s.CompanyName = "Sinov korxona");
         var oct = open.FindPeriod(october)!;
