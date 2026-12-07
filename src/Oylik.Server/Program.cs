@@ -59,8 +59,8 @@ builder.Services.ConfigureHttpJsonOptions(o =>
         o.SerializerOptions.Converters.Add(c);
 });
 
-// Bog'lash kodini taxmin qilishdan himoya: IP bo'yicha daqiqasiga N urinish → 429.
-var pairPermits = builder.Configuration.GetValue("Oylik:PairPermitsPerMinute", 5);
+// Bog'lash va JOIN kodini taxmin qilishdan himoya. B4 (N1): IP bo'yicha emas — so'rov tanasidagi InstallationId bo'yicha, handler ichida.
+builder.Services.AddSingleton<CodeAttemptLimiter>();
 // B4 (1i): login — IP + login juftligi bo'yicha (LoginThrottle, handler ichida); bu yerda faqat IP bo'yicha qo'pol chegara.
 var loginIpPermits = builder.Configuration.GetValue(Oylik.Server.V2.LoginThrottle.IpPermitsSetting, Oylik.Server.V2.LoginThrottle.DefaultIpPermits);
 builder.Services.AddSingleton<Oylik.Server.V2.LoginThrottle>();
@@ -69,22 +69,15 @@ builder.Services.AddSingleton<RegistrationGlobalLimit>();
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.AddPolicy(Endpoints.PairRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
-        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = pairPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // Bosqich 7: v2 kirish (login/parol). B4 (1i): bu — bitta IP'dan juda ko'p turli login urinishiga qo'pol chegara (xotira);
     // asosiy limit IP + login juftligi bo'yicha (LoginThrottle) — bir hisobga hujum boshqalarni bloklamaydi.
     o.AddPolicy(Oylik.Server.V2.AuthEndpoints.LoginRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = loginIpPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-    // Bosqich 3: ulanish kodi ham xuddi shunday cheklanadi (alohida hisob — telefon bog'lash urinishlari bilan aralashmaydi).
     // B4 (1d): ro'yxat kaliti bilan yo'llar — IP bo'yicha (jami cheklov — RegistrationGlobalLimit).
     o.AddPolicy(Endpoints.RegistrationRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = registrationPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-    o.AddPolicy(Endpoints.JoinRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
-        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = pairPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 // B4 (1e): haqiqiy mijoz IP'si — X-Forwarded-For faqat Oylik:TrustedProxies dagi proksidan; sukut — ishonilmaydi.

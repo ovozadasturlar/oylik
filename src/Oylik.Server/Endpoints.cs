@@ -56,8 +56,6 @@ public static class Endpoints
     public const int MaxNameLength = 100;
     public const int MaxTabelNoLength = 16;
     public const int MaxReasonLength = 200;
-    public const string PairRateLimitPolicy = "pair";
-    public const string JoinRateLimitPolicy = "join";
     /// <summary>
     /// B4 (1f): anonim yo'llar (ro'yxat, juftlash, ulanish, login, bootstrap) va autentifikatsiyagacha o'qiladigan tanalar uchun limit —
     /// so'rovlar kichik (JSON'da bir necha maydon); kattasi 413, server uni o'qimaydi/tahlil qilmaydi.
@@ -76,9 +74,9 @@ public static class Endpoints
         app.MapPost(Api.Routes.Installations, RegisterInstallation)
             .RequireRegistrationLimits().WithAnonymousBodyLimit();
         app.MapPost("/api/installations/{id:guid}/pairing-codes", CreatePairingCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
-        app.MapPost(Api.Routes.PairDevice, PairDevice).RequireRateLimiting(PairRateLimitPolicy).WithAnonymousBodyLimit();
+        app.MapPost(Api.Routes.PairDevice, PairDevice).WithAnonymousBodyLimit(); // B4 (N1): limit — handler ichida (CodeAttemptLimiter)
         app.MapPost("/api/installations/{id:guid}/join-codes", CreateJoinCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
-        app.MapPost(Api.Routes.JoinInstallation, JoinInstallation).RequireRateLimiting(JoinRateLimitPolicy).WithAnonymousBodyLimit();
+        app.MapPost(Api.Routes.JoinInstallation, JoinInstallation).WithAnonymousBodyLimit();
         app.MapGet(Api.Routes.Devices, ListDevices).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapPost("/api/devices/{id:guid}/deactivate", DeactivateDevice).RequireCallerWithDesktopUser(CallerKind.Desktop);
 
@@ -186,20 +184,29 @@ public static class Endpoints
 
     /// <summary>
     /// Mavjud o'rnatmaga ulanish (kalitsiz, kod + InstallationId). Muvaffaqiyatda: kod ishlatilgan, JoinCount+1 (monoton),
-    /// YANGI alohida ApiKey va shu mashinaning tabel diapazoni. Xatolar PairDevice kabi: 400/409/410 (+429 — limiter).
+    /// YANGI alohida ApiKey va shu mashinaning tabel diapazoni. Xatolar PairDevice kabi: 400/409/410 (+429 — limit).
+    /// B4 (N1): limit InstallationId bo'yicha — o'rnatmaga daqiqasiga 5 xato, noma'lum o'rnatmalar — umumiy qo'pol chegara (<see cref="CodeAttemptLimiter"/>).
     /// </summary>
-    private static async Task<IResult> JoinInstallation(JoinInstallationRequest req, ServerDb db, TimeProvider clock, SyncNotifier sync)
+    private static async Task<IResult> JoinInstallation(JoinInstallationRequest req, HttpContext http, ServerDb db, TimeProvider clock,
+        SyncNotifier sync, CodeAttemptLimiter limiter)
     {
+        if (!limiter.CanTry(CodeAttemptLimiter.JoinScope, req.InstallationId, out var retryAfter))
+            return CodeAttemptLimiter.Rejected(http, retryAfter);
         var name = (req.Name ?? "").Trim();
         if (name.Length is 0 or > 200)
             return Problem(StatusCodes.Status400BadRequest, "Nom noto'g'ri.");
 
+        var installation = await db.Installations.FirstOrDefaultAsync(i => i.Id == req.InstallationId);
+        if (installation is null) // kod jadvali so'ralmaydi; javob — noto'g'ri kod kabi (o'rnatma borligi bildirilmaydi)
+            return limiter.TryUnknown(out retryAfter) ? Problem(StatusCodes.Status400BadRequest, "Kod noto'g'ri.") : CodeAttemptLimiter.Rejected(http, retryAfter);
+
         var now = clock.GetUtcNow();
         var code = (req.Code ?? "").Trim();
-        var candidates = await db.JoinCodes.Where(c => c.Code == code && c.InstallationId == req.InstallationId).ToListAsync();
+        var candidates = await db.JoinCodes.Where(c => c.Code == code && c.InstallationId == installation.Id).ToListAsync();
         var match = candidates.FirstOrDefault(c => c.UsedAt == null && c.ExpiresAt > now);
         if (match is null)
         {
+            limiter.Failed(CodeAttemptLimiter.JoinScope, installation.Id);
             return candidates.MaxBy(c => c.ExpiresAt) switch
             {
                 null => Problem(StatusCodes.Status400BadRequest, "Kod noto'g'ri."),
@@ -207,9 +214,6 @@ public static class Endpoints
                 _ => Problem(StatusCodes.Status410Gone, "Kod muddati o'tgan."),
             };
         }
-        var installation = await db.Installations.FirstOrDefaultAsync(i => i.Id == req.InstallationId);
-        if (installation is null)
-            return Problem(StatusCodes.Status400BadRequest, "Kod noto'g'ri.");
         // B4 (1c): tur kodniki — agent kodi bilan desktop kaliti (va aksincha) olinmaydi; kod ishlatilmaydi (to'g'ri mashina ola oladi)
         var kind = req.Kind == ClientKind.Agent ? ClientKind.Agent : ClientKind.Desktop;
         if (kind != match.Kind)
@@ -258,11 +262,26 @@ public static class Endpoints
         return Results.Ok(new PairingCodeResponse(code, expiresAt));
     }
 
-    /// <summary>Bog'lash. InstallationId null bo'lsa (qo'lda kiritish) — o'rnatma faol kod bo'yicha topiladi. Kod bir martalik.</summary>
-    private static async Task<IResult> PairDevice(PairDeviceRequest req, ServerDb db, TimeProvider clock, SyncNotifier sync)
+    /// <summary>
+    /// Bog'lash. InstallationId null bo'lsa (qo'lda kiritish) — o'rnatma faol kod bo'yicha topiladi. Kod bir martalik.
+    /// B4 (N1): limit — InstallationId (QR'dan) bo'yicha: o'rnatmaga daqiqasiga 5 xato; noma'lum o'rnatma — umumiy qo'pol chegara;
+    /// InstallationId'siz (eski APK) — IP bo'yicha, har urinish (<see cref="CodeAttemptLimiter"/>).
+    /// </summary>
+    private static async Task<IResult> PairDevice(PairDeviceRequest req, HttpContext http, ServerDb db, TimeProvider clock, SyncNotifier sync,
+        CodeAttemptLimiter limiter)
     {
+        TimeSpan retryAfter;
+        if (req.InstallationId is { } target)
+        {
+            if (!limiter.CanTry(CodeAttemptLimiter.PairScope, target, out retryAfter))
+                return CodeAttemptLimiter.Rejected(http, retryAfter);
+        }
+        else if (!limiter.TryIp(CodeAttemptLimiter.PairScope, http.Connection.RemoteIpAddress?.ToString(), out retryAfter))
+            return CodeAttemptLimiter.Rejected(http, retryAfter);
         if (string.IsNullOrWhiteSpace(req.DeviceName) || req.DeviceName.Trim().Length > MaxNameLength)
             return Problem(StatusCodes.Status400BadRequest, "Qurilma nomi noto'g'ri.");
+        if (req.InstallationId is { } known && !await db.Installations.AnyAsync(i => i.Id == known))
+            return limiter.TryUnknown(out retryAfter) ? Problem(StatusCodes.Status400BadRequest, "Kod noto'g'ri.") : CodeAttemptLimiter.Rejected(http, retryAfter);
 
         var now = clock.GetUtcNow();
         var code = (req.Code ?? "").Trim();
@@ -276,6 +295,8 @@ public static class Endpoints
         var match = candidates.FirstOrDefault(c => c.UsedAt == null && c.ExpiresAt > now);
         if (match is null)
         {
+            if (req.InstallationId is { } failed)
+                limiter.Failed(CodeAttemptLimiter.PairScope, failed);
             return candidates.MaxBy(c => c.ExpiresAt) switch
             {
                 null => Problem(StatusCodes.Status400BadRequest, "Kod noto'g'ri."),
