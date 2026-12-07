@@ -82,6 +82,9 @@ public sealed class ImportRequestRecord
 /// <summary>Audit (TZ 5.9): kim (hisob), qayerdan (kompyuter, IP), nima (jadval/yozuv/maydon), eski → yangi.</summary>
 public sealed class AuditRecord
 {
+    /// <summary>Ustun chegaralari — baza konfiguratsiyasi, <c>V2Audit</c> va import-legacy kesishi shulardan.</summary>
+    public const int EntityMaxLength = 40, FieldMaxLength = 60, ValueMaxLength = 500;
+
     public long Id { get; set; }
     public Guid InstallationId { get; set; }
     public DateTimeOffset At { get; set; }
@@ -352,11 +355,11 @@ public sealed partial class ServerDb
             e.Property(x => x.UserLogin).HasMaxLength(50);
             e.Property(x => x.Machine).HasMaxLength(200);
             e.Property(x => x.IpAddress).HasMaxLength(64);
-            e.Property(x => x.Entity).HasMaxLength(40).IsRequired();
-            e.Property(x => x.Field).HasMaxLength(60).IsRequired();
-            e.Property(x => x.OldValue).HasMaxLength(500);
-            e.Property(x => x.NewValue).HasMaxLength(500);
-            e.Property(x => x.Comment).HasMaxLength(500);
+            e.Property(x => x.Entity).HasMaxLength(AuditRecord.EntityMaxLength).IsRequired();
+            e.Property(x => x.Field).HasMaxLength(AuditRecord.FieldMaxLength).IsRequired();
+            e.Property(x => x.OldValue).HasMaxLength(AuditRecord.ValueMaxLength);
+            e.Property(x => x.NewValue).HasMaxLength(AuditRecord.ValueMaxLength);
+            e.Property(x => x.Comment).HasMaxLength(AuditRecord.ValueMaxLength);
             e.HasIndex(x => new { x.InstallationId, x.At });
             e.HasIndex(x => new { x.InstallationId, x.EmployeeId, x.At });
             e.HasIndex(x => new { x.InstallationId, x.EntityId });

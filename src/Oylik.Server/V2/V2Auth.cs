@@ -183,5 +183,5 @@ public static class V2Audit
             Comment = Clip(comment),
         });
 
-    private static string? Clip(string? value) => value is { Length: > 500 } ? value[..500] : value;
+    public static string? Clip(string? value, int max = AuditRecord.ValueMaxLength) => value is { } v && v.Length > max ? v[..max] : value;
 }

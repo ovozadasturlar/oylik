@@ -2,6 +2,8 @@ using Avalonia.Headless.XUnit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Oylik.Client;
 using Oylik.Contracts.V2;
 using Oylik.Core.Domain;
@@ -11,6 +13,7 @@ using Oylik.Desktop.V2;
 using Oylik.Legacy;
 using Oylik.Legacy.Export;
 using Oylik.Server.Tests;
+using Oylik.Server.V2;
 using Xunit;
 
 namespace Oylik.Desktop.Tests;
@@ -74,9 +77,9 @@ public sealed class V2LegacyImportTests : IAsyncLifetime
     }
 
     /// <summary>Yangi (bo'sh) o'rnatma + admin sahifasi.</summary>
-    private async Task<(SettingsPageViewModel Page, OylikApi Api)> PageAsync()
+    private async Task<(SettingsPageViewModel Page, OylikApi Api)> PageAsync(Action<IServiceCollection>? services = null)
     {
-        var server = new TestServer();
+        var server = new TestServer { ExtraServices = services };
         _servers.Add(server);
         var (_, installation, apiKey, password) = await server.RegisterV2Async();
         var settings = ServerSettings.Create(null, "https://oylik.example", apiKey, installation, deviceName: "admin-pc");
@@ -104,8 +107,10 @@ public sealed class V2LegacyImportTests : IAsyncLifetime
         vm.HasLegacyImportResult.Should().BeFalse();
         (await PeriodCountAsync(api)).Should().Be(0);
 
+        // Eski desktop serverga ulanmagan (o'z Id'si) — B4 (4a): server so'raydi, ongli tasdiq bilan o'tadi
         _dialogs.Confirm = true;
         await vm.ImportLegacyCommand.ExecuteAsync(null);
+        _dialogs.Messages.Should().HaveCount(3).And.HaveElementAt(2, Strings.LegacyImportOtherInstallation);
         vm.LegacyImportError.Should().BeNull();
         vm.LastLegacyImportCheck!.Matches.Should().BeTrue(string.Join("; ", vm.LastLegacyImportCheck.TableDiffs));
         vm.LegacyImportMatches.Should().BeTrue();
@@ -152,6 +157,42 @@ public sealed class V2LegacyImportTests : IAsyncLifetime
         (await PeriodCountAsync(api)).Should().Be(0);
     }
 
+    /// <summary>B4 (4a): boshqa o'rnatma fayli — «Yo'q» desa hech narsa yozilmaydi, xato ham yo'q.</summary>
+    [AvaloniaFact]
+    public async Task File_from_another_installation_is_not_imported_without_confirmation()
+    {
+        var (vm, api) = await PageAsync();
+        _dialogs.OpenLegacyExport = _json;
+        _dialogs.ConfirmAnswers.Enqueue(true);  // bir martalik ko'chirish
+        _dialogs.ConfirmAnswers.Enqueue(false); // boshqa o'rnatma — yo'q
+
+        await vm.ImportLegacyCommand.ExecuteAsync(null);
+
+        _dialogs.Messages.Last().Should().Be(Strings.LegacyImportOtherInstallation);
+        vm.LegacyImportError.Should().BeNull();
+        vm.HasLegacyImportResult.Should().BeFalse();
+        vm.IsImportingLegacy.Should().BeFalse();
+        (await PeriodCountAsync(api)).Should().Be(0);
+    }
+
+    /// <summary>B4 (4a): server bazadan qayta o'qib farq topsa (409 IMPORT_MISMATCH) — tushunarli xato, server tafsiloti bilan; hech narsa yozilmagan.</summary>
+    [AvaloniaFact]
+    public async Task Server_verification_failure_is_reported_and_nothing_is_saved()
+    {
+        var probe = new LegacyImportEndpoints.Probe
+        {
+            BeforeVerify = async db => await db.Advances.Where(a => a.Amount == 500_000).ExecuteDeleteAsync(),
+        };
+        var (vm, api) = await PageAsync(s => s.AddSingleton(probe));
+        _dialogs.OpenLegacyExport = _json;
+
+        await vm.ImportLegacyCommand.ExecuteAsync(null);
+
+        vm.LegacyImportError.Should().StartWith(Strings.LegacyImportVerifyFailed("").TrimEnd()).And.Contain("Advances: faylda");
+        vm.HasLegacyImportResult.Should().BeFalse();
+        (await PeriodCountAsync(api)).Should().Be(0);
+    }
+
     /// <summary>Solishtiruv: jadval soni va oy yig'indisidagi farq, bir tomonda yo'q oy — hammasi ko'rsatiladi.</summary>
     [Fact]
     public void Comparison_reports_table_and_month_differences()
@@ -171,5 +212,12 @@ public sealed class V2LegacyImportTests : IAsyncLifetime
         check.Matches.Should().BeFalse();
         check.TableDiffs.Should().Equal(Strings.LegacyImportTableDiff("Employees", 57, 56));
         check.PeriodDiffs.Select(p => (p.Year, p.Month)).Should().Equal((2026, 11), (2026, 12));
+
+        // B4 (4a): yangi server bazadan tekshirgan jadvallarni qaytaradi (Expected bilan) — ko'chirilmaydiganlar (PIN) farq emas
+        var summary = expected with { Tables = [.. expected.Tables, new TableCountDto("RolePins", 2)] };
+        var verified = expected with { Expected = expected.Tables };
+        LegacyImportCheck.Compare(summary, verified).Matches.Should().BeTrue();
+        LegacyImportCheck.Compare(summary, expected).TableDiffs.Should().ContainSingle()
+            .Which.Should().Be(Strings.LegacyImportTableDiff("RolePins", 2, 0), "eski server (Expected yo'q) — hamma jadval solishtiriladi");
     }
 }

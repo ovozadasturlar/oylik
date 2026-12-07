@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Oylik.Contracts;
@@ -87,6 +90,44 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         return (service, manual);
     }
 
+    /// <summary>B4 (4a): eski desktop shu o'rnatma Id'si bilan ro'yxatdan o'tgan (aks holda 409 INSTALLATION_MISMATCH).</summary>
+    private async Task<LegacyExporter.Result> ExportForAsync(PayrollService service, Guid installation, TestServer? server = null)
+    {
+        await service.SaveSettingsAsync(s => s.InstallationId = installation);
+        return await LegacyExporter.ExportAsync(Paths.Database, (server ?? _server).Clock);
+    }
+
+    /// <summary>Eksport jadvalini JSON sifatida o'zgartirish (buzilgan/boshqacha fayl).</summary>
+    private static LegacyExportDto Edit(LegacyExportDto export, string table, Action<JsonArray> edit)
+    {
+        var tables = export.Tables.ToDictionary();
+        var rows = JsonNode.Parse(tables[table].GetRawText())!.AsArray();
+        edit(rows);
+        tables[table] = JsonSerializer.SerializeToElement(rows);
+        return export with { Tables = tables };
+    }
+
+    private static List<Guid> EventIds(LegacyExportDto export) =>
+        JsonNode.Parse(export.Tables["AttendanceEvents"].GetRawText())!.AsArray().Select(e => Guid.Parse(e!["id"]!.GetValue<string>())).ToList();
+
+    private async Task WithDbAsync(Func<ServerDb, Task> action)
+    {
+        using var scope = _server.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+        await action(db);
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<(ProblemDto Problem, ImportLegacyResponse? Current)> ProblemAsync(HttpResponseMessage res, HttpStatusCode status)
+    {
+        res.StatusCode.Should().Be(status, await res.Content.ReadAsStringAsync());
+        var problem = (await res.Content.ReadFromJsonAsync<ProblemDto>(Api.Json))!;
+        return (problem, problem.Current?.Deserialize<ImportLegacyResponse>(Api.Json));
+    }
+
+    private async Task ShouldBeEmptyAsync(HttpClient admin) =>
+        (await admin.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Should().BeEmpty("rollback — hech narsa qolmadi");
+
     protected async Task Export_then_import_reproduces_three_months_exactly()
     {
         var (service, manual) = await DesktopAsync();
@@ -99,7 +140,7 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         (await desktop.PostAsJsonAsync(Api.Routes.Events, new List<AttendanceEventDto>
             { new(manual.Id, manual.EmployeeId, AttendanceType.In, manual.OccurredAt, null) }, Api.Json)).EnsureSuccessStatusCode();
 
-        var export = await LegacyExporter.ExportAsync(Paths.Database, _server.Clock);
+        var export = await ExportForAsync(service, installation);
         export.Export.Tables.Keys.Should().BeEquivalentTo(LegacyExporter.TableNames);
         var json = System.Text.Json.JsonSerializer.Serialize(export.Export, Api.Json);
         json.Should().NotContain("\"apiKey\":\"").And.NotContain("\"hash\"").And.NotContain("\"salt\"");
@@ -109,7 +150,9 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
         var imported = (await res.Content.ReadFromJsonAsync<ImportLegacyResponse>(Api.Json))!;
         imported.Sums.Should().Equal(export.Summary.Sums);
-        imported.Tables.Should().BeEquivalentTo(export.Summary.Tables);
+        // B4 (4a): Tables — bazadan qayta o'qilgan, Expected — fayldan; ko'chirilmaydigan jadvallar (PIN, telefonlar) tekshiruvga kirmaydi
+        imported.Expected.Should().BeEquivalentTo(export.Summary.Tables.Where(t => !LegacyImportEndpoints.NotMigrated.Contains(t.Name)));
+        imported.Tables.Should().BeEquivalentTo(imported.Expected);
         imported.Warnings.Should().Contain(w => w.StartsWith("1 voqea serverda bor edi"));
 
         // Har oy sahifasi eski PayrollService bilan bir xil
@@ -138,7 +181,8 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         olim.FullName.Should().NotBe("eski nom");
         var (phone, _) = await _server.PairAsync(desktop, installation);
         (await phone.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Should().Contain(e => e.Id == olim.Id && e.FullName == olim.FullName);
-        (await phone.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0", Api.Json))!.Events.Should().HaveCount(2);
+        (await phone.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0", Api.Json))!.Events.Should().HaveCount(2)
+            .And.OnlyContain(e => e.OccurredAt.Offset == TimeSpan.FromHours(5), "B4 (4a): eski bazadagi +00:00 — o'rnatma zonasida");
         var legacySettings = (await admin.GetFromJsonAsync<SettingsDto>(ApiV2.Routes.Settings, Api.Json))!;
         (legacySettings.CompanyName, legacySettings.Policy.AbsentAfterMinutes).Should().Be(("Sinov korxona", 45), "H12 «Kelmadi» chegarasi ham ko'chadi");
         var audit = (await admin.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?limit=500", Api.Json))!;
@@ -154,11 +198,11 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
     {
         var (service, _) = await DesktopAsync();
         using var __ = service;
-        var (_, _, apiKey, password) = await _server.RegisterV2Async();
+        var (_, installation, apiKey, password) = await _server.RegisterV2Async();
         var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
         (await admin.PostAsJsonAsync(ApiV2.Routes.Users, new CreateUserRequest("bux", "Bux", UserRole.Buxgalter, "parol-123"), Api.Json)).EnsureSuccessStatusCode();
         var (bux, _) = await _server.LoginV2Async(apiKey, "bux", "parol-123");
-        var export = (await LegacyExporter.ExportAsync(Paths.Database, _server.Clock)).Export;
+        var export = (await ExportForAsync(service, installation)).Export;
 
         (await bux.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
@@ -218,9 +262,9 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         _extra.Add(server);
         var (service, _) = await DesktopAsync();
         using var __ = service;
-        var (_, _, apiKey, password) = await server.RegisterV2Async();
+        var (_, installation, apiKey, password) = await server.RegisterV2Async();
         var (admin, _) = await server.LoginV2Async(apiKey, "admin", password);
-        var export = (await LegacyExporter.ExportAsync(Paths.Database, server.Clock)).Export;
+        var export = (await ExportForAsync(service, installation, server)).Export;
 
         (await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         (await admin.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Should().BeEmpty();
@@ -230,6 +274,196 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
 
         probe.BeforeFinalSave = null; // xato yo'qolsa — to'liq o'tadi (yarim yozuv to'sqinlik qilmaydi)
         (await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    /// <summary>B4 (4a): fayl boshqa o'rnatmaniki (Settings.InstallationId) — 409 INSTALLATION_MISMATCH, faqat ongli tasdiq bilan o'tadi.</summary>
+    protected async Task Import_from_another_installation_needs_explicit_confirmation()
+    {
+        var (service, _) = await DesktopAsync();
+        using var __ = service;
+        var (_, installation, apiKey, password) = await _server.RegisterV2Async();
+        var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        var export = (await LegacyExporter.ExportAsync(Paths.Database, _server.Clock)).Export; // desktop o'z Id'si bilan
+        var fileInstallation = JsonNode.Parse(export.Tables["Settings"].GetRawText())![0]!["installationId"]!.GetValue<string>();
+        fileInstallation.Should().NotBe(installation.ToString());
+
+        var (problem, _) = await ProblemAsync(await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json), HttpStatusCode.Conflict);
+        problem.Code.Should().Be(ProblemCodes.InstallationMismatch);
+        problem.Detail.Should().Contain(fileInstallation).And.Contain(installation.ToString());
+        await ShouldBeEmptyAsync(admin);
+
+        var confirmed = await admin.PostAsJsonAsync($"{ApiV2.Routes.ImportLegacy}?{ApiV2.AllowInstallationMismatchQuery}=true", export, Api.Json);
+        confirmed.StatusCode.Should().Be(HttpStatusCode.OK, await confirmed.Content.ReadAsStringAsync());
+        (await confirmed.Content.ReadFromJsonAsync<ImportLegacyResponse>(Api.Json))!.Warnings.Should().Contain(w => w.StartsWith("Fayl boshqa o'rnatmadan"));
+    }
+
+    /// <summary>
+    /// B4 (4a): voqea Id'si boshqa o'rnatmada, xodimi yo'q (yetim) yoki manbasi (qurilma) faqat boshqa o'rnatmada — jimgina tashlanmaydi:
+    /// 409 IMPORT_MISMATCH, sabab va Id ro'yxati, hech narsa yozilmaydi; javobda bazadan sanalgan va fayldagi son.
+    /// </summary>
+    protected async Task Foreign_orphan_or_sourceless_events_roll_the_import_back()
+    {
+        var (service, manual) = await DesktopAsync();
+        using var __ = service;
+        var (_, installation, apiKey, password) = await _server.RegisterV2Async("B");
+        var (_, other, _, _) = await _server.RegisterV2Async("A");
+        var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        var export = (await ExportForAsync(service, installation)).Export;
+        var second = EventIds(export).Single(id => id != manual.Id);
+
+        // 1) Shu voqea (Id global) A o'rnatmasida — masalan A ning agenti yozgan
+        await WithDbAsync(async db => db.Events.Add(new AttendanceEvent
+        {
+            Seq = await Endpoints.NextSeqAsync(db), Id = manual.Id, InstallationId = other, EmployeeId = manual.EmployeeId,
+            Type = AttendanceType.In, OccurredAt = manual.OccurredAt, ReceivedAt = manual.OccurredAt,
+        }));
+        var (problem, current) = await ProblemAsync(await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json), HttpStatusCode.Conflict);
+        problem.Code.Should().Be(ProblemCodes.ImportMismatch);
+        problem.Detail.Should().Contain("boshqa o'rnatmada").And.Contain(manual.Id.ToString()).And.Contain("AttendanceEvents: faylda 2, bazada 1");
+        current!.Tables.Single(t => t.Name == "AttendanceEvents").Rows.Should().Be(1, "bazadan sanaladi");
+        current.Expected!.Single(t => t.Name == "AttendanceEvents").Rows.Should().Be(2, "fayldan");
+        await ShouldBeEmptyAsync(admin);
+        await WithDbAsync(async db => await db.Events.Where(e => e.Id == manual.Id).ExecuteDeleteAsync()); // o'rnatmalar birlashtirildi
+
+        // 2) Xodimi topilmagan voqea
+        var orphan = Edit(export, "AttendanceEvents", rows => rows.Single(r => r!["id"]!.GetValue<string>() == second.ToString())!["employeeId"] = Guid.NewGuid().ToString());
+        (problem, _) = await ProblemAsync(await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, orphan, Api.Json), HttpStatusCode.Conflict);
+        problem.Detail.Should().Contain("yetim").And.Contain(second.ToString());
+        await ShouldBeEmptyAsync(admin);
+
+        // 3) Manbasi — faqat A dagi qurilma (B ga ko'chirib bo'lmaydi: avval birlashtirish)
+        var phone = Guid.NewGuid();
+        await WithDbAsync(db =>
+        {
+            db.Devices.Add(new Device { Id = phone, InstallationId = other, Name = "Telefon", TokenHash = "sinov-" + phone.ToString("N"), PairedAt = manual.OccurredAt });
+            return Task.CompletedTask;
+        });
+        var foreignSource = Edit(export, "AttendanceEvents", rows => rows.Single(r => r!["id"]!.GetValue<string>() == second.ToString())!["deviceId"] = phone.ToString());
+        (problem, _) = await ProblemAsync(await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, foreignSource, Api.Json), HttpStatusCode.Conflict);
+        problem.Detail.Should().Contain("manbasi (qurilma) boshqa o'rnatmada").And.Contain(second.ToString());
+        await ShouldBeEmptyAsync(admin);
+
+        (await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    /// <summary>
+    /// B4 (4a): terminal manbasi (DeviceId) saqlanadi — B da yo'q bo'lsa o'sha Id bilan «Terminal (ko'chirilgan)» qurilmasi; serverdagi
+    /// voqea manbasini avvalgi ko'chirish o'chirgan bo'lsa — tiklanadi.
+    /// </summary>
+    protected async Task Terminal_source_is_kept_and_restored()
+    {
+        var (service, manual) = await DesktopAsync();
+        using var __ = service;
+        var (desktop, installation, apiKey, password) = await _server.RegisterV2Async();
+        var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        var terminal = Guid.NewGuid();
+        var export = Edit((await ExportForAsync(service, installation)).Export, "AttendanceEvents", rows =>
+        {
+            foreach (var row in rows)
+                row!["deviceId"] = terminal.ToString();
+        });
+        // Avvalgi (16.11) ko'chirish shu voqeani manbasiz yozgan
+        await WithDbAsync(async db => db.Events.Add(new AttendanceEvent
+        {
+            Seq = await Endpoints.NextSeqAsync(db), Id = manual.Id, InstallationId = installation, EmployeeId = manual.EmployeeId,
+            Type = AttendanceType.In, OccurredAt = manual.OccurredAt, ReceivedAt = manual.OccurredAt,
+        }));
+
+        var res = await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json);
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+        var imported = (await res.Content.ReadFromJsonAsync<ImportLegacyResponse>(Api.Json))!;
+        imported.Warnings.Should().Contain(w => w.Contains(LegacyImportEndpoints.MigratedTerminalName)).And.Contain(w => w.Contains("tiklandi"));
+        imported.Tables.Single(t => t.Name == "AttendanceEvents").Rows.Should().Be(2);
+
+        var (phone, _) = await _server.PairAsync(desktop, installation);
+        (await phone.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0", Api.Json))!.Events
+            .Should().HaveCount(2).And.OnlyContain(e => e.DeviceId == terminal);
+        await WithDbAsync(async db =>
+            (await db.Devices.AsNoTracking().SingleAsync(d => d.InstallationId == installation && d.Id == terminal))
+            .Should().Match<Device>(d => d.Name == LegacyImportEndpoints.MigratedTerminalName && TerminalDevices.IsTerminal(d)));
+    }
+
+    /// <summary>B4 (4a): javob bazadan qayta o'qiladi — saqlangandan keyin yo'qolgan avans (sinov: to'g'ridan-to'g'ri o'chiriladi) aniqlanadi.</summary>
+    protected async Task Verification_reads_back_from_the_database()
+    {
+        var probe = new LegacyImportEndpoints.Probe();
+        var server = CreateServer(s => s.AddSingleton(probe))!;
+        _extra.Add(server);
+        var (service, _) = await DesktopAsync();
+        using var __ = service;
+        var (_, installation, apiKey, password) = await server.RegisterV2Async();
+        var (admin, _) = await server.LoginV2Async(apiKey, "admin", password);
+        var export = (await ExportForAsync(service, installation, server)).Export;
+        probe.BeforeVerify = async db =>
+        {
+            var lost = await db.Advances.AsNoTracking().Where(a => a.Amount == 700_000).Select(a => a.Id).SingleAsync();
+            await db.Advances.Where(a => a.Id == lost).ExecuteDeleteAsync(); // kuzatuvdan tashqari — faqat bazada
+        };
+
+        var (problem, current) = await ProblemAsync(await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json), HttpStatusCode.Conflict);
+        problem.Code.Should().Be(ProblemCodes.ImportMismatch);
+        var expected = current!.Expected!.Single(t => t.Name == "Advances").Rows;
+        problem.Detail.Should().Contain($"Advances: faylda {expected}, bazada {expected - 1}").And.Contain("2026-11: faylda");
+        current.Tables.Single(t => t.Name == "Advances").Rows.Should().Be(expected - 1);
+        current.Sums.Single(s => s.Month == 11).Advance.Should().Be(
+            (await LegacyExporter.ExportAsync(Paths.Database, server.Clock)).Summary.Sums.Single(s => s.Month == 11).Advance - 700_000);
+        await ShouldBeEmptyAsync(admin);
+
+        probe.BeforeVerify = null;
+        var res = await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json);
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+        var imported = (await res.Content.ReadFromJsonAsync<ImportLegacyResponse>(Api.Json))!;
+        imported.Tables.Should().BeEquivalentTo(imported.Expected);
+    }
+
+    /// <summary>
+    /// B4 (4a): eski bazada o'chirilgan xodim (EmployeeTombstones) serverda faol qolgan bo'lsa — nofaol (v1 nusxa ham); serverda yo'g'i
+    /// yaratilmaydi. Audit: uzun maydon kesiladi (import yiqilmaydi), qator/avans yozuvlari xodim filtrida.
+    /// </summary>
+    protected async Task Tombstones_and_audit_are_imported()
+    {
+        var (service, _) = await DesktopAsync();
+        using var __ = service;
+        var (desktop, installation, apiKey, password) = await _server.RegisterV2Async();
+        var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        var stale = await admin.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Sinov Xodim"), Api.Json);
+        stale.StatusCode.Should().Be(HttpStatusCode.OK, await stale.Content.ReadAsStringAsync());
+        var staleId = (await stale.Content.ReadFromJsonAsync<EmployeeV2Dto>(Api.Json))!.Id;
+        var unknown = Guid.NewGuid();
+        JsonObject Tombstone(Guid id) => new() { ["id"] = id.ToString(), ["fullName"] = "Sinov Xodim", ["tabelNo"] = 99, ["deletedAt"] = "2026-10-01T00:00:00+00:00" };
+        var export = Edit((await ExportForAsync(service, installation)).Export, "EmployeeTombstones", rows =>
+        {
+            rows.Add(Tombstone(staleId));
+            rows.Add(Tombstone(unknown));
+        });
+        export = Edit(export, "Audit", rows => rows.Add(new JsonObject
+        {
+            ["id"] = 1_000_000, ["at"] = "2026-10-20T10:00:00+00:00", ["entity"] = new string('E', 50), ["entityId"] = Guid.NewGuid().ToString(),
+            ["field"] = new string('F', 70), ["oldValue"] = new string('o', 600), ["comment"] = new string('c', 700),
+        }));
+
+        var res = await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json);
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+        var imported = (await res.Content.ReadFromJsonAsync<ImportLegacyResponse>(Api.Json))!;
+        imported.Tables.Single(t => t.Name == "EmployeeTombstones").Rows.Should().Be(2);
+        imported.Warnings.Should().Contain(w => w.StartsWith("1 xodim eski bazada o'chirilgan"));
+
+        var staff = (await admin.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true", Api.Json))!;
+        staff.Single(e => e.Id == staleId).IsActive.Should().BeFalse("o'chirilgan xodim tirilmaydi");
+        staff.Should().NotContain(e => e.Id == unknown);
+        var (phone, _) = await _server.PairAsync(desktop, installation);
+        (await phone.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Single(e => e.Id == staleId).IsActive.Should().BeFalse();
+
+        var audit = (await admin.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?limit=500", Api.Json))!.Items;
+        audit.Single(a => a.Action.StartsWith("EEE")).Should().Match<AuditEntryDto>(a =>
+            a.Action == new string('E', AuditRecord.EntityMaxLength) + "." + new string('F', AuditRecord.FieldMaxLength)
+            && a.OldValue!.Length == AuditRecord.ValueMaxLength);
+        var periods = (await admin.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!;
+        var october = (await admin.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(periods.Single(p => p.Month == 10).Id), Api.Json))!;
+        var advanced = october.Lines.Single(l => l.AdvanceTotal == 500_000).EmployeeId;
+        var own = (await admin.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?employeeId={advanced}&limit=500", Api.Json))!.Items
+            .Where(a => a.UserLogin == LegacyImportEndpoints.ImportLogin).Select(a => a.Action).ToList();
+        own.Should().Contain(a => a.StartsWith("PayrollLine.")).And.Contain(a => a.StartsWith("Advance."), "qator va avans yozuvlari xodimga bog'langan");
     }
 }
 
@@ -248,6 +482,21 @@ public sealed class LegacyImportTests : LegacyImportScenarios
 
     [Fact]
     public Task Failure_at_the_final_save_rolls_everything_back_() => Failure_at_the_final_save_rolls_everything_back();
+
+    [Fact]
+    public Task Import_from_another_installation_needs_explicit_confirmation_() => Import_from_another_installation_needs_explicit_confirmation();
+
+    [Fact]
+    public Task Foreign_orphan_or_sourceless_events_roll_the_import_back_() => Foreign_orphan_or_sourceless_events_roll_the_import_back();
+
+    [Fact]
+    public Task Terminal_source_is_kept_and_restored_() => Terminal_source_is_kept_and_restored();
+
+    [Fact]
+    public Task Verification_reads_back_from_the_database_() => Verification_reads_back_from_the_database();
+
+    [Fact]
+    public Task Tombstones_and_audit_are_imported_() => Tombstones_and_audit_are_imported();
 }
 
 /// <summary>Xuddi shu ssenariylar haqiqiy PostgreSQL'da (timestamptz, kompozit FK, tranzaksiya) — faqat <c>OYLIK_TEST_PG</c> bilan.</summary>
@@ -288,4 +537,16 @@ public sealed class LegacyImportPostgresTests : LegacyImportScenarios
 
     [PostgresFact]
     public Task Failure_at_the_final_save_rolls_everything_back_() => Failure_at_the_final_save_rolls_everything_back();
+
+    [PostgresFact]
+    public Task Foreign_orphan_or_sourceless_events_roll_the_import_back_() => Foreign_orphan_or_sourceless_events_roll_the_import_back();
+
+    [PostgresFact]
+    public Task Terminal_source_is_kept_and_restored_() => Terminal_source_is_kept_and_restored();
+
+    [PostgresFact]
+    public Task Verification_reads_back_from_the_database_() => Verification_reads_back_from_the_database();
+
+    [PostgresFact]
+    public Task Tombstones_and_audit_are_imported_() => Tombstones_and_audit_are_imported();
 }

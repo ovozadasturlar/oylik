@@ -385,6 +385,9 @@ public static partial class Strings
     public static string LoginTitle => L("Kirish", "Вход");
     public static string LoginButton => L("Kirish", "Войти");
     public static string NoPermission => L("Bu amal uchun ruxsat yo'q (joriy rol).", "Нет прав на это действие (текущая роль).");
+    /// <summary>B4 (4b-B): 503 MAINTENANCE — server operatori texnik xizmat rejimini yoqgan; o'qish ishlaydi, yozuv keyinroq.</summary>
+    public static string ServerMaintenance => L("Server texnik xizmatda — birozdan keyin qayta urinib ko'ring.",
+        "Сервер на техническом обслуживании — повторите попытку немного позже.");
     /// <summary>B4 (3a): 409 ID_CONFLICT — avvalgi urinish (javobi kelmagan) boshqa qiymatlar bilan saqlangan.</summary>
     public static string IdConflict => L("Bu yozuv avvalgi urinishda boshqa qiymatlar bilan saqlangan — ro'yxat yangilandi. Kerak bo'lsa qaytadan kiriting.",
         "Запись уже сохранена при предыдущей попытке с другими значениями — список обновлён. При необходимости введите снова.");
@@ -451,6 +454,16 @@ public static partial class Strings
     public static string LegacyImportNotEmpty => L(
         "Bu o'rnatmada allaqachon oylik ma'lumoti bor — eski baza faqat bo'sh o'rnatmaga ko'chiriladi.",
         "В этой установке уже есть данные зарплаты — старая база переносится только в пустую установку.");
+    /// <summary>B4 (4a): 409 INSTALLATION_MISMATCH — eksport fayli boshqa o'rnatmadan; faqat ongli tasdiq bilan.</summary>
+    public static string LegacyImportOtherInstallation => L(
+        "Bu eksport fayli BOSHQA o'rnatmadan: eski dastur boshqa server o'rnatmasiga ulangan edi.\n\n"
+        + "Shu o'rnatmaga ko'chirishga ishonchingiz komilmi? Bilmasangiz — «Yo'q» va server operatoriga murojaat qiling.",
+        "Этот файл экспорта из ДРУГОЙ установки: старая программа была подключена к другой установке сервера.\n\n"
+        + "Вы уверены, что переносите именно в эту установку? Если не знаете — «Нет» и обратитесь к оператору сервера.");
+    /// <summary>B4 (4a): 409 IMPORT_MISMATCH — server bazadan qayta o'qib farq topdi, import bekor qilindi (hech narsa yozilmadi).</summary>
+    public static string LegacyImportVerifyFailed(string details) => F(
+        $"Ko'chirish bekor qilindi — serverga yozilgan ma'lumot fayldan farq qildi, hech narsa saqlanmadi. Server operatoriga ko'rsating: {details}",
+        $"Перенос отменён — записанные на сервер данные отличаются от файла, ничего не сохранено. Покажите оператору сервера: {details}");
 
     public static string PhonesSection => L("Telefonlar", "Телефоны");
     public static string PhonesHint => L(

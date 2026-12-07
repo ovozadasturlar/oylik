@@ -21,7 +21,12 @@ public sealed record LegacyImportCheck(IReadOnlyList<string> TableDiffs, IReadOn
     {
         var tableDiffs = new List<string>();
         var actualTables = actual.Tables.ToDictionary(t => t.Name, t => t.Rows, StringComparer.Ordinal);
-        foreach (var name in expected.Tables.Select(t => t.Name).Union(actual.Tables.Select(t => t.Name), StringComparer.Ordinal))
+        // B4 (4a): server bazadan tekshirgan jadvallar (Expected bor) — faqat ular; ko'chirilmaydiganlar (rol PIN'lari, telefonlar)
+        // serverda sanalmaydi (ogohlantirishda aytiladi). Eski server — hamma jadval
+        var names = actual.Expected is null
+            ? expected.Tables.Select(t => t.Name).Union(actual.Tables.Select(t => t.Name), StringComparer.Ordinal)
+            : actual.Tables.Select(t => t.Name);
+        foreach (var name in names)
         {
             var e = expected.Tables.FirstOrDefault(t => t.Name == name)?.Rows ?? 0;
             var a = actualTables.GetValueOrDefault(name);
@@ -111,7 +116,17 @@ public sealed partial class SettingsPageViewModel
         ImportLegacyResponse? result = null;
         try
         {
-            result = await _api.PostAsync<ImportLegacyResponse>(ApiV2.Routes.ImportLegacy, export);
+            try
+            {
+                result = await _api.PostAsync<ImportLegacyResponse>(ApiV2.Routes.ImportLegacy, export);
+            }
+            catch (ApiException ex) when (ex.Code == ProblemCodes.InstallationMismatch)
+            {
+                // B4 (4a): fayl boshqa o'rnatmaniki — faqat ongli tasdiq bilan (sukut «Yo'q»)
+                if (!await dialogs.ConfirmAsync(Strings.LegacyImportOtherInstallation, defaultNo: true))
+                    return;
+                result = await _api.PostAsync<ImportLegacyResponse>($"{ApiV2.Routes.ImportLegacy}?{ApiV2.AllowInstallationMismatchQuery}=true", export);
+            }
         }
         catch (ServerUnavailableException)
         {
@@ -119,7 +134,12 @@ public sealed partial class SettingsPageViewModel
         }
         catch (ApiException ex)
         {
-            LegacyImportError = ex.Code == ProblemCodes.InstallationNotEmpty ? Strings.LegacyImportNotEmpty : V2Errors.Text(ex);
+            LegacyImportError = ex.Code switch
+            {
+                ProblemCodes.InstallationNotEmpty => Strings.LegacyImportNotEmpty,
+                ProblemCodes.ImportMismatch => Strings.LegacyImportVerifyFailed(ex.Detail ?? ex.Message),
+                _ => V2Errors.Text(ex),
+            };
         }
         finally
         {

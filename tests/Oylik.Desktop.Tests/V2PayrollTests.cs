@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.Extensions.DependencyInjection;
 using Oylik.Client;
 using Oylik.Client.Connection;
 using Oylik.Contracts;
@@ -27,6 +28,9 @@ namespace Oylik.Desktop.Tests;
 internal sealed class ScriptedDialogs : IDialogs
 {
     public bool Confirm { get; set; } = true;
+
+    /// <summary>Ketma-ket tasdiq javoblari (tugasa — <see cref="Confirm"/>).</summary>
+    public Queue<bool> ConfirmAnswers { get; } = new();
     public Queue<int> Choices { get; } = new();
     public List<string> Messages { get; } = [];
     public int Shown { get; private set; }
@@ -36,7 +40,7 @@ internal sealed class ScriptedDialogs : IDialogs
     public Task<bool> ConfirmAsync(string message, string? yes = null, string? no = null, bool defaultNo = false)
     {
         Messages.Add(message);
-        return Task.FromResult(Confirm);
+        return Task.FromResult(ConfirmAnswers.TryDequeue(out var answer) ? answer : Confirm);
     }
 
     public Task MessageAsync(string title, string message)
@@ -479,6 +483,38 @@ public sealed class V2PayrollTests : IAsyncLifetime
         await adv.AddAsync();
         adv.Error.Should().BeNull();
         (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(100_000);
+    }
+
+    /// <summary>
+    /// B4 (4b-B): 503 MAINTENANCE — «Server yo'q» emas (server tirik, o'qish ishlaydi): dialogda «texnik xizmatda» matni, hech narsa
+    /// yozilmaydi; rejim o'chgach qayta bosish o'sha Id bilan saqlaydi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Maintenance_reply_is_a_message_not_server_unavailable()
+    {
+        var api = await ApiAsync("admin", _password, "pc-maintenance");
+        var vm = new PayrollPageViewModel(api, UserRole.Admin, () => _dialogs, today: () => new DateOnly(2026, 10, 12));
+        await vm.LoadAsync();
+        var adv = new V2AdvancesViewModel(api, vm.Period!, Row(vm, "Сардор"), vm.CanEditOpen, vm.ShortInputEnabled, new DateOnly(2026, 10, 12),
+            () => vm.LoadAsync(), _dialogs);
+        async Task MaintenanceAsync(bool on)
+        {
+            using (var scope = _server.Services.CreateScope())
+                await Oylik.Server.MaintenanceMode.SetAsync(scope.ServiceProvider.GetRequiredService<Oylik.Server.ServerDb>(), on, _server.Clock.GetUtcNow(), "test");
+            await _server.Services.GetRequiredService<Oylik.Server.MaintenanceMode>().RefreshAsync(CancellationToken.None);
+        }
+
+        await MaintenanceAsync(true);
+        adv.NewAmountText = "150000";
+        await adv.AddAsync();
+        adv.Error.Should().Be(Strings.ServerMaintenance);
+        api.State.Should().Be(ApiState.Online, "server javob berdi — «Server yo'q» qatlami chiqmaydi");
+        (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(0);
+
+        await MaintenanceAsync(false);
+        await adv.AddAsync();
+        adv.Error.Should().BeNull();
+        (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(150_000);
     }
 
     [AvaloniaFact]

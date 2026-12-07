@@ -678,6 +678,7 @@ public static class V2Errors
         ProblemCodes.LineNotEmpty => Strings.LineNotEmpty,
         ProblemCodes.NoPermission => Strings.NoPermission,
         ProblemCodes.IdConflict => Strings.IdConflict,
+        ProblemCodes.Maintenance => Strings.ServerMaintenance,
         _ when Enum.TryParse<DomainError>(ex.Detail, out var error) && Enum.IsDefined(error) => Strings.Domain(new DomainException(error, ex.Message, Args(month))),
         _ => ex.Message,
     };

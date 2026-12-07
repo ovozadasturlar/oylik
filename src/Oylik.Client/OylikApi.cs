@@ -203,7 +203,9 @@ public sealed class OylikApi : IOylikApi, IAsyncDisposable
 
     private ApiException Map(ServerException ex)
     {
-        if (ex.Status is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+        // B4 (4b-B): 503 MAINTENANCE — server tirik (o'qish ishlaydi), faqat yozuv rad etilgan: «Server yo'q» emas, oddiy xato (matn — klientda)
+        if (ex.Status is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
+            && ex.Code != ProblemCodes.Maintenance)
         {
             SetState(ApiState.Unavailable);
             return new ServerUnavailableException(ex.Message, ex);
