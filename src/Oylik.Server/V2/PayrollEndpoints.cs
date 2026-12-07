@@ -451,11 +451,15 @@ public static class PayrollEndpoints
             }
             period?.EnsureOpen();
 
-            // B4 (2d, TZ 5.7): ism bo'yicha moslash. Bazada bir nechta shu ismli xodim — faollardan bittasi bo'lsa o'sha, aks holda
-            // noaniq; fayldagi takror ism ham noaniq — bunday qatorlar o'tkaziladi (desktop ko'rib chiqishda «takror ism» deb ko'rsatadi).
+            // B4 (2d, 2d-2, TZ 5.7) moslash: 1) qatorda tabel bo'lsa va bazada shu tabelli xodim yagona — o'sha (ism farqi —
+            // ogohlantirish); 2) aks holda ism: yagona, yoki bir nechtadan faoli bitta — o'sha; bir nechta — noaniq, o'tkaziladi.
+            // Takror: bitta xodimga ikkinchi qator (yoki tabelsiz yangi qator ismi shu fayldagi yangi bilan bir xil) — o'tkaziladi.
+            // Excel (TZ 5.8) tabelsiz — desktop qatorlari TabelNo'siz keladi, ko'rib chiqish (V2ImportViewModel.Match) ism qoidasi bilan bir xil.
             var byName = ws.Staff.GroupBy(e => e.FullName, Domain.NameComparer.Instance)
                 .ToDictionary(g => g.Key, g => g.ToList(), Domain.NameComparer.Instance);
-            var inFile = new HashSet<string>(Domain.NameComparer.Instance);
+            var byTabel = ws.Staff.GroupBy(e => e.TabelNo).ToDictionary(g => g.Key, g => g.ToList());
+            var used = new HashSet<Guid>();
+            var newNames = new HashSet<string>(Domain.NameComparer.Instance);
             var usedTabels = ws.Staff.Select(e => e.TabelNo).ToHashSet();
             int created = 0, updated = 0, written = 0, skipped = 0;
             var warnings = new List<string>();
@@ -472,21 +476,38 @@ public static class PayrollEndpoints
                     continue;
                 }
 
-                if (!inFile.Add(name))
+                var fileTabel = int.TryParse(row.TabelNo?.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ft)
+                                && ft > 0 ? ft : (int?)null;
+                List<Domain.Employee> matches;
+                string? matchNote = null; // takror bo'lmasa qo'shiladi
+                if (fileTabel is { } tabelNo && byTabel.GetValueOrDefault(tabelNo) is [var byTabelNo])
+                {
+                    matches = [byTabelNo];
+                    if (!Domain.NameComparer.Instance.Equals(byTabelNo.FullName, name))
+                        matchNote = $"{i + 1}-qator: tabel {tabelNo} — fayldagi ism «{name}», bazada «{byTabelNo.FullName}»; tabel bo'yicha bog'landi.";
+                }
+                else
+                {
+                    matches = byName.GetValueOrDefault(name) ?? [];
+                    if (matches.Count > 1 && matches.Count(e => e.IsActive) == 1)
+                        matches = [matches.Single(e => e.IsActive)];
+                    if (matches.Count > 1)
+                    {
+                        skipped++;
+                        warnings.Add($"{i + 1}-qator: «{name}» ismli xodim {matches.Count} ta — qaysi biri noaniq, o'tkazildi.");
+                        continue;
+                    }
+                    if (fileTabel is { } missing && matches.Count == 1)
+                        matchNote = $"{i + 1}-qator: tabel {missing} topilmadi — «{name}» ism bo'yicha bog'landi.";
+                }
+                if (matches.Count == 1 ? !used.Add(matches[0].Id) : fileTabel is null && newNames.Contains(name))
                 {
                     skipped++;
                     warnings.Add($"{i + 1}-qator: «{name}» faylda takror — o'tkazildi.");
                     continue;
                 }
-                var matches = byName.GetValueOrDefault(name) ?? [];
-                if (matches.Count > 1 && matches.Count(e => e.IsActive) == 1)
-                    matches = [matches.Single(e => e.IsActive)];
-                if (matches.Count > 1)
-                {
-                    skipped++;
-                    warnings.Add($"{i + 1}-qator: «{name}» ismli xodim {matches.Count} ta — qaysi biri noaniq, o'tkazildi.");
-                    continue;
-                }
+                if (matchNote is not null)
+                    warnings.Add(matchNote);
 
                 // B4 (2d): oy importi mavjud xodim KARTASINI o'zgartirmaydi (eski oy fayli joriy oklad/stavkani buzmasin) —
                 // oklad/stavka faqat shu oy qatoriga; kartani faqat «faqat xodimlar» rejimi yangilaydi.
@@ -506,10 +527,12 @@ public static class PayrollEndpoints
                 else
                 {
                     employee = engine.CreateEmployee(name, row.MonthlySalary, row.DailyRate);
-                    employee.TabelNo = int.TryParse(row.TabelNo, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var t)
-                                       && t > 0 && !usedTabels.Contains(t) ? t : Math.Max(ws.NextTabelNo(), usedTabels.DefaultIfEmpty(0).Max() + 1);
+                    employee.TabelNo = fileTabel is { } t && !usedTabels.Contains(t) ? t : Math.Max(ws.NextTabelNo(), usedTabels.DefaultIfEmpty(0).Max() + 1);
                     usedTabels.Add(employee.TabelNo);
                     ws.AddEmployee(employee);
+                    byTabel[employee.TabelNo] = [employee]; // shu fayldagi keyingi qator shu tabel bilan — takror
+                    used.Add(employee.Id);
+                    newNames.Add(name);
                     created++;
                 }
 

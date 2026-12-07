@@ -37,8 +37,8 @@ public sealed class ImportMatchV2Tests : IAsyncLifetime
         return (await res.Content.ReadFromJsonAsync<T>(Api.Json))!;
     }
 
-    private async Task<EmployeeV2Dto> CreateAsync(string name, long salary = 6_000_000) =>
-        await Ok<EmployeeV2Dto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest(name, MonthlySalary: salary), Api.Json));
+    private async Task<EmployeeV2Dto> CreateAsync(string name, long salary = 6_000_000, string? tabel = null) =>
+        await Ok<EmployeeV2Dto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest(name, MonthlySalary: salary, TabelNo: tabel), Api.Json));
 
     private async Task<EmployeeV2Dto> CardAsync(Guid id) =>
         (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true", Api.Json))!.Single(e => e.Id == id);
@@ -101,5 +101,50 @@ public sealed class ImportMatchV2Tests : IAsyncLifetime
         page.Lines.Should().NotContain(l => l.EmployeeId == twinA.Id || l.EmployeeId == twinB.Id);
         page.Lines.Single(l => l.FullName == "Test C").EmployeeId.Should().Be(active.Id);
         page.Lines.Should().NotContain(l => l.EmployeeId == inactive.Id);
+    }
+
+    /// <summary>
+    /// B4 (2d-2): qatorda tabel bo'lsa — avval tabel (yagona bo'lsa o'sha xodim, ism farqi — ogohlantirish), keyin ism. Takror — xodim
+    /// bo'yicha: bir xil ismli ikki xodim tabel bilan ikkalasi ham to'g'ri bog'lanadi, bitta xodimga ikkinchi qator o'tkaziladi.
+    /// </summary>
+    [Fact]
+    public async Task Tabel_number_is_matched_before_the_name()
+    {
+        var twinA = await CreateAsync("Test B", tabel: "101");
+        var twinB = await CreateAsync("Test B", tabel: "102");
+        var single = await CreateAsync("Test C", tabel: "103");
+
+        var res = await ImportAsync(false,
+            new ImportRowDto("Test B", 3_000_000, 100_000, 5, TabelNo: "101"),
+            new ImportRowDto("test b", 3_000_000, 100_000, 7, TabelNo: " 102 "),
+            new ImportRowDto("Boshqa Ism", 3_000_000, 100_000, 9, TabelNo: "101"), // shu xodimga ikkinchi qator — takror
+            new ImportRowDto("Test C", 3_000_000, 100_000, 3, TabelNo: "999"), // tabel yo'q — ism bo'yicha
+            new ImportRowDto("Test D", 3_000_000, 100_000, 1, TabelNo: "150"),
+            new ImportRowDto("Test D", 3_000_000, 100_000, 2, TabelNo: "151"), // bir xil ism, boshqa tabel — alohida xodim
+            new ImportRowDto("Test D", 3_000_000, 100_000, 4, TabelNo: "150"), // shu fayldagi yangi xodim — takror
+            new ImportRowDto("Test D", 3_000_000, 100_000, 6)); // tabelsiz, shu fayldagi yangi ism — takror
+
+        res.Should().Match<ImportResponse>(r => r.EmployeesCreated == 2 && r.LinesWritten == 5 && r.Skipped == 3);
+        res.Warnings.Should().HaveCount(4)
+            .And.Contain(w => w.StartsWith("3-qator") && w.Contains("takror"))
+            .And.Contain(w => w.StartsWith("4-qator") && w.Contains("tabel 999 topilmadi"))
+            .And.Contain(w => w.StartsWith("7-qator") && w.Contains("takror"))
+            .And.Contain(w => w.StartsWith("8-qator") && w.Contains("takror"));
+        var page = await SeptemberAsync();
+        page.Lines.Single(l => l.EmployeeId == twinA.Id).DaysWorked.Should().Be(5, "takror qator ustidan yozmadi");
+        page.Lines.Single(l => l.EmployeeId == twinB.Id).DaysWorked.Should().Be(7, "bir xil ismli ikkinchi xodim — o'z tabeli bilan");
+        page.Lines.Single(l => l.EmployeeId == single.Id).DaysWorked.Should().Be(3);
+        var cards = await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json);
+        cards!.Where(e => e.FullName == "Test D").Select(e => e.TabelNo).Should().BeEquivalentTo(["150", "151"]);
+        page.Lines.Where(l => l.FullName == "Test D").Select(l => l.DaysWorked).Should().BeEquivalentTo([1m, 2m]);
+
+        // Ism farqi — tabel bo'yicha bog'lanadi, ogohlantirish bilan; tabelsiz — bazadagi ikki «Test B» noaniq
+        res = await ImportAsync(false,
+            new ImportRowDto("Boshqa Ism", 3_000_000, 100_000, 10, TabelNo: "102"),
+            new ImportRowDto("Test B", 3_000_000, 100_000, 11));
+        res.Should().Match<ImportResponse>(r => r.EmployeesCreated == 0 && r.LinesWritten == 1 && r.Skipped == 1);
+        res.Warnings.Should().Contain(w => w.StartsWith("1-qator") && w.Contains("tabel 102") && w.Contains("«Test B»"))
+            .And.Contain(w => w.StartsWith("2-qator") && w.Contains("2 ta"));
+        (await SeptemberAsync()).Lines.Single(l => l.EmployeeId == twinB.Id).DaysWorked.Should().Be(10);
     }
 }
