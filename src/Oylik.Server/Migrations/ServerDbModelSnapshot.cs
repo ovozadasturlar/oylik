@@ -653,6 +653,30 @@ namespace Oylik.Server.Migrations
                     b.ToTable("Devices");
                 });
 
+            modelBuilder.Entity("Oylik.Server.EmployeeAlias", b =>
+                {
+                    b.Property<Guid>("InstallationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AliasId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SourceInstallationId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("InstallationId", "AliasId");
+
+                    b.HasIndex("InstallationId", "CreatedAt");
+
+                    b.ToTable("EmployeeAliases");
+                });
+
             modelBuilder.Entity("Oylik.Server.EmployeeFace", b =>
                 {
                     b.Property<Guid>("InstallationId")

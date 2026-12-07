@@ -252,6 +252,20 @@ public sealed class TerminalTap
     public DateTimeOffset ReceivedAt { get; set; }
 }
 
+/// <summary>
+/// B4 (4b-C): birlashtirilgan o'rnatmadagi (A) xodim Id'si → shu o'rnatma (B) xodimi. Telefon A dan ko'chgach ham navbatdagi va keyingi
+/// voqealarni A xodim Id'lari bilan yuboradi — v1 POST events ularni B xodimiga almashtiradi (voqea Id o'sha); v1 GET employees telefonga
+/// alias Id'larni nofaol qilib beradi (telefonda A xodimlari yashirinadi). Faqat <c>admin merge-installation</c> yozadi.
+/// </summary>
+public sealed class EmployeeAlias
+{
+    public Guid InstallationId { get; set; }
+    public Guid AliasId { get; set; }
+    public Guid EmployeeId { get; set; }
+    public Guid SourceInstallationId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 /// <summary>Seq hisoblagichi (bitta qator).</summary>
 public sealed class SeqCounter
 {
@@ -293,6 +307,7 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
     public DbSet<Terminal> Terminals => Set<Terminal>();
     public DbSet<TerminalTap> TerminalTaps => Set<TerminalTap>();
     public DbSet<ServerIdentity> ServerIdentities => Set<ServerIdentity>();
+    public DbSet<EmployeeAlias> EmployeeAliases => Set<EmployeeAlias>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
     {
@@ -415,6 +430,12 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
             e.Property(x => x.EmployeeNo).HasMaxLength(32);
             e.Property(x => x.ButtonStatus).HasMaxLength(32);
             e.Property(x => x.Result).HasConversion<int>();
+        });
+
+        b.Entity<EmployeeAlias>(e =>
+        {
+            e.HasKey(x => new { x.InstallationId, x.AliasId });
+            e.HasIndex(x => new { x.InstallationId, x.CreatedAt });
         });
 
         ConfigurePayroll(b);

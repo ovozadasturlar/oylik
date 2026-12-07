@@ -98,7 +98,8 @@ if (AdminCli.IsAdminCommand(args))
     Console.OutputEncoding = System.Text.Encoding.UTF8; // Windows konsoli: «», ·, —
     using var cliScope = app.Services.CreateScope();
     return await AdminCli.RunAsync(args, cliScope.ServiceProvider.GetRequiredService<ServerDb>(),
-        app.Services.GetRequiredService<TimeProvider>(), Console.Out);
+        app.Services.GetRequiredService<TimeProvider>(), Console.Out,
+        Oylik.Server.V2.PayrollWorkspace.ResolveZone(app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<ServerOptions>>().Value.TimeZone));
 }
 
 using (var scope = app.Services.CreateScope())

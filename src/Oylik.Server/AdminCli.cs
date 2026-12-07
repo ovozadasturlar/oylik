@@ -26,9 +26,12 @@ public static class AdminCli
           reset-password --installation <id>                admin paroli (yo'q bo'lsa yaratiladi), admin sessiyalari yopiladi
           join-code --installation <id> --kind desktop|agent  bir martalik ulanish kodi (10 daqiqa)
           maintenance [on|off]                              texnik xizmat rejimi (argumentsiz — holat)
+          merge-installation --from <A> --to <B> [--events-since yyyy-MM-dd] [--dry-run] [--expect <iz>] [--allow-name-mismatch <tabel,…>]
+                                                            ikkinchi o'rnatmani haqiqiysiga qo'shish (avval --dry-run)
         """;
 
-    public static async Task<int> RunAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output)
+    /// <param name="zone">Mahalliy vaqt zonasi (<c>Oylik:TimeZone</c>) — hisobotdagi kunlar va <c>--events-since</c> uchun; null — +05:00.</param>
+    public static async Task<int> RunAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output, TimeZoneInfo? zone = null)
     {
         var command = args.Length > 1 ? args[1] : "";
         try
@@ -39,6 +42,7 @@ public static class AdminCli
                 "reset-password" => await ResetPasswordAsync(Options(args), db, clock, output),
                 "join-code" => await JoinCodeAsync(Options(args), db, clock, output),
                 "maintenance" => await MaintenanceAsync(args, db, clock, output),
+                "merge-installation" => await MergeAsync(args, db, clock, output, zone ?? PayrollWorkspace.ResolveZone(null)),
                 _ => Fail(output, Help, Usage),
             };
         }
@@ -200,5 +204,14 @@ public static class AdminCli
         if (action is not null)
             output.WriteLine("Server o'zgarishni bir necha soniyada o'qiydi (qayta ishga tushirish shart emas).");
         return Ok;
+    }
+
+    /// <summary>B4 (4b-C): <see cref="InstallationMerge"/> — chiqishda xodim ismi yo'q.</summary>
+    private static Task<int> MergeAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output, TimeZoneInfo zone)
+    {
+        var (options, error) = InstallationMerge.Parse(args);
+        if (options is null)
+            throw new UsageException(error + Environment.NewLine + InstallationMerge.Usage);
+        return InstallationMerge.RunAsync(options, db, clock, zone, output, Machine);
     }
 }

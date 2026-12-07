@@ -466,10 +466,29 @@ public static class Endpoints
             query = query.Where(e => e.UpdatedAt >= new DateTimeOffset(ticks, TimeSpan.Zero));
         }
         var list = await query.ToListAsync();
-        return Results.Ok(list
+        var result = list
             .OrderBy(e => e.FullName, StringComparer.Ordinal)
             .Select(e => new EmployeeDto(e.EmployeeId, e.FullName, e.Note, e.IsActive, e.UpdatedAt, e.MaxShiftMinutes, e.TabelNo))
-            .ToList());
+            .ToList();
+        if (caller.IsDevice)
+        {
+            // B4 (4b-C): telefon A dan ko'chgan — A xodim Id'lari nofaol (telefonda yashirinadi; B xodimlari o'rnida)
+            var aliases = db.EmployeeAliases.AsNoTracking().Where(a => a.InstallationId == caller.InstallationId);
+            if (updatedSince is { } aliasSince)
+            {
+                var ticks = aliasSince.UtcTicks;
+                aliases = aliases.Where(a => a.CreatedAt >= new DateTimeOffset(ticks, TimeSpan.Zero));
+            }
+            var rows = await aliases.ToListAsync();
+            if (rows.Count > 0)
+            {
+                var targets = rows.Select(a => a.EmployeeId).Distinct().ToList();
+                var names = await db.Employees.AsNoTracking().Where(e => e.InstallationId == caller.InstallationId && targets.Contains(e.EmployeeId))
+                    .ToDictionaryAsync(e => e.EmployeeId, e => e.FullName);
+                result.AddRange(rows.Select(a => new EmployeeDto(a.AliasId, names.GetValueOrDefault(a.EmployeeId, "—"), null, false, a.CreatedAt)));
+            }
+        }
+        return Results.Ok(result);
     }
 
     /// <summary>Tabel raqami: bo'sh — null; uzunligi cheklanadi.</summary>
@@ -513,7 +532,16 @@ public static class Endpoints
             .Select(e => e.EmployeeId)
             .ToListAsync();
         if (known.Count != employeeIds.Count)
-            return Problem(StatusCodes.Status400BadRequest, "Noma'lum xodim (bu o'rnatmaga tegishli emas).");
+        {
+            // B4 (4b-C): birlashtirilgan o'rnatmadan ko'chgan telefon A xodim Id'si bilan yuboradi — B xodimiga (voqea Id o'sha)
+            var unknownIds = employeeIds.Except(known).ToList();
+            var aliases = await db.EmployeeAliases.AsNoTracking()
+                .Where(a => a.InstallationId == caller.InstallationId && unknownIds.Contains(a.AliasId))
+                .ToDictionaryAsync(a => a.AliasId, a => a.EmployeeId);
+            if (aliases.Count != unknownIds.Count)
+                return Problem(StatusCodes.Status400BadRequest, "Noma'lum xodim (bu o'rnatmaga tegishli emas).");
+            items = items.Select(e => aliases.TryGetValue(e.EmployeeId, out var target) ? e with { EmployeeId = target } : e).ToList();
+        }
 
         PostEventsResponse response;
         await gate.Lock.WaitAsync();
