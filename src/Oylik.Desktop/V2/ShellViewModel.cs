@@ -128,10 +128,30 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         _api.SessionExpired += () => _ui(OnSessionExpired);
         _api.Nudged += nudge => _ui(() => OnNudged(nudge));
         _api.RealtimeChanged += state => _ui(() => OnRealtime(state));
+        // B4 (3d): manzil LAN'dan topildi yoki qo'lda o'zgardi (fon oqimidan ham) — matnlar va Sozlamalar yangi manzilni ko'rsatadi
+        _api.SettingsChanged += changed => _ui(() => OnServerSettingsChanged(changed));
+        AddressEditor = new ServerAddressEditor(api);
+        AddressEditor.Changed += () =>
+        {
+            if (Overlay == ShellOverlay.ServerMissing)
+                _ = RetryNowAsync(); // yangi manzil — keyingi urinishni kutmay
+        };
         Strings.LanguageChanged += RefreshTexts;
     }
 
-    public ServerSettings Settings { get; }
+    /// <summary>Joriy server sozlamasi (manzil LAN qidiruvi yoki qo'lda o'zgarsa yangilanadi).</summary>
+    public ServerSettings Settings { get; private set; }
+
+    /// <summary>B4 (3d): «Server yo'q» qatlamida — «Mahalliy tarmoqdan qidirish» va «Manzilni o'zgartirish» (kirishsiz).</summary>
+    public ServerAddressEditor AddressEditor { get; }
+
+    private void OnServerSettingsChanged(ServerSettings changed)
+    {
+        Settings = changed;
+        OnPropertyChanged(nameof(Settings));
+        OnPropertyChanged(nameof(AddressText));
+        (_pages.GetValueOrDefault(V2Page.Settings) as SettingsPageViewModel)?.OnServerSettingsChanged(changed);
+    }
     public IOylikApi Api => _api;
 
     public ObservableCollection<NavItem> Nav { get; } = [];

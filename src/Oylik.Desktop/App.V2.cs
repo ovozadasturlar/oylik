@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Oylik.Client;
+using Oylik.Client.Connection;
 using Oylik.Core.Domain;
 using Oylik.Desktop.Resources;
 using Oylik.Desktop.V2;
@@ -72,15 +73,20 @@ public partial class App
         var snapshot = SnapshotArgs(args);
         var settings = ServerSettings.Read(home) ?? throw new InvalidOperationException("server.json o'qilmadi.");
         // --server <url> (snapshot): manzilni almashtirish — kalit/o'rnatma server.json dan
-        if (ArgValue(args, "--server") is { } url)
-            settings = settings with { LocalUrl = null, GlobalUrl = url };
+        var serverArg = ArgValue(args, "--server");
+        if (serverArg is not null)
+            settings = settings with { LocalUrl = null, GlobalUrl = serverArg };
 
         var ui = UiSettings.Read(home);
         Strings.SetLanguage(UiLanguages.Parse(ArgValue(args, "--lang") ?? ui.Language));
         var theme = ParseTheme(ArgValue(args, "--theme")) ?? ui.Theme;
         ApplyTheme(theme);
 
-        var api = new OylikApi(settings, log: m => Log.Information("{Message}", m));
+        // B4 (3d): server IP'si o'zgarsa — LAN'dan server ID bo'yicha topiladi va server.json ga yoziladi (snapshot/--server — yo'q)
+        var persistent = snapshot is null && serverArg is null;
+        var api = new OylikApi(settings, log: m => Log.Information("{Message}", m),
+            discovery: persistent ? new ServerDiscovery() : null,
+            saveSettings: persistent ? s => s.Write(home) : null);
         var shell = new ShellViewModel(api, settings, snapshot is null ? home : null) { ApplyTheme = ApplyTheme, Theme = theme };
         shell.IsDarkActual = ActualThemeVariant == ThemeVariant.Dark;
         ActualThemeVariantChanged += (_, _) =>

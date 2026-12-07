@@ -90,7 +90,7 @@ public sealed class ServerConnection : IDisposable
 
     /// <summary>Lokal manzil — LAN qidiruvi topsa almashadi (faqat IP literal bo'lsa).</summary>
     public string? LocalUrl { get; private set; }
-    public string? GlobalUrl { get; }
+    public string? GlobalUrl { get; private set; }
     public string? ApiKey { get; }
 
     /// <summary>Eslab qolingan yoki shu sessiyada bilingan server ID.</summary>
@@ -353,6 +353,34 @@ public sealed class ServerConnection : IDisposable
         {
             Interlocked.Exchange(ref _rechecking, 0);
         }
+    }
+
+    /// <summary>
+    /// B4 (3d): manzillarni qo'lda almashtirish (Sozlamalar yoki «Server yo'q»). Chaqiruvchi yangi manzilni oldindan tekshirgan
+    /// (tirik, shu server ID). Server ID va kalit o'zgarmaydi. Yo'l tanlovi, tekshirilgan manzillar va fon taymeri qaytadan
+    /// boshlanadi; <see cref="RouteChanged"/> — real-time hub yangi manzil bilan qayta quriladi.
+    /// </summary>
+    public void SetAddresses(string? localUrl, string? globalUrl)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var local = Normalize(localUrl);
+        var global = Normalize(globalUrl);
+        if (local is null && global is null)
+            throw new ArgumentException("Kamida bitta manzil kerak.");
+        ServerRoute preferred;
+        lock (_sync)
+        {
+            LocalUrl = local;
+            GlobalUrl = global;
+            _verified.Clear();
+            _recheckTimer?.Dispose();
+            _recheckTimer = null;
+            _initialChosen = false;
+            _preferred = preferred = local is not null ? ServerRoute.Local : ServerRoute.Global;
+        }
+        Route = ServerRoute.None;
+        _options.Log?.Invoke($"Server: manzil qo'lda o'zgartirildi — lokal {local ?? "yo'q"}, global {global ?? "yo'q"}");
+        RouteChanged?.Invoke(preferred);
     }
 
     // ---------- LAN qidiruvi ----------

@@ -182,7 +182,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     private readonly IOylikApi _api;
     private readonly Func<IDialogs?> _dialogs;
     private readonly ShellViewModel? _shell;
-    private readonly ServerSettings? _server;
+    private ServerSettings? _server;
     private readonly TimeZoneInfo _zone;
     private readonly Action<Action> _ui;
     private SettingsDto? _settings;
@@ -704,6 +704,14 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     }
 
     // ---------- Server ulanishi (6.1) ----------
+
+    /// <summary>Manzil o'zgardi (qobiq chaqiradi) — ko'rsatiladigan manzillar va telefon QR'i yangisidan.</summary>
+    public void OnServerSettingsChanged(ServerSettings server)
+    {
+        _server = server;
+        OnPropertyChanged(nameof(LocalUrl));
+        OnPropertyChanged(nameof(GlobalUrl));
+    }
 
     public string LocalUrl => _server?.LocalUrl is { Length: > 0 } u ? u : Strings.NotSet;
     public string GlobalUrl => _server?.GlobalUrl is { Length: > 0 } u ? u : Strings.NotSet;

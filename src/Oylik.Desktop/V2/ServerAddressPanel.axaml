@@ -1,0 +1,29 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v2="using:Oylik.Desktop.V2"
+             xmlns:r="using:Oylik.Desktop.Resources"
+             x:Class="Oylik.Desktop.V2.ServerAddressPanel"
+             x:DataType="v2:ServerAddressEditor">
+  <!-- B4 (3d): server manzilini topish va o'zgartirish — «Server yo'q» qatlami va Sozlamalar -->
+  <StackPanel Spacing="8">
+    <WrapPanel IsVisible="{Binding IsClosed}">
+      <Button x:Name="FindButton" Content="{r:T ServerFindOnLan}" Command="{Binding FindCommand}" Margin="0,0,8,8" />
+      <Button x:Name="EditButton" Content="{r:T ServerAddressEdit}" Command="{Binding EditCommand}" Margin="0,0,8,8" />
+    </WrapPanel>
+    <StackPanel Spacing="6" IsVisible="{Binding IsEditing}">
+      <TextBlock Text="{r:T LocalServerUrl}" Classes="label" />
+      <TextBox x:Name="LocalUrlBox" Text="{Binding LocalUrl}" Watermark="http://192.0.2.10:5000" />
+      <TextBlock Text="{r:T GlobalServerUrl}" Classes="label" />
+      <TextBox x:Name="GlobalUrlBox" Text="{Binding GlobalUrl}" Watermark="https://oylik.example.uz" />
+      <WrapPanel Margin="0,4,0,0">
+        <Button x:Name="SaveButton" Content="{r:T ServerAddressSave}" Command="{Binding SaveCommand}" Classes="Primary"
+                Theme="{DynamicResource SolidButton}" Margin="0,0,8,8" />
+        <Button Content="{r:T Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,8" />
+      </WrapPanel>
+    </StackPanel>
+    <TextBlock Text="{Binding Message}" Foreground="{DynamicResource NegativeBrush}" FontWeight="SemiBold" TextWrapping="Wrap"
+               IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <TextBlock Text="{Binding Result}" Classes="muted" TextWrapping="Wrap"
+               IsVisible="{Binding Result, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+  </StackPanel>
+</UserControl>

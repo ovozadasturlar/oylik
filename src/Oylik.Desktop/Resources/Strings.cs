@@ -358,6 +358,20 @@ public static partial class Strings
     public static string ServerAddressForeign(string url) =>
         F($"Manzil boshqa serverga tegishli: {url} — Sozlamalarda tekshiring.", $"Адрес принадлежит другому серверу: {url} — проверьте в настройках.");
 
+    // ---------- B4 (3d): server manzilini topish va o'zgartirish («Server yo'q» qatlami) ----------
+    public static string ServerAddressEdit => L("Manzilni o'zgartirish", "Изменить адрес");
+    public static string ServerAddressSave => L("Tekshirish va saqlash", "Проверить и сохранить");
+    public static string ServerFindOnLan => L("Mahalliy tarmoqdan qidirish", "Найти в локальной сети");
+    public static string ServerSearchingLan => L("Server mahalliy tarmoqda qidirilmoqda…", "Поиск сервера в локальной сети…");
+    public static string ServerFoundOnLan(string url) => F($"Server topildi: {url} — manzil saqlandi.", $"Сервер найден: {url} — адрес сохранён.");
+    public static string ServerNotFoundOnLan => L(
+        "Server mahalliy tarmoqda topilmadi. Server kompyuteri yoqilganini tekshiring yoki manzilni qo'lda kiriting.",
+        "Сервер не найден в локальной сети. Проверьте, что компьютер-сервер включён, или введите адрес вручную.");
+    public static string ServerAddressSaved => L("Manzil tekshirildi va saqlandi.", "Адрес проверен и сохранён.");
+    public static string ServerAddressOtherServer(string url) => F(
+        $"Bu manzilda boshqa server: {url}. Kompyuter faqat o'z serveriga ulanadi — boshqa serverga o'tish uchun dasturni qayta sozlash kerak.",
+        $"По этому адресу другой сервер: {url}. Компьютер подключается только к своему серверу — для перехода на другой сервер программу нужно настроить заново.");
+
     // ---------- Ko'p-zavod: ulanish (Bosqich 3) ----------
     public static string CreateAgentJoinCode => L("Agent uchun kod", "Код для агента");
     public static string CreateDesktopJoinCode => L("Kompyuter uchun kod", "Код для компьютера");
@@ -1165,8 +1179,10 @@ public static partial class Strings
     public static string DeviceNameLabel => L("Kompyuter nomi", "Имя компьютера");
     public static string NotSet => L("ko'rsatilmagan", "не задан");
     public static string ServerAddressesHintV2 => L(
-        "Manzillar o'rnatishda kiritilgan va shu kompyuterda saqlanadi. Avval lokal manzil, javob bo'lmasa — global.",
-        "Адреса заданы при установке и хранятся на этом компьютере. Сначала локальный адрес, при отсутствии ответа — глобальный.");
+        "Manzillar shu kompyuterda saqlanadi. Avval lokal manzil, javob bo'lmasa — global. Server kompyuterining manzili o'zgarsa, " +
+        "dastur uni mahalliy tarmoqdan o'zi topadi; topilmasa — «Server bilan aloqa yo'q» oynasida «Manzilni o'zgartirish».",
+        "Адреса хранятся на этом компьютере. Сначала локальный адрес, при отсутствии ответа — глобальный. Если адрес сервера изменится, " +
+        "программа сама найдёт его в локальной сети; если не найдёт — «Изменить адрес» в окне «Нет связи с сервером».");
 
     // B2.4 v2: server rejimida yopishda lokal backup yo'q — zaxira serverda jadval bo'yicha (eski qobiq matnlari o'zgarmaydi)
     public static string ConfirmCloseV2(string month, int debtors) =>

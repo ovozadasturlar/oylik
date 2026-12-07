@@ -99,57 +99,14 @@ public sealed partial class SetupViewModel : ObservableObject
     {
         Message = null;
         CheckResult = null;
-        string? Clean(string text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
-        var local = Clean(LocalUrl);
-        var global = Clean(GlobalUrl);
-        if (local is null && global is null)
+        var check = await AddressCheck.VerifyAsync(LocalUrl, GlobalUrl, http: _http);
+        if (!check.Ok)
         {
-            Message = Strings.ServerUrlRequired;
+            Message = ServerAddressTexts.Problem(check);
             return null;
         }
-        if ((local is not null && !ServerClient.IsValidUrl(local)) || (global is not null && !ServerClient.IsValidUrl(global)))
-        {
-            Message = Strings.ServerUrlInvalid;
-            return null;
-        }
-        local = local is null ? null : ServerClient.NormalizeUrl(local);
-        global = global is null ? null : ServerClient.NormalizeUrl(global);
-
-        string? lastError = null;
-        async Task<HealthResponse?> Probe(string? url)
-        {
-            if (url is null)
-                return null;
-            try
-            {
-                return await ServerConnection.ProbeAsync(url, _http);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ServerException or JsonException)
-            {
-                lastError = ex.Message;
-                return null;
-            }
-        }
-        var localProbe = Probe(local);
-        var globalProbe = Probe(global);
-        var (localHealth, globalHealth) = (await localProbe, await globalProbe);
-        if (localHealth is not null && globalHealth is not null && localHealth.ServerId != globalHealth.ServerId)
-        {
-            Message = Strings.ServerAddressesDiffer;
-            return null;
-        }
-        if ((localHealth ?? globalHealth) is not { } health)
-        {
-            Message = Strings.ServerUnreachable(lastError ?? "");
-            return null;
-        }
-        if (health.Protocol != ApiV2.Protocol)
-        {
-            Message = Strings.V2NotSupported;
-            return null;
-        }
-        CheckResult = Strings.SetupCheckOk(local is null ? null : localHealth is not null, global is null ? null : globalHealth is not null);
-        return new Verified(local, global, health.ServerId);
+        CheckResult = Strings.SetupCheckOk(check.LocalAlive, check.GlobalAlive);
+        return new Verified(check.Local, check.Global, check.ServerId);
     }
 
     [RelayCommand(CanExecute = nameof(CanRun))]

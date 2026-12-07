@@ -414,6 +414,12 @@ public sealed class V2ShellTests : IAsyncLifetime
         shell.ShowMissing("Connection refused (192.0.2.10:5000)");
         shell.RetryText = Strings.ServerRetryIn(30);
         AssertNothingCut(window, "ServerMissing");
+        // B4 (3d): manzil formasi ochiq, eng uzun xato bilan
+        shell.AddressEditor.EditCommand.Execute(null);
+        shell.AddressEditor.Message = Strings.ServerAddressOtherServer("http://192.0.2.99:5000");
+        AssertNothingCut(window, "ServerMissing-address");
+        window.FindControl<ServerAddressPanel>("ServerAddressPanel")!.FindControl<TextBox>("LocalUrlBox")!.IsEffectivelyVisible.Should().BeTrue();
+        shell.AddressEditor.CancelCommand.Execute(null);
 
         foreach (var protocol in new int?[] { null, 3 })
         {

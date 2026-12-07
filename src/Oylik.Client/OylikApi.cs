@@ -55,30 +55,109 @@ public interface IOylikApi
     Task<byte[]?> GetBytesAsync(string path, CancellationToken ct = default);
 
     Task PutBytesAsync(string path, byte[] content, string contentType, CancellationToken ct = default);
+
+    // ---------- B4 (3d): server manzili (soxta API'larda — sukut bo'yicha yo'q) ----------
+
+    /// <summary>Joriy server sozlamasi (LAN qidiruvi yoki qo'lda o'zgarsa yangilanadi); null — soxta API.</summary>
+    ServerSettings? Settings => null;
+
+    /// <summary>Manzil yoki server ID o'zgardi va <c>server.json</c> ga yozildi (fon oqimidan ham kelishi mumkin).</summary>
+    event Action<ServerSettings>? SettingsChanged { add { } remove { } }
+
+    /// <summary>«Mahalliy tarmoqdan qidirish»: server ID bo'yicha (5 daqiqalik chegarasiz). Topilsa — manzil saqlanadi, true.</summary>
+    Task<bool> FindServerOnLanAsync(CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>
+    /// Manzillarni qo'lda o'zgartirish: avval <see cref="AddressCheck"/> (bittasi tirik, SHU server ID), so'ng <c>server.json</c> va
+    /// ulanish. Muammo bo'lsa hech narsa o'zgarmaydi.
+    /// </summary>
+    Task<AddressCheckResult> ChangeAddressesAsync(string? localUrl, string? globalUrl, CancellationToken ct = default) =>
+        Task.FromResult(new AddressCheckResult(AddressProblem.Unreachable));
 }
 
 public sealed class OylikApi : IOylikApi, IAsyncDisposable
 {
     private readonly ServerConnection _connection;
     private readonly RealtimeChannel _realtime;
+    private readonly Func<string, HttpClient?>? _http;
+    private readonly Action<ServerSettings>? _saveSettings;
+    private readonly Action<string>? _log;
+    private readonly object _settingsLock = new();
     private UserSession? _session;
     private ApiState _state;
 
     /// <param name="http">Testlar uchun: manzil → HttpClient (in-process server); null — oddiy tarmoq.</param>
     /// <param name="hubHandler">Testlar uchun: SignalR handler (TestServer).</param>
     /// <param name="hubTransports">Testlar uchun: masalan faqat LongPolling.</param>
+    /// <param name="discovery">B4 (3d): LAN qidiruvi (lokal IP javob bermasa, server ID bo'yicha); null — qidirilmaydi.</param>
+    /// <param name="saveSettings">B4 (3d): o'zgargan sozlamani saqlash (<c>server.json</c>); null — faqat xotirada (snapshot, testlar).</param>
     public OylikApi(ServerSettings settings, TimeProvider? clock = null, Func<string, HttpClient?>? http = null,
-        Func<string, HttpMessageHandler?>? hubHandler = null, HttpTransportType? hubTransports = null, Action<string>? log = null)
+        Func<string, HttpMessageHandler?>? hubHandler = null, HttpTransportType? hubTransports = null, Action<string>? log = null,
+        ServerDiscovery? discovery = null, Action<ServerSettings>? saveSettings = null)
     {
         Settings = settings;
+        _http = http;
+        _saveSettings = saveSettings;
+        _log = log;
         _connection = new ServerConnection(settings.LocalUrl, settings.GlobalUrl, settings.ApiKey, clock, http,
-            new ServerConnectionOptions { KnownServerId = settings.ServerId, Bearer = () => _session?.Token, Log = log });
+            new ServerConnectionOptions
+            {
+                KnownServerId = settings.ServerId,
+                Bearer = () => _session?.Token,
+                Log = log,
+                // B4 (3d): DHCP server IP'sini almashtirsa — LAN'dan server ID bo'yicha topiladi va eslab qolinadi
+                Discovery = discovery,
+                OnLocalUrlFound = url => UpdateSettings(s => s with { LocalUrl = url }),
+                OnServerIdLearned = id => UpdateSettings(s => s with { ServerId = id }),
+            });
+        // Yo'l yoki manzil almashdi (zaxira, LAN qidiruvi, qo'lda) — real-time hub tirik manzil bilan qayta quriladi
+        _connection.RouteChanged += route =>
+        {
+            if (_session is not null)
+                _ = StartRealtimeAsync(CancellationToken.None);
+        };
         _realtime = new RealtimeChannel(hubHandler, hubTransports, log);
         _realtime.Nudged += n => Nudged?.Invoke(n);
         _realtime.StateChanged += (_, state) => RealtimeChanged?.Invoke(state);
     }
 
-    public ServerSettings Settings { get; }
+    public ServerSettings Settings { get; private set; }
+
+    public event Action<ServerSettings>? SettingsChanged;
+
+    private Task UpdateSettings(Func<ServerSettings, ServerSettings> change)
+    {
+        ServerSettings updated;
+        lock (_settingsLock)
+        {
+            updated = change(Settings);
+            if (updated == Settings)
+                return Task.CompletedTask;
+            Settings = updated;
+            try
+            {
+                _saveSettings?.Invoke(updated);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log?.Invoke($"server.json yozilmadi: {ex.Message}"); // ulanish xotirada ishlayveradi
+            }
+        }
+        SettingsChanged?.Invoke(updated);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> FindServerOnLanAsync(CancellationToken ct = default) => _connection.TryDiscoverAsync(force: true, ct);
+
+    public async Task<AddressCheckResult> ChangeAddressesAsync(string? localUrl, string? globalUrl, CancellationToken ct = default)
+    {
+        var check = await AddressCheck.VerifyAsync(localUrl, globalUrl, _connection.KnownServerId ?? Settings.ServerId, _http, ct);
+        if (!check.Ok)
+            return check;
+        _connection.SetAddresses(check.Local, check.Global);
+        await UpdateSettings(s => s with { LocalUrl = check.Local, GlobalUrl = check.Global, ServerId = s.ServerId ?? check.ServerId });
+        return check;
+    }
     public UserSession? Session => _session;
     public ApiState State => _state;
     public RealtimeState RealtimeState => _realtime.State;

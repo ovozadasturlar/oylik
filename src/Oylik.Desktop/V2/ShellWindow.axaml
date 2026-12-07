@@ -117,6 +117,8 @@
             <Button DockPanel.Dock="Right" Content="{r:T ServerRetryNow}" Command="{Binding RetryNowCommand}" />
             <TextBlock Text="{Binding RetryText}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
           </DockPanel>
+          <!-- B4 (3d): server IP'si o'zgargan bo'lsa — qidirish yoki manzilni qo'lda kiritish (kirishsiz; faqat shu server) -->
+          <v2:ServerAddressPanel x:Name="ServerAddressPanel" DataContext="{Binding AddressEditor}" Margin="0,4,0,0" />
         </StackPanel>
       </Border>
     </Border>
