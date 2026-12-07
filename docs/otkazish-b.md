@@ -37,6 +37,11 @@ o'z kalitlari bilan ishlashda davom etadi.
    umumiy, hisob qulfi alohida). Docker shlyuzi yoki keng diapazon YOZILMAYDI — LAN'dan published portga kelgan ulanishlar ham
    shlyuzdan ko'rinadi, ya'ni har LAN kompyuter IP'ni soxtalashtira oladi. Faqat proksi compose tarmog'idagi konteyner bo'lsa —
    o'sha konteynerning aniq IP'si.
+   **Ma'lum cheklov:** global manzil host'dagi tunnel xizmati orqali kelsa (Docker Desktop), internet va LAN so'rovlari bitta
+   shlyuz IP'sidan ko'rinadi — server haqiqiy mijoz IP'sini bilmaydi. Shuning uchun login limiti IP + login juftligi bo'yicha, hisob
+   qulfi vaqtinchalik (1, 2, 4… ko'pi bilan 15 daqiqa): bir hisobga hujum boshqalarini to'xtatmaydi, lekin internetdan admin login'iga
+   uzluksiz hujum uni vaqtincha qulflab turishi mumkin. Keyingi qadam (alohida kelishuv bilan): global yo'lni alohida published
+   portga ajratish yoki tunnelni compose konteyneri qilish — shunda tunnel sarlavhasidagi mijoz IP'siga ishonish mumkin.
 2. **Mashq** (mijoz serverida vaqtinchalik konteyner, `docs/server-postgres.md` §5, mijoz bazasi dump'ining NUSXASI bilan; asosiy
    server va baza tegilmaydi):
    1. `docker load -i oylik-server-<sana>.tar` → vaqtinchalik konteyner nusxa bazaga → loglarda migratsiyalar, `/api/health`
