@@ -172,6 +172,8 @@ public abstract class MergeInstallationScenarios : IAsyncLifetime
             .And.Contain("tabel 8: ism mos: — · voqea 0 — B da yo'q (ko'chadigan narsasi yo'q, o'tkaziladi)")
             .And.Contain("Voqealar: ko'chadi 2, B da takror (A da qoladi) 1, sanadan oldin (A da qoladi) 1")
             .And.Contain("Yaqin takror (≤2 daq): 0" + Environment.NewLine)
+            .And.Contain("Yaqin, turi boshqa (≤2 daq): 0" + Environment.NewLine)
+            .And.Contain("B da bekor qilingan, A da tirik (aniq vaqt): 0" + Environment.NewLine)
             .And.Contain("Yuzlar: ko'chadi 1")
             .And.Contain("Telefonlar: 1 (token o'sha — qayta juftlash shart emas), alias: 3")
             .And.Contain("Terminal tanishlari (dedup): ko'chadi 1")
@@ -360,8 +362,12 @@ public abstract class MergeInstallationScenarios : IAsyncLifetime
         list.Where(e => bIds.Values.Contains(e.Id)).Should().HaveCount(3).And.OnlyContain(e => e.IsActive);
     }
 
-    /// <summary>M2: B dagi o'sha vaqtdagi voqea bekor qilingan — takror emas: A ning tirik voqeasi B ga ko'chadi (A da qolib ketmaydi).</summary>
-    protected async Task Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves()
+    /// <summary>
+    /// M2 qaytarildi: aniq o'sha (xodim, tur, tick) — o'sha tanish (eski desktop terminalni o'qigan, A agenti ham yozgan); B da buxgalter uni
+    /// xato tanish deb bekor qilgan — qarori ustun: A ning tirik nusxasi takror sifatida A da qoladi (ko'chsa xato tanish qaytib hisobga
+    /// kirardi). Hisobotda alohida ma'lumot qatori, tabel bo'yicha (ismsiz), to'xtatmaydi.
+    /// </summary>
+    protected async Task Voided_b_event_at_the_same_tick_wins_and_the_live_a_copy_stays_in_a()
     {
         var (a, b, aDesktop, bDesktop, aIds, bIds) = await TwoAsync();
         var voided = new AttendanceEventDto(Guid.NewGuid(), bIds["1"], AttendanceType.In, At(12, 8), null);
@@ -372,44 +378,74 @@ public abstract class MergeInstallationScenarios : IAsyncLifetime
         await PostEventsAsync(aDesktop, live);
 
         var (code, dry) = await MergeAsync(a, b, "--dry-run");
-        code.Should().Be(AdminCli.Ok, dry);
-        dry.Should().Contain("tabel 1: ism mos: ha · voqea 1 (2026-10-12: 1)").And.NotContain("takror 1")
-            .And.Contain("Voqealar: ko'chadi 1, B da takror (A da qoladi) 0");
+        code.Should().Be(AdminCli.Ok, "ma'lumot qatori — to'xtatmaydi");
+        ShouldHaveNoNames(dry);
+        dry.Should().Contain("tabel 1: ism mos: ha · voqea 0 · takror 1")
+            .And.Contain("Voqealar: ko'chadi 0, B da takror (A da qoladi) 1")
+            .And.Contain("B da bekor qilingan, A da tirik (aniq vaqt): 1 — tabel 1 (1)" + Environment.NewLine)
+            .And.Contain("Yaqin takror (≤2 daq): 0" + Environment.NewLine);
 
-        await MergeForRealAsync(a, b);
-        (await DbAsync(db => db.Events.AnyAsync(e => e.InstallationId == a))).Should().BeFalse("tirik voqea A da qolib ketmadi");
+        (await MergeForRealAsync(a, b)).Should().Contain("B da bekor qilingan, A da tirik (aniq vaqt): 1 — tabel 1 (1)", "haqiqiy hisobotda ham");
+        var aEvents = await DbAsync(db => db.Events.AsNoTracking().Where(e => e.InstallationId == a).ToListAsync());
+        aEvents.Select(e => (e.Id, e.IsVoided)).Should().Equal([(live.Id, false)], "A nusxasi takror — A da qoladi");
         var bEvents = await DbAsync(db => db.Events.AsNoTracking().Where(e => e.InstallationId == b).ToListAsync());
-        bEvents.Select(e => (e.Id, e.EmployeeId, e.IsVoided)).Should().BeEquivalentTo([(voided.Id, bIds["1"], true), (live.Id, bIds["1"], false)]);
+        bEvents.Select(e => (e.Id, e.EmployeeId, e.IsVoided)).Should().Equal([(voided.Id, bIds["1"], true)], "B da faqat bekor qilingani — xato tanish qaytmadi");
+    }
+
+    /// <summary>M3: bekor qilingan A voqeasi ko'chsa ham hisobga kirmaydi — B ning tirik voqeasiga yaqin bo'lsa ham «yaqin takror» emas (aks holda yolg'on «to'xtash»).</summary>
+    protected async Task Voided_a_event_near_a_live_b_event_is_not_a_near_duplicate()
+    {
+        var (a, b, aDesktop, bDesktop, aIds, bIds) = await TwoAsync();
+        await PostEventsAsync(bDesktop,
+            new AttendanceEventDto(Guid.NewGuid(), bIds["1"], AttendanceType.In, At(12, 8), null),
+            new AttendanceEventDto(Guid.NewGuid(), bIds["2"], AttendanceType.Out, At(12, 18), null));
+        var voidedSame = new AttendanceEventDto(Guid.NewGuid(), aIds["1"], AttendanceType.In, At(12, 8, 1), null);   // shu tur, 1 daqiqa
+        var voidedOther = new AttendanceEventDto(Guid.NewGuid(), aIds["2"], AttendanceType.In, At(12, 18, 1), null); // boshqa tur, 1 daqiqa
+        await PostEventsAsync(aDesktop, voidedSame, voidedOther);
+        await DbAsync(db => db.Events.Where(e => e.Id == voidedSame.Id || e.Id == voidedOther.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.IsVoided, true)));
+
+        var (code, dry) = await MergeAsync(a, b, "--dry-run");
+
+        code.Should().Be(AdminCli.Ok, dry);
+        dry.Should().Contain("Voqealar: ko'chadi 2, B da takror (A da qoladi) 0")
+            .And.Contain("Yaqin takror (≤2 daq): 0" + Environment.NewLine)
+            .And.Contain("Yaqin, turi boshqa (≤2 daq): 0" + Environment.NewLine);
     }
 
     /// <summary>
     /// H1(a): ko'chadigan A voqeasi B xodimining shu turdagi TIRIK voqeasiga ≤ 2 daqiqa yaqin (aniq vaqt emas) — «yaqin takror», tabel
-    /// bo'yicha soni (ismsiz); to'xtatmaydi, iz o'zgarmaydi.
+    /// bo'yicha soni (ismsiz); M4: boshqa turdagi tirik voqeaga yaqin (almashinuvchi terminal: bir tanish A da Out, B da In) — alohida
+    /// «yaqin, turi boshqa» qatori. Ikkalasi to'xtatmaydi, iz o'zgarmaydi; B ning bekor qilinganlari sanalmaydi.
     /// </summary>
     protected async Task Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping()
     {
         var (a, b, aDesktop, bDesktop, aIds, bIds) = await TwoAsync();
         var voidedNear = new AttendanceEventDto(Guid.NewGuid(), bIds["2"], AttendanceType.In, At(12, 8, 4), null);
+        var voidedNearOther = new AttendanceEventDto(Guid.NewGuid(), bIds["2"], AttendanceType.Out, At(12, 8, 4), null);
         await PostEventsAsync(bDesktop,
             new AttendanceEventDto(Guid.NewGuid(), bIds["1"], AttendanceType.In, At(12, 8), null),
             new AttendanceEventDto(Guid.NewGuid(), bIds["2"], AttendanceType.In, At(12, 8), null),
             voidedNear,
+            voidedNearOther,
             new AttendanceEventDto(Guid.NewGuid(), bIds["3"], AttendanceType.In, At(12, 8), null));
-        await DbAsync(db => db.Events.Where(e => e.Id == voidedNear.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.IsVoided, true)));
+        await DbAsync(db => db.Events.Where(e => e.Id == voidedNear.Id || e.Id == voidedNearOther.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.IsVoided, true)));
         await PostEventsAsync(aDesktop,
             new AttendanceEventDto(Guid.NewGuid(), aIds["1"], AttendanceType.In, At(12, 8, 1), null),   // 1 daqiqa — yaqin takror
             new AttendanceEventDto(Guid.NewGuid(), aIds["1"], AttendanceType.Out, At(12, 18), null),    // uzoq
-            new AttendanceEventDto(Guid.NewGuid(), aIds["2"], AttendanceType.In, At(12, 8, 3), null),   // 3 daqiqa; 08:04 dagisi bekor qilingan
-            new AttendanceEventDto(Guid.NewGuid(), aIds["3"], AttendanceType.Out, At(12, 8, 1), null)); // boshqa tur
+            new AttendanceEventDto(Guid.NewGuid(), aIds["2"], AttendanceType.In, At(12, 8, 3), null),   // 3 daqiqa; 08:04 dagi In va Out bekor qilingan
+            new AttendanceEventDto(Guid.NewGuid(), aIds["3"], AttendanceType.Out, At(12, 8, 1), null)); // boshqa tur — M4
 
         var (code, dry) = await MergeAsync(a, b, "--dry-run");
 
         code.Should().Be(AdminCli.Ok, "yaqin takror to'xtatmaydi — operator tahlil qiladi");
         ShouldHaveNoNames(dry);
         dry.Should().Contain("Voqealar: ko'chadi 4, B da takror (A da qoladi) 0").And.Contain("Yaqin takror (≤2 daq): 1 — tabel 1 (1)" + Environment.NewLine)
+            .And.Contain("Yaqin, turi boshqa (≤2 daq): 1 — tabel 3 (1)" + Environment.NewLine)
+            .And.Contain("B da bekor qilingan, A da tirik (aniq vaqt): 0" + Environment.NewLine)
             .And.Contain("Tayyor.");
-        FingerprintOf(dry).Should().MatchRegex("^4-\\d+-4$", "iz o'sha: A voqealari soni, max Seq, B voqealari soni");
-        (await MergeForRealAsync(a, b)).Should().Contain("Yaqin takror (≤2 daq): 1 — tabel 1 (1)", "haqiqiy hisobotda ham");
+        FingerprintOf(dry).Should().MatchRegex("^4-\\d+-5$", "iz o'sha: A voqealari soni, max Seq, B voqealari soni");
+        (await MergeForRealAsync(a, b)).Should().Contain("Yaqin takror (≤2 daq): 1 — tabel 1 (1)", "haqiqiy hisobotda ham")
+            .And.Contain("Yaqin, turi boshqa (≤2 daq): 1 — tabel 3 (1)");
     }
 
     private static async Task ShouldBe503Async(Task<HttpResponseMessage> request) =>
@@ -428,7 +464,8 @@ public sealed class MergeInstallationTests : MergeInstallationScenarios
     [Fact] public Task Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed_() => Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed();
     [Fact] public Task Real_merge_needs_expect_matching_fingerprint_and_maintenance_() => Real_merge_needs_expect_matching_fingerprint_and_maintenance();
     [Fact] public Task Same_employee_id_in_both_installations_gets_no_self_alias_() => Same_employee_id_in_both_installations_gets_no_self_alias();
-    [Fact] public Task Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves_() => Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves();
+    [Fact] public Task Voided_b_event_at_the_same_tick_wins_and_the_live_a_copy_stays_in_a_() => Voided_b_event_at_the_same_tick_wins_and_the_live_a_copy_stays_in_a();
+    [Fact] public Task Voided_a_event_near_a_live_b_event_is_not_a_near_duplicate_() => Voided_a_event_near_a_live_b_event_is_not_a_near_duplicate();
     [Fact] public Task Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping_() => Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping();
 }
 
@@ -460,6 +497,7 @@ public sealed class MergeInstallationPostgresTests : MergeInstallationScenarios
     [PostgresFact] public Task Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed_() => Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed();
     [PostgresFact] public Task Real_merge_needs_expect_matching_fingerprint_and_maintenance_() => Real_merge_needs_expect_matching_fingerprint_and_maintenance();
     [PostgresFact] public Task Same_employee_id_in_both_installations_gets_no_self_alias_() => Same_employee_id_in_both_installations_gets_no_self_alias();
-    [PostgresFact] public Task Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves_() => Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves();
+    [PostgresFact] public Task Voided_b_event_at_the_same_tick_wins_and_the_live_a_copy_stays_in_a_() => Voided_b_event_at_the_same_tick_wins_and_the_live_a_copy_stays_in_a();
+    [PostgresFact] public Task Voided_a_event_near_a_live_b_event_is_not_a_near_duplicate_() => Voided_a_event_near_a_live_b_event_is_not_a_near_duplicate();
     [PostgresFact] public Task Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping_() => Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping();
 }
