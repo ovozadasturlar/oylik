@@ -37,9 +37,11 @@ internal sealed class ClientTopology : IAsyncDisposable
     public FakeClock Clock => Server.Clock;
 
     /// <summary>Desktop nusxasi: o'z OYLIK_HOME papkasi, baza, sinxron.</summary>
+    /// <param name="http">Shu desktopning o'z klienti — sessiyasi o'z kaliti bilan (B4 1i: boshqa kalit bilan sessiya 401).</param>
     public sealed class DesktopNode(string name, PayrollService service, ServerSync sync, HttpClient http)
     {
         public string Name => name;
+        public HttpClient Http => http;
         public PayrollService Service => service;
         public ServerClient Client => new(service.Settings.ServerUrl!, service.Settings.ApiKey, http);
         public Guid InstallationId => service.Settings.InstallationId;
@@ -66,7 +68,7 @@ internal sealed class ClientTopology : IAsyncDisposable
         _owned.Add(service);
         var sync = new ServerSync(service);
         service.EmployeesChanged += (_, _) => sync.EmployeesDirty = true; // SyncService kabi
-        return new DesktopNode(name, service, sync, Http);
+        return new DesktopNode(name, service, sync, Server.CreateClient());
     }
 
     /// <summary>Asosiy desktop: ro'yxatdan o'tadi (o'rnatma yaratiladi).</summary>
@@ -75,8 +77,8 @@ internal sealed class ClientTopology : IAsyncDisposable
         var node = await OpenDesktopAsync(name);
         var reg = await new ServerClient(Url, null, Http).RegisterAsync("Korxona", TestServer.RegistrationKey, node.InstallationId);
         Server.Remember(reg);
-        // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan (bitta o'rnatma)
-        Http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await Server.AdminTokenAsync(reg.ApiKey));
+        // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan; B4 (1i): o'z kaliti bilan ochilgan
+        node.Http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await Server.AdminTokenAsync(reg.ApiKey));
         await node.Service.SaveServerConnectionAsync(null, Url, reg.ApiKey);
         return node;
     }
@@ -92,6 +94,8 @@ internal sealed class ClientTopology : IAsyncDisposable
         var code = await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.InstallationId);
         var join = await new ServerClient(Url, null, Http).JoinAsync(main.InstallationId, code.Code, name);
         await node.Service.SaveJoinedInstallationAsync(null, Url, join.InstallationId, join.ApiKey, join.TabelBase);
+        node.Http.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await Server.AdminTokenAsync(join.ApiKey, main.InstallationId));
         return node;
     }
 

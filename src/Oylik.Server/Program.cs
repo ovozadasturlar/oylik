@@ -61,7 +61,9 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 
 // Bog'lash kodini taxmin qilishdan himoya: IP bo'yicha daqiqasiga N urinish → 429.
 var pairPermits = builder.Configuration.GetValue("Oylik:PairPermitsPerMinute", 5);
-var loginPermits = builder.Configuration.GetValue("Oylik:LoginPermitsPerMinute", 10);
+// B4 (1i): login — IP + login juftligi bo'yicha (LoginThrottle, handler ichida); bu yerda faqat IP bo'yicha qo'pol chegara.
+var loginIpPermits = builder.Configuration.GetValue(Oylik.Server.V2.LoginThrottle.IpPermitsSetting, Oylik.Server.V2.LoginThrottle.DefaultIpPermits);
+builder.Services.AddSingleton<Oylik.Server.V2.LoginThrottle>();
 var registrationPermits = builder.Configuration.GetValue("Oylik:RegistrationPermitsPerMinute", 5);
 builder.Services.AddSingleton<RegistrationGlobalLimit>();
 builder.Services.AddRateLimiter(o =>
@@ -70,10 +72,11 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(Endpoints.PairRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = pairPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-    // Bosqich 7: v2 kirish (login/parol) — parol taxminiga qarshi, alohida hisob.
+    // Bosqich 7: v2 kirish (login/parol). B4 (1i): bu — bitta IP'dan juda ko'p turli login urinishiga qo'pol chegara (xotira);
+    // asosiy limit IP + login juftligi bo'yicha (LoginThrottle) — bir hisobga hujum boshqalarni bloklamaydi.
     o.AddPolicy(Oylik.Server.V2.AuthEndpoints.LoginRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = loginPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = loginIpPermits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // Bosqich 3: ulanish kodi ham xuddi shunday cheklanadi (alohida hisob — telefon bog'lash urinishlari bilan aralashmaydi).
     // B4 (1d): ro'yxat kaliti bilan yo'llar — IP bo'yicha (jami cheklov — RegistrationGlobalLimit).
     o.AddPolicy(Endpoints.RegistrationRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(

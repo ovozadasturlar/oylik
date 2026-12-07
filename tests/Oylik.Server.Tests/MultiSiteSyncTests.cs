@@ -52,7 +52,19 @@ public sealed class MultiSiteSyncTests : IAsyncLifetime
         return new Site(service, sync, pulled);
     }
 
-    private ServerClient Client(Site site) => new(site.Service.Settings.ServerUrl!, site.Service.Settings.ApiKey, _http);
+    private readonly Dictionary<string, HttpClient> _sessions = [];
+
+    /// <summary>
+    /// Sayt klienti: o'z kaliti + o'sha kalit bilan ochilgan admin sessiyasi (eski desktop sinxroni qurilmalar ro'yxatini ham oladi).
+    /// B4 (1i): sessiya boshqa kalit bilan ishlamaydi — har sayt o'zi kiradi.
+    /// </summary>
+    private async Task<ServerClient> ClientAsync(Site site)
+    {
+        var key = site.Service.Settings.ApiKey!;
+        if (!_sessions.TryGetValue(key, out var http))
+            _sessions[key] = http = await _server.AdminHttpAsync(key, site.Service.Settings.InstallationId);
+        return new(site.Service.Settings.ServerUrl!, key, http);
+    }
 
     /// <summary>B4 (1b): join kodi — desktop kaliti + admin sessiyasi.</summary>
     private async Task<ServerClient> AdminClientAsync(Site site) =>
@@ -64,8 +76,6 @@ public sealed class MultiSiteSyncTests : IAsyncLifetime
         var main = await OpenSiteAsync("main");
         var reg = await new ServerClient(_url, null, _http).RegisterAsync("Korxona", TestServer.RegistrationKey, main.Service.Settings.InstallationId);
         _server.Remember(reg);
-        // B4 (1b): eski desktop sinxroni qurilmalar ro'yxatini ham oladi — sinovda admin sessiyasi bilan (ikkala sayt bir o'rnatma)
-        _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", await _server.AdminTokenAsync(reg.ApiKey));
         await main.Service.SaveServerConnectionAsync(null, _url, reg.ApiKey);
 
         var second = await OpenSiteAsync("second");
@@ -75,9 +85,9 @@ public sealed class MultiSiteSyncTests : IAsyncLifetime
         return (main, second);
     }
 
-    private Task SyncAsync(Site site) => site.Sync.RunAsync(Client(site));
+    private async Task SyncAsync(Site site) => await site.Sync.RunAsync(await ClientAsync(site));
 
-    private async Task<List<EmployeeDto>> ServerEmployeesAsync(Site site) => await Client(site).GetEmployeesAsync(null);
+    private async Task<List<EmployeeDto>> ServerEmployeesAsync(Site site) => await (await ClientAsync(site)).GetEmployeesAsync(null);
 
     [Fact]
     public async Task Sites_exchange_employees_with_their_own_tabel_ranges_and_settle_without_a_loop()

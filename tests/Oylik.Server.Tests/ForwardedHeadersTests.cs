@@ -44,7 +44,7 @@ public sealed class ForwardedHeadersTests
         return (await client.SendAsync(req)).StatusCode;
     }
 
-    private const int LoginPermits = 10; // Oylik:LoginPermitsPerMinute sukuti
+    private const int LoginPermits = Oylik.Server.V2.LoginThrottle.DefaultPermits; // B4 (1i): IP + login juftligi (bu yerda login doim «admin»)
 
     [Fact]
     public async Task Forged_x_forwarded_for_does_not_bypass_the_login_limit_by_default()

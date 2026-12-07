@@ -679,11 +679,18 @@ public static class V2Errors
         ProblemCodes.NoPermission => Strings.NoPermission,
         ProblemCodes.IdConflict => Strings.IdConflict,
         ProblemCodes.Maintenance => Strings.ServerMaintenance,
+        ProblemCodes.AccountLocked => Locked(ex),
         _ when Enum.TryParse<DomainError>(ex.Detail, out var error) && Enum.IsDefined(error) => Strings.Domain(new DomainException(error, ex.Message, Args(month))),
         _ => ex.Message,
     };
 
     private static object[] Args(MonthKey? month) => month is { } m ? [m] : [];
+
+    /// <summary>B4 (1i): 429 ACCOUNT_LOCKED — Detail: necha daqiqa qoldi (server); o'qib bo'lmasa — server matni.</summary>
+    private static string Locked(ApiException ex) =>
+        int.TryParse(ex.Detail, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minutes) && minutes > 0
+            ? Strings.AccountLocked(minutes)
+            : ex.Message;
 }
 
 /// <summary>«Xodim qo'shish» menyusi elementi (flyout vizual daraxtdan tashqarida — buyruq elementning o'zida).</summary>

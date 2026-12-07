@@ -869,6 +869,31 @@ namespace Oylik.Server.Migrations
                     b.ToTable("JoinCodes");
                 });
 
+            modelBuilder.Entity("Oylik.Server.LoginLockout", b =>
+                {
+                    b.Property<Guid>("InstallationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Failures")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("LastFailureAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("LockMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<long?>("LockedUntil")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("InstallationId", "UserId");
+
+                    b.ToTable("LoginLockouts");
+                });
+
             modelBuilder.Entity("Oylik.Server.PairingCode", b =>
                 {
                     b.Property<long>("Id")

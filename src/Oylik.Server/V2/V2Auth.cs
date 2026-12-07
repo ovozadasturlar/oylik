@@ -10,10 +10,13 @@ namespace Oylik.Server.V2;
 // Har so'rov: X-Api-Key (o'rnatma kaliti — kompyuter, Desktop turi) + Authorization: Bearer <sessiya> (foydalanuvchi).
 // Rol har so'rovda serverda tekshiriladi. Telefon tokeni va agent kaliti v2 foydalanuvchi yo'llariga kirolmaydi (403).
 
-/// <summary>Parol xeshi: PBKDF2-HMAC-SHA256, tasodifiy tuz. Format: <c>pbkdf2-sha256$iter$salt$hash</c> (base64).</summary>
+/// <summary>
+/// Parol xeshi: PBKDF2-HMAC-SHA256, tasodifiy tuz. Format: <c>pbkdf2-sha256$iter$salt$hash</c> (base64). B4 (1i): 600 000 iteratsiya
+/// (OWASP 2023); eskisi (100 000) muvaffaqiyatli kirishda qayta xeshlanadi (<see cref="NeedsRehash"/>).
+/// </summary>
 public static class PasswordHasher
 {
-    public const int DefaultIterations = 100_000;
+    public const int DefaultIterations = 600_000;
     private const string Scheme = "pbkdf2-sha256";
     private const int SaltBytes = 16;
     private const int HashBytes = 32;
@@ -41,6 +44,13 @@ public static class PasswordHasher
         {
             return false;
         }
+    }
+
+    /// <summary>Saqlangan xesh joriy sozlamadan kuchsizroq (kam iteratsiya) — to'g'ri parol bilan kirilganda qayta xeshlanadi.</summary>
+    public static bool NeedsRehash(string stored)
+    {
+        var parts = stored.Split('$');
+        return parts.Length != 4 || parts[0] != Scheme || !int.TryParse(parts[1], out var iterations) || iterations < DefaultIterations;
     }
 
     /// <summary>Bir martalik parol (birinchi admin): 12 belgi, chalkash harflarsiz (0/O, 1/l/I yo'q).</summary>
@@ -102,6 +112,13 @@ public sealed class V2AuthFilter(UserRole[] roles) : IEndpointFilter
     /// <summary>LastSeenAt/uzaytirish har so'rovda emas — bir daqiqada bir marta yoziladi.</summary>
     private static readonly TimeSpan TouchEvery = TimeSpan.FromMinutes(1);
 
+    /// <summary>B4 (1i): sessiyaning mutlaq chegarasi — ishlatilib tursa ham kirishdan 7 kun o'tgach qayta kirish kerak.</summary>
+    public static readonly TimeSpan MaxSessionAge = TimeSpan.FromDays(7);
+
+    /// <summary>Yangi muddat: <see cref="ApiV2.SessionLifetime"/> (sirpanuvchi), lekin <see cref="MaxSessionAge"/> dan oshmaydi.</summary>
+    public static DateTimeOffset ExtendedExpiry(DateTimeOffset createdAt, DateTimeOffset now) =>
+        new[] { now + ApiV2.SessionLifetime, createdAt + MaxSessionAge }.Min();
+
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
@@ -126,8 +143,11 @@ public sealed class V2AuthFilter(UserRole[] roles) : IEndpointFilter
         var now = clock.GetUtcNow();
         var tokenHash = Secrets.Hash(bearer);
         var session = await db.Sessions.FirstOrDefaultAsync(s => s.TokenHash == tokenHash);
-        if (session is null || session.InstallationId != apiKey.InstallationId || session.RevokedAt is not null || session.ExpiresAt <= now)
+        if (session is null || session.InstallationId != apiKey.InstallationId || session.RevokedAt is not null || session.ExpiresAt <= now
+            || now - session.CreatedAt >= MaxSessionAge)
             return V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.SessionExpired, "Sessiya tugagan — qayta kiring.");
+        if (session.ApiKeyId != apiKey.Id) // B4 (1i): sessiya qaysi kompyuter kaliti bilan ochilgan bo'lsa, faqat o'sha bilan
+            return V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.SessionExpired, "Sessiya boshqa kompyuterda ochilgan — qayta kiring.");
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.UserId && u.InstallationId == session.InstallationId);
         if (user is not { IsActive: true })
             return V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.SessionExpired, "Hisob o'chirilgan.");
@@ -137,7 +157,7 @@ public sealed class V2AuthFilter(UserRole[] roles) : IEndpointFilter
         if (session.LastSeenAt is null || now - session.LastSeenAt >= TouchEvery)
         {
             session.LastSeenAt = now;
-            session.ExpiresAt = now + ApiV2.SessionLifetime; // ishlatilganda uzayadi
+            session.ExpiresAt = ExtendedExpiry(session.CreatedAt, now); // ishlatilganda uzayadi, lekin mutlaq chegaradan oshmaydi
             await db.SaveChangesAsync();
         }
         await ApiKeyAuth.TouchAsync(db, apiKey, now);

@@ -68,7 +68,7 @@ public sealed class OylikApiTests : IAsyncLifetime
             .Should().ThrowAsync<InvalidCredentialsException>();
         await api.LoginAsync("admin", _password);
 
-        var user = await api.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+        var user = await api.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234-5678"));
         var renamed = await api.PatchAsync<UserDto>(ApiV2.Routes.User(user.Id), new UpdateUserRequest(Name: "Санжар", RowVersion: user.RowVersion));
 
         var conflict = await FluentActions.Awaiting(() =>
@@ -78,7 +78,7 @@ public sealed class OylikApiTests : IAsyncLifetime
         conflict.Which.CurrentAs<UserDto>()!.RowVersion.Should().Be(renamed.RowVersion);
 
         var rahbar = Api();
-        await rahbar.LoginAsync("rahbar", "1234");
+        await rahbar.LoginAsync("rahbar", "1234-5678");
         await FluentActions.Awaiting(() => rahbar.PostAsync<PeriodDto>(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10)))
             .Should().ThrowAsync<NoPermissionException>();
 

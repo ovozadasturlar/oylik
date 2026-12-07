@@ -38,6 +38,11 @@ public sealed partial class V2NewUserViewModel(IOylikApi api) : DialogViewModel
             Error = Strings.V2LoginEmpty;
             return;
         }
+        if (Password.Length < ApiV2.MinPasswordLength)
+        {
+            Error = Strings.PasswordTooShort; // B4 (1i): server ham tekshiradi
+            return;
+        }
         try
         {
             Created = await api.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest(Login.Trim(), Name.Trim(), Role.Role, Password));

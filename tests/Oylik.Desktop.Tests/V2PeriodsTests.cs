@@ -39,8 +39,8 @@ public sealed class V2PeriodsTests : IAsyncLifetime
             new ImportRowDto("Санжар", 5_200_000, 200_000, 2),
         ]));
         _october = (await _other.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Single().Id;
-        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "1234"));
-        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "1234-5678"));
+        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234-5678"));
     }
 
     public async Task DisposeAsync()
@@ -63,7 +63,7 @@ public sealed class V2PeriodsTests : IAsyncLifetime
 
     private async Task<(PeriodsPageViewModel Vm, List<Guid> Opened, List<V2Page> Navigated)> PageAsync(string login = "admin", UserRole role = UserRole.Admin)
     {
-        var api = await ApiAsync(login, login == "admin" ? _password : "1234", "pc-" + login);
+        var api = await ApiAsync(login, login == "admin" ? _password : "1234-5678", "pc-" + login);
         var opened = new List<Guid>();
         var navigated = new List<V2Page>();
         var vm = new PeriodsPageViewModel(api, role, () => _dialogs, opened.Add, navigated.Add, Uz);

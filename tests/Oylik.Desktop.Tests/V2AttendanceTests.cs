@@ -89,11 +89,11 @@ public sealed class V2AttendanceTests : IAsyncLifetime
     }
 
     private async Task UserAsync(string login, UserRole role) =>
-        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest(login, login, role, "1234"));
+        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest(login, login, role, "1234-5678"));
 
     private async Task<AttendancePageViewModel> PageAsync(string login = "admin", UserRole role = UserRole.Admin)
     {
-        var api = await ApiAsync(login, login == "admin" ? _password : "1234", "pc-" + login);
+        var api = await ApiAsync(login, login == "admin" ? _password : "1234-5678", "pc-" + login);
         var vm = new AttendancePageViewModel(api, role, () => _dialogs, () => new DateOnly(2026, 1, 1), Uz);
         await vm.LoadAsync();
         return vm;
@@ -406,7 +406,7 @@ public sealed class V2AttendanceTests : IAsyncLifetime
     public async Task Qorovul_today_page_reads_only_today()
     {
         await UserAsync("qorovul", UserRole.Qorovul);
-        var api = await ApiAsync("qorovul", "1234", "post");
+        var api = await ApiAsync("qorovul", "1234-5678", "post");
         var today = new TodayPanelViewModel(api, Uz);
         await today.LoadAsync();
         today.Error.Should().BeNull();

@@ -266,6 +266,23 @@ public sealed class EmployeeAlias
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+/// <summary>
+/// B4 (1i): hisob qulfi — ketma-ket noto'g'ri parollar, eksponensial (1 → 2 → 4 → 8 → 15 daqiqa). <see cref="UserAccount"/> dan alohida: PostgreSQL'da hisob qatorining versiyasi
+/// (<c>xmin</c>) har yozuvda o'zgaradi — noto'g'ri urinish Admin'ning hisob tahririni 409 ga aylantirmasin. To'g'ri kirish, parol
+/// almashishi yoki <c>admin reset-password</c> qatorni o'chiradi.
+/// </summary>
+public sealed class LoginLockout
+{
+    public Guid InstallationId { get; set; }
+    public Guid UserId { get; set; }
+    /// <summary>Oxirgi muvaffaqiyatli kirishdan beri ketma-ket xato (birinchi qulfgacha).</summary>
+    public int Failures { get; set; }
+    public DateTimeOffset? LockedUntil { get; set; }
+    /// <summary>Oxirgi qulf muddati, daqiqa (0 — muvaffaqiyatli kirishdan beri qulf bo'lmagan). Qulf tugagach yangi xato — ikki barobar.</summary>
+    public int LockMinutes { get; set; }
+    public DateTimeOffset LastFailureAt { get; set; }
+}
+
 /// <summary>Seq hisoblagichi (bitta qator).</summary>
 public sealed class SeqCounter
 {
@@ -308,6 +325,7 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
     public DbSet<TerminalTap> TerminalTaps => Set<TerminalTap>();
     public DbSet<ServerIdentity> ServerIdentities => Set<ServerIdentity>();
     public DbSet<EmployeeAlias> EmployeeAliases => Set<EmployeeAlias>();
+    public DbSet<LoginLockout> LoginLockouts => Set<LoginLockout>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
     {
@@ -437,6 +455,8 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
             e.HasKey(x => new { x.InstallationId, x.AliasId });
             e.HasIndex(x => new { x.InstallationId, x.CreatedAt });
         });
+
+        b.Entity<LoginLockout>(e => e.HasKey(x => new { x.InstallationId, x.UserId }));
 
         ConfigurePayroll(b);
     }

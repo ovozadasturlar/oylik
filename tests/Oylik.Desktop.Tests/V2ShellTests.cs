@@ -82,6 +82,30 @@ public sealed class V2ShellTests : IAsyncLifetime
         return admin;
     }
 
+    /// <summary>B4 (1i): 5 ta noto'g'ri parol — hisob qulfi; kirish oynasi necha daqiqa qolganini tilda ko'rsatadi.</summary>
+    [AvaloniaFact]
+    public async Task Locked_account_shows_minutes_left_on_the_login_screen()
+    {
+        var shell = Shell();
+        await shell.StartAsync();
+        for (var i = 0; i < 4; i++)
+        {
+            await SignInAsync(shell, "admin", "noto'g'ri-parol");
+            shell.LoginError.Should().Be(Strings.V2LoginWrong);
+        }
+        await SignInAsync(shell, "admin", "noto'g'ri-parol");
+        shell.LoginError.Should().Be(Strings.AccountLocked(1));
+        shell.Password.Should().BeEmpty();
+
+        await SignInAsync(shell, "admin", _password);
+        shell.LoginError.Should().Be(Strings.AccountLocked(1), "to'g'ri parol ham — qulf tugaguncha");
+        shell.Overlay.Should().Be(ShellOverlay.Login);
+
+        _server.Clock.Advance(TimeSpan.FromMinutes(1));
+        await SignInAsync(shell, "admin", _password);
+        shell.Overlay.Should().NotBe(ShellOverlay.Login);
+    }
+
     [AvaloniaFact]
     public async Task Login_shows_menu_by_role_and_guard_sees_only_today()
     {
@@ -104,19 +128,19 @@ public sealed class V2ShellTests : IAsyncLifetime
         shell.RoleText.Should().Be(Strings.RoleNameV2(UserRole.Admin));
 
         var admin = await AdminAsync();
-        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("qorovul", "Нодир", UserRole.Qorovul, "4321"));
-        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("qorovul", "Нодир", UserRole.Qorovul, "4321-8765"));
+        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234-5678"));
 
         var guard = Shell();
         await guard.StartAsync();
-        await SignInAsync(guard, "qorovul", "4321");
+        await SignInAsync(guard, "qorovul", "4321-8765");
         guard.Nav.Select(n => n.Page).Should().Equal(V2Page.Today);
         guard.Navigate(V2Page.Payroll);
         guard.CurrentPageKind.Should().Be(V2Page.Today, "rol ruxsat bermagan bo'limga o'tilmaydi");
 
         var boss = Shell();
         await boss.StartAsync();
-        await SignInAsync(boss, "rahbar", "1234");
+        await SignInAsync(boss, "rahbar", "1234-5678");
         boss.Nav.Select(n => n.Page).Should().NotContain([V2Page.Settings, V2Page.Today]);
 
         await boss.SignOutAsync();
@@ -181,10 +205,10 @@ public sealed class V2ShellTests : IAsyncLifetime
         shell.CurrentPage.Should().BeSameAs(page, "o'sha foydalanuvchi — ish maydoni saqlanadi");
 
         // boshqa foydalanuvchi kirsa — ish maydoni yangidan (oldingi kiritilganlar unga ko'rinmaydi)
-        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "5555"));
+        await admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "5555-5555"));
         await admin.DeleteAsync(ApiV2.Routes.Session((await admin.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions)).Single(s => s.DeviceName == "PC-1").Id));
         await FluentActions.Awaiting(() => shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<SessionExpiredException>();
-        await SignInAsync(shell, "buxgalter", "5555");
+        await SignInAsync(shell, "buxgalter", "5555-5555");
         shell.CurrentPage.Should().NotBeSameAs(page);
         shell.CurrentPageKind.Should().Be(V2Page.Payroll);
     }
@@ -274,6 +298,38 @@ public sealed class V2ShellTests : IAsyncLifetime
         api.Raise(Oylik.Client.Connection.RealtimeState.Connected);
         await shell.Refreshing;
         api.Gets.Should().Be(gets, "uzilishsiz Connected — qayta o'qilmaydi");
+    }
+
+    /// <summary>
+    /// B4 (1i): yangilanishdan oldin ochilgan sessiya (kalitga bog'lanmagan, ApiKeyId null) yangi qoidada — 401 SESSION_EXPIRED (500 emas):
+    /// desktop odatdagi «sessiya tugadi» oynasini ko'rsatadi, qayta kirish o'z kaliti bilan bog'langan sessiya ochadi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Session_opened_before_the_update_without_a_key_asks_to_sign_in_again()
+    {
+        var shell = Shell(device: "PC-1");
+        await shell.StartAsync();
+        await SignInAsync(shell, "admin", _password);
+        shell.Navigate(V2Page.Periods);
+        var page = shell.CurrentPage;
+
+        using (var scope = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.CreateScope(_server.Services))
+        {
+            var db = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Server.ServerDb>(scope.ServiceProvider);
+            var session = db.Sessions.Single(s => s.DeviceName == "PC-1");
+            session.ApiKeyId.Should().NotBeNull();
+            session.ApiKeyId = null; // eski server yozgan sessiya
+            await db.SaveChangesAsync();
+        }
+
+        await FluentActions.Awaiting(() => shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<SessionExpiredException>();
+        shell.Overlay.Should().Be(ShellOverlay.Login);
+        shell.LoginError.Should().Be(Strings.V2SessionExpired);
+
+        await SignInAsync(shell, "admin", _password);
+        shell.Overlay.Should().Be(ShellOverlay.None);
+        shell.CurrentPage.Should().BeSameAs(page);
+        (await shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().NotBeNull("yangi sessiya kalitga bog'langan");
     }
 
     [AvaloniaTheory]

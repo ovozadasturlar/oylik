@@ -34,7 +34,7 @@ public sealed class V2ImportTests : IAsyncLifetime
     {
         (_, _, _apiKey, _password) = await _server.RegisterV2Async();
         _admin = await ApiAsync("admin", _password, "admin-pc");
-        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234-5678"));
     }
 
     public async Task DisposeAsync()
@@ -266,7 +266,7 @@ public sealed class V2ImportTests : IAsyncLifetime
         await vm.ImportAsync();
         vm.Result.Should().BeNull();
 
-        var rahbar = await ApiAsync("rahbar", "1234", "rahbar-pc");
+        var rahbar = await ApiAsync("rahbar", "1234-5678", "rahbar-pc");
         var page = new PayrollPageViewModel(rahbar, UserRole.Rahbar, () => _dialogs);
         await page.LoadAsync();
         page.CanEdit.Should().BeFalse();

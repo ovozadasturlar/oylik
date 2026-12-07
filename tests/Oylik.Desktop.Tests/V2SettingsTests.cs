@@ -39,8 +39,8 @@ public sealed class V2SettingsTests : IAsyncLifetime
     {
         (_, _installation, _apiKey, _password) = await _server.RegisterV2Async();
         _other = await ApiAsync("admin", _password, "other-pc");
-        _bux = await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "1234"));
-        await ApiAsync("buxgalter", "1234", "bux-pc");
+        _bux = await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "1234-5678"));
+        await ApiAsync("buxgalter", "1234-5678", "bux-pc");
     }
 
     public async Task DisposeAsync()
@@ -403,10 +403,10 @@ public sealed class V2SettingsTests : IAsyncLifetime
             e.Login = "qorovul";
             e.Name = "Нодир";
             e.Role = e.Roles.Single(r => r.Role == UserRole.Qorovul);
-            e.Password = "12";
+            e.Password = "1234567";
             await e.SaveAsync();
-            e.Error.Should().NotBeNull("parol qisqa");
-            e.Password = "5678";
+            e.Error.Should().Be(Strings.PasswordTooShort, "B4 (1i): kamida 8 belgi — serverga bormasdan");
+            e.Password = "5678-1234";
             await e.SaveAsync();
             e.Error.Should().BeNull();
         };
@@ -431,16 +431,70 @@ public sealed class V2SettingsTests : IAsyncLifetime
         await bux.CloseSessionsCommand.ExecuteAsync(null);
         vm.Users.Single(u => u.Dto.Id == _bux.Id).Sessions.Should().Be(0);
 
-        // Parol
-        _dialogs.Prompts.Enqueue("9999");
+        // Parol (boshqa hisob — joriy parolsiz)
+        vm.PasswordEditor = async p =>
+        {
+            p.IsSelf.Should().BeFalse();
+            p.Hint.Should().Be(Strings.PasswordPrompt("buxgalter"));
+            p.NewPassword = p.RepeatPassword = "9999-9999";
+            await p.SaveAsync();
+            p.Error.Should().BeNull();
+        };
         await vm.Users.Single(u => u.Dto.Id == _bux.Id).SetPasswordCommand.ExecuteAsync(null);
         vm.Info.Should().Be(Strings.PasswordChanged("buxgalter"));
-        await FluentActions.Awaiting(() => ApiAsync("buxgalter", "9999", "bux2")).Should().NotThrowAsync();
+        await FluentActions.Awaiting(() => ApiAsync("buxgalter", "9999-9999", "bux2")).Should().NotThrowAsync();
 
         // Faollik: nofaol — sessiyalar yopiladi
         vm.Users.Single(u => u.Dto.Id == _bux.Id).IsActive = false;
         await WaitAsync(() => vm.Users.Single(u => u.Dto.Id == _bux.Id).Dto.IsActive == false);
         vm.Users.Single(u => u.Dto.Id == _bux.Id).Sessions.Should().Be(0);
+    }
+
+    /// <summary>B4 (1i): o'z paroli — joriy parol majburiy (Admin ham), kamida 8 belgi, takrori mos; bekor qilinsa hech narsa o'zgarmaydi.</summary>
+    [AvaloniaFact]
+    public async Task Own_password_change_asks_for_the_current_password_length_and_repeat()
+    {
+        var vm = await PageAsync();
+        var self = vm.Users.Single(u => u.IsSelf);
+
+        var info = vm.Info;
+        vm.PasswordEditor = _ => Task.CompletedTask; // oyna yopildi
+        await self.SetPasswordCommand.ExecuteAsync(null);
+        vm.Info.Should().Be(info, "bekor qilindi — xabar yo'q");
+
+        vm.PasswordEditor = async p =>
+        {
+            p.IsSelf.Should().BeTrue();
+            p.Hint.Should().Be(Strings.OwnPasswordPrompt);
+            p.NewPassword = p.RepeatPassword = "yangi-parol-1";
+            await p.SaveAsync();
+            p.Error.Should().Be(Strings.CurrentPasswordRequired);
+
+            p.CurrentPassword = "xato-parol";
+            await p.SaveAsync();
+            p.Error.Should().Be(Strings.CurrentPasswordWrong, "server: joriy parol noto'g'ri");
+            p.CurrentPassword.Should().BeEmpty();
+
+            p.CurrentPassword = _password;
+            p.NewPassword = p.RepeatPassword = "1234567";
+            await p.SaveAsync();
+            p.Error.Should().Be(Strings.PasswordTooShort);
+
+            p.NewPassword = "yangi-parol-1";
+            p.RepeatPassword = "yangi-parol-2";
+            await p.SaveAsync();
+            p.Error.Should().Be(Strings.PasswordsDiffer);
+            p.Changed.Should().BeFalse();
+
+            p.RepeatPassword = "yangi-parol-1";
+            await p.SaveAsync();
+            p.Error.Should().BeNull();
+            p.Changed.Should().BeTrue();
+        };
+        await self.SetPasswordCommand.ExecuteAsync(null);
+        vm.Info.Should().Be(Strings.PasswordChanged("admin"));
+        await FluentActions.Awaiting(() => ApiAsync("admin", "yangi-parol-1", "pc-2")).Should().NotThrowAsync();
+        vm.Error.Should().BeNull("joriy sessiya ochiq qoladi");
     }
 
     [AvaloniaFact]

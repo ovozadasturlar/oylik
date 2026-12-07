@@ -43,7 +43,7 @@ public sealed class V2ExportTests : IAsyncLifetime
         await _admin.PutAsync<EmployeeV2Dto>(ApiV2.Routes.EmployeeSchedule(sardor.Id), new AssignScheduleRequest(daytime.Id, new DateOnly(2026, 10, 1)));
         await _admin.PostAsync<EventV2Dto>(ApiV2.Routes.AttendanceEvents, new CreateManualEventRequest(sardor.Id, AttendanceType.In, new DateTimeOffset(2026, 10, 5, 8, 0, 0, Uz), "qo'lda"));
         await _admin.PostAsync<EventV2Dto>(ApiV2.Routes.AttendanceEvents, new CreateManualEventRequest(sardor.Id, AttendanceType.Out, new DateTimeOffset(2026, 10, 5, 17, 0, 0, Uz), "qo'lda"));
-        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234-5678"));
     }
 
     public async Task DisposeAsync()
@@ -130,7 +130,7 @@ public sealed class V2ExportTests : IAsyncLifetime
     [AvaloniaFact]
     public async Task Rahbar_exports_cancel_writes_nothing_and_locked_file_shows_error()
     {
-        var rahbar = await ApiAsync("rahbar", "1234", "rahbar-pc");
+        var rahbar = await ApiAsync("rahbar", "1234-5678", "rahbar-pc");
         var page = await PageAsync(rahbar, UserRole.Rahbar);
 
         _dialogs.SaveExcel = null;

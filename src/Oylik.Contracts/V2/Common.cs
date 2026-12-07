@@ -16,7 +16,8 @@ public static class ApiV2
     public const int MaxPageSize = 500;
     public const int MaxTerminals = 10;
     public const int MaxTerminalNameLength = 40;
-    public const int MinPasswordLength = 4;
+    /// <summary>B4 (1i): yangi yoki o'zgartirilgan parol uchun; mavjud qisqa parol bilan kirish ishlayveradi.</summary>
+    public const int MinPasswordLength = 8;
 
     /// <summary>Pul maydonlari (oklad, stavka, avans, soatlik stavka) yuqori chegarasi — 10 mlrd so'm; oshsa 400 VALIDATION (commit'dan oldin).</summary>
     public const long MaxMoney = 10_000_000_000;

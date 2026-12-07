@@ -1106,6 +1106,25 @@ public static partial class Strings
         $"«{login}» uchun yangi parol yoki PIN (kamida {Contracts.V2.ApiV2.MinPasswordLength} belgi). Uning barcha sessiyalari yopiladi.",
         $"Новый пароль или PIN для «{login}» (не короче {Contracts.V2.ApiV2.MinPasswordLength} символов). Все её сеансы будут закрыты.");
     public static string PasswordChanged(string login) => F($"«{login}» paroli o'zgartirildi.", $"Пароль «{login}» изменён.");
+
+    // ---------- B4 (1i): parol oynasi va hisob qulfi ----------
+    public static string PasswordDialogTitle => L("Parolni o'zgartirish", "Смена пароля");
+    public static string OwnPasswordPrompt => F(
+        $"Joriy parolingizni va yangisini kiriting (kamida {Contracts.V2.ApiV2.MinPasswordLength} belgi). Boshqa kompyuterlardagi sessiyalaringiz yopiladi.",
+        $"Введите текущий пароль и новый (не короче {Contracts.V2.ApiV2.MinPasswordLength} символов). Ваши сеансы на других компьютерах будут закрыты.");
+    public static string CurrentPasswordLabel => L("Joriy parol", "Текущий пароль");
+    public static string NewPasswordLabel => L("Yangi parol yoki PIN", "Новый пароль или PIN");
+    public static string RepeatPasswordLabel => L("Yangi parolni takrorlang", "Повторите новый пароль");
+    public static string PasswordTooShort => F(
+        $"Parol kamida {Contracts.V2.ApiV2.MinPasswordLength} belgi bo'lsin.",
+        $"Пароль должен быть не короче {Contracts.V2.ApiV2.MinPasswordLength} символов.");
+    public static string PasswordsDiffer => L("Yangi parol va takrori bir xil emas.", "Новый пароль и повтор не совпадают.");
+    public static string CurrentPasswordRequired => L("Joriy parolni kiriting.", "Введите текущий пароль.");
+    public static string CurrentPasswordWrong => L("Joriy parol noto'g'ri.", "Неверный текущий пароль.");
+    public static string AccountLocked(int minutes) => F(
+        $"Ko'p marta noto'g'ri parol kiritildi — hisob vaqtincha qulflangan. {minutes} daqiqadan keyin qayta urinib ko'ring.",
+        $"Слишком много неверных попыток — учётная запись временно заблокирована. Повторите через {minutes} мин.");
+    // ---------- /B4 (1i) ----------
     public static string ConfirmCloseSessions(string login, int count) => F(
         $"«{login}» ning {count} ta sessiyasi yopilsinmi? Qayta kirish kerak bo'ladi.",
         $"Закрыть сеансы «{login}» ({count})? Потребуется войти заново.");

@@ -46,7 +46,7 @@ public sealed class V2PayslipTests : IAsyncLifetime
         await EventAsync(AttendanceType.In, 5, 8, 20); // 20 daq kech
         await EventAsync(AttendanceType.Out, 5, 17, 0);
         await _admin.PutAsync<object>(ApiV2.Routes.EmployeeDay(_sardor, new DateOnly(2026, 10, 6)), new DayOverrideRequest(DayOverrideKind.Excused, Paid: false, Note: "o'z hisobidan"));
-        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234-5678"));
     }
 
     public async Task DisposeAsync()
@@ -123,7 +123,7 @@ public sealed class V2PayslipTests : IAsyncLifetime
     [AvaloniaFact]
     public async Task Sheet_follows_branch_filter_and_rahbar_can_open_it()
     {
-        var rahbar = await ApiAsync("rahbar", "1234", "rahbar-pc");
+        var rahbar = await ApiAsync("rahbar", "1234-5678", "rahbar-pc");
         var page = await PageAsync(rahbar, UserRole.Rahbar);
         await page.ShowSheetCommand.ExecuteAsync(null);
         var all = _shown.Single();

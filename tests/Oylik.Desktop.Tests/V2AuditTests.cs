@@ -34,8 +34,8 @@ public sealed class V2AuditTests : IAsyncLifetime
     {
         (_, _, _apiKey, _password) = await _server.RegisterV2Async();
         _admin = await ApiAsync("admin", _password, "admin-pc");
-        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "5555"));
-        _bux = await ApiAsync("buxgalter", "5555", "kassa-pc");
+        await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "5555-5555"));
+        _bux = await ApiAsync("buxgalter", "5555-5555", "kassa-pc");
         await _bux.PostAsync<ImportResponse>(ApiV2.Routes.Import, new ImportRequest(2026, 10,
         [
             new ImportRowDto("Олим ака", 6_000_000, 200_000, 10),
@@ -49,7 +49,7 @@ public sealed class V2AuditTests : IAsyncLifetime
         // 14-oktabr: avans (keyingi kun — sana filtri uchun)
         _server.Clock.Now = new DateTimeOffset(2026, 10, 14, 10, 0, 0, Uz);
         await _admin.LoginAsync("admin", _password); // sessiya 12 soat
-        await _bux.LoginAsync("buxgalter", "5555");
+        await _bux.LoginAsync("buxgalter", "5555-5555");
         await _bux.PostAsync<AdvanceDto>(ApiV2.Routes.PeriodAdvances(_october), new CreateAdvanceRequest(_sanjar, new DateOnly(2026, 10, 14), 300_000, "kassa"));
     }
 

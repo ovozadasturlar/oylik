@@ -316,7 +316,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         catch (ApiException ex)
         {
             Password = "";
-            LoginError = ex.Message;
+            LoginError = V2Errors.Text(ex); // B4 (1i): ACCOUNT_LOCKED — «N daqiqadan keyin»
         }
         finally
         {

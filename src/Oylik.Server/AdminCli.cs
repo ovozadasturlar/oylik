@@ -139,6 +139,7 @@ public static class AdminCli
             Comment = "server operatori (CLI)",
         });
         await db.SaveChangesAsync();
+        await AuthEndpoints.ClearLockoutAsync(db, installation.Id, user.Id); // B4 (1i): qulflangan admin ham darhol kira oladi
         output.WriteLine(created ? "Admin hisobi yaratildi." : "Admin paroli tiklandi, uning sessiyalari yopildi.");
         output.WriteLine($"Login: {user.Login}");
         output.WriteLine($"Parol: {password}");

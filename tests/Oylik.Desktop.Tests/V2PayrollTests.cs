@@ -125,7 +125,7 @@ public sealed class V2PayrollTests : IAsyncLifetime
             new ImportRowDto("Сардор", 4_000_000, 153_846, 0),
         ]));
         _periodId = (await _other.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Single().Id;
-        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234"));
+        await _other.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("rahbar", "Олим ака", UserRole.Rahbar, "1234-5678"));
     }
 
     public async Task DisposeAsync()
@@ -147,7 +147,7 @@ public sealed class V2PayrollTests : IAsyncLifetime
 
     private async Task<PayrollPageViewModel> PageAsync(string login = "admin", UserRole role = UserRole.Admin)
     {
-        var api = await ApiAsync(login, login == "admin" ? _password : "1234", "pc-" + login);
+        var api = await ApiAsync(login, login == "admin" ? _password : "1234-5678", "pc-" + login);
         var vm = new PayrollPageViewModel(api, role, () => _dialogs, today: () => new DateOnly(2026, 10, 12));
         await vm.LoadAsync();
         return vm;

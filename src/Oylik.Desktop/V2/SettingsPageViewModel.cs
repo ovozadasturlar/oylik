@@ -532,15 +532,21 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             row.Update(fresh.Dto, fresh.Sessions);
     }
 
+    /// <summary>Testlar uchun: parol oynasi o'rniga (<see cref="NewUserEditor"/> kabi).</summary>
+    public Func<V2PasswordViewModel, Task>? PasswordEditor { get; set; }
+
+    /// <summary>B4 (1i): parol oynasi — o'z hisobi joriy parol bilan, boshqa hisob (Admin) — joriy parolsiz; yangi parol takrori bilan.</summary>
     internal async Task SetPasswordAsync(UserRowV2 row)
     {
-        if (_dialogs() is not { } dialogs || await dialogs.PromptAsync(Strings.SetPasswordAction, Strings.PasswordPrompt(row.Dto.Login)) is not { } password
-            || password.Length == 0)
+        var vm = new V2PasswordViewModel(_api, row.Dto, row.IsSelf);
+        if (PasswordEditor is not null)
+            await PasswordEditor(vm);
+        else if (_dialogs() is { } dialogs)
+            await dialogs.ShowDialogAsync(new V2PasswordWindow { DataContext = vm });
+        if (!vm.Changed)
             return;
-        var ok = await RunAsync(() => _api.PostAsync(ApiV2.Routes.UserPassword(row.Dto.Id), new SetPasswordRequest(password)));
-        if (ok)
-            Info = Strings.PasswordChanged(row.Dto.Login);
-        await KeepErrorAsync(ok, ReloadUsersAsync);
+        Info = Strings.PasswordChanged(row.Dto.Login);
+        await KeepErrorAsync(true, ReloadUsersAsync);
     }
 
     internal async Task CloseSessionsAsync(UserRowV2 row)
