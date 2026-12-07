@@ -28,6 +28,7 @@ public static class AdminCli
           maintenance [on|off]                              texnik xizmat rejimi (argumentsiz — holat)
           merge-installation --from <A> --to <B> [--events-since yyyy-MM-dd] [--dry-run] [--expect <iz>] [--allow-name-mismatch <tabel,…>]
                                                             ikkinchi o'rnatmani haqiqiysiga qo'shish (avval --dry-run)
+          period-diff --installation <id> --year <yyyy> --month <m> --against <eksport.json>   fayl ↔ server oy qatorlari (ismsiz; kod 3 — to'xtash)
         """;
 
     /// <param name="zone">Mahalliy vaqt zonasi (<c>Oylik:TimeZone</c>) — hisobotdagi kunlar va <c>--events-since</c> uchun; null — +05:00.</param>
@@ -43,6 +44,7 @@ public static class AdminCli
                 "join-code" => await JoinCodeAsync(Options(args), db, clock, output),
                 "maintenance" => await MaintenanceAsync(args, db, clock, output),
                 "merge-installation" => await MergeAsync(args, db, clock, output, zone ?? PayrollWorkspace.ResolveZone(null)),
+                "period-diff" => await PeriodDiff.RunAsync(args, db, clock, zone ?? PayrollWorkspace.ResolveZone(null), output),
                 _ => Fail(output, Help, Usage),
             };
         }
