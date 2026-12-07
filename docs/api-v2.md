@@ -133,8 +133,11 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
 - **Kun istisnosi:** `DayOverrideRequest.BreakMinutes` — null = shablon tanaffusi (H13.3), 0 = tanaffussiz.
 - **Xodim ortiqcha ish siyosati (H13.7):** `EmployeeV2Dto.Overtime`, `UpdateEmployeeRequest.Overtime` / `ClearOvertime`.
 - **Vaqt zonasi:** `LoginResponse.TimeZoneId` (IANA) — desktop hamma sana/vaqtni shu zonada ko'rsatadi va kiritadi.
-- **Jadvalli jami eskirmaydi:** voqea qabul qilinganda (telefon, terminal, qo'lda, void) server ochiq oy jadvalli qatorlarini qayta hisoblaydi
-  va `Payroll` nudge yuboradi; o'qish yo'llari (`GET period`, `/periods`, `sheet`, `export`) eskirgan jami qaytarmaydi.
+- **Jadvalli jami eskirmaydi:** voqea qabul qilinganda (telefon, terminal, void) server faqat voqeasi kelgan xodimlarning ochiq oydagi
+  jadvalli qatorlarini qayta hisoblaydi va o'sha oyga `Payroll` nudge yuboradi; kunbay xodim — faqat nudge (davomat ustunlari, A9);
+  ochiq oyda qatori yo'q — nudge yo'q. Qo'lda kiritish (desktop) — to'liq qayta hisob, avvalgidek. Qabul qilingandan keyingi qayta
+  hisob xatosi logga yoziladi, javob 200 (voqea saqlangan). O'qish yo'llari (`GET period`, `/periods`, `sheet`, `export`) eskirgan
+  jami qaytarmaydi.
 - **Mashina kalitlari:** `GET /api/v2/admin/keys` → `ApiKeyDto[]`, `POST /api/v2/admin/keys/{id}/revoke` (Admin; joriy kalit — 409).
 - **Join turi** kodni yaratuvchi belgilaydi: `CreateJoinCodeRequest(kind)`; JOIN'dagi `kind` farq qilsa 400.
 - **Desktop kaliti yolg'iz yozmaydi:** `LegacyDesktopSync` sukut `false`. Desktop kaliti bilan chaqiriladigan pairing-codes, join-codes,

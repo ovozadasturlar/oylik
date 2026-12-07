@@ -225,6 +225,7 @@ public static class TerminalV2Endpoints
         }
 
         var accepted = new List<long>();
+        var acceptedEmployees = new HashSet<Guid>(); // N3: qayta hisob shu xodimlar bo'yicha
         var duplicate = new List<long>();
         var unknown = new List<long>();
         var skipped = new List<long>();
@@ -321,6 +322,7 @@ public static class TerminalV2Endpoints
                 row.Result = TapResult.Accepted;
                 row.EventId = ev.Id;
                 accepted.Add(tap.SerialNo);
+                acceptedEmployees.Add(employee.Id);
             }
             await db.SaveChangesAsync();
         }
@@ -332,7 +334,7 @@ public static class TerminalV2Endpoints
         if (accepted.Count > 0)
         {
             sync.Nudge(caller.InstallationId, SyncTopic.Events, lastSeq);
-            await PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId); // B4 (2a): qatorlar + Nudge(Payroll)
+            await PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId, acceptedEmployees); // B4 (2a), N3: qatorlar + Nudge(Payroll)
         }
         return Results.Ok(new PostTapsResponse(accepted, duplicate, unknown, skipped));
     }

@@ -545,6 +545,7 @@ public static class Endpoints
         }
 
         PostEventsResponse response;
+        var touched = new List<Guid>(); // N3: qayta hisob shu xodimlar bo'yicha
         await gate.Lock.WaitAsync();
         try
         {
@@ -591,6 +592,7 @@ public static class Endpoints
                 sync.Nudge(caller.InstallationId, SyncTopic.Devices); // desktop voqeadan oldin qurilma nomini oladi
             if (accepted.Count > 0)
                 sync.Nudge(caller.InstallationId, SyncTopic.Events, lastSeq);
+            touched.AddRange(added.Select(e => e.EmployeeId));
             response = new PostEventsResponse(accepted, duplicate);
         }
         finally
@@ -598,7 +600,7 @@ public static class Endpoints
             gate.Lock.Release();
         }
         if (response.Accepted.Count > 0)
-            await V2.PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId); // B4 (2a)
+            await V2.PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId, touched); // B4 (2a), N3
         return Results.Ok(response);
     }
 
@@ -643,7 +645,7 @@ public static class Endpoints
         }
         var dto = e.ToDto();
         if (voided)
-            await V2.PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId); // B4 (2a)
+            await V2.PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId, [e.EmployeeId]); // B4 (2a), N3
         return Results.Ok(dto);
     }
 

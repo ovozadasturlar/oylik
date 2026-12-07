@@ -75,6 +75,8 @@ public sealed class PayrollWorkspace
     private List<Domain.ExcusedDay> _excused = [];
     private readonly List<Domain.AttendanceEvent> _events = [];
     private List<(DateTimeOffset From, DateTimeOffset To)> _eventWindows = []; // yuklangan oraliqlar (birlashtirilgan, UTC)
+    private List<Guid>? _eventEmployees; // N3: tor yuklash — faqat shu xodimlar voqealari (null — hammasi)
+    private bool _partial; // N3: LoadForIngestAsync — faqat qayta hisob + SaveChanges uchun (SaveAsync emas)
     private IReadOnlyDictionary<Guid, Domain.EmployeeAttendance>? _analysis;
 
     public DateTimeOffset Now => clock.GetUtcNow();
@@ -103,6 +105,9 @@ public sealed class PayrollWorkspace
     public async Task LoadAsync(Guid installationId)
     {
         InstallationId = installationId;
+        if (_partial)
+            ResetEvents(); // tor yuklashdan keyin — voqealar faqat bir necha xodimniki edi
+        (_partial, _eventEmployees) = (false, null);
         SettingsRow = await db.Settings.FirstOrDefaultAsync(s => s.InstallationId == installationId)
                       ?? await CreateSettingsAsync(installationId);
         Settings = ToAppSettings(SettingsRow);
@@ -168,9 +173,11 @@ public sealed class PayrollWorkspace
         var have = _events.Select(e => e.Id).ToHashSet(); // PutEvent qo'shgan (oynadan tashqari) voqea takrorlanmasin
         foreach (var (from, to) in missing)
         {
-            var rows = await db.Events.AsNoTracking()
-                .Where(e => e.InstallationId == InstallationId && e.OccurredAtUtc >= from && e.OccurredAtUtc < to)
-                .ToListAsync();
+            var query = db.Events.AsNoTracking()
+                .Where(e => e.InstallationId == InstallationId && e.OccurredAtUtc >= from && e.OccurredAtUtc < to);
+            if (_eventEmployees is { } only)
+                query = query.Where(e => only.Contains(e.EmployeeId));
+            var rows = await query.ToListAsync();
             _events.AddRange(rows.Where(r => have.Add(r.Id)).Select(ToDomain));
         }
         _eventWindows = Merge(_eventWindows.Concat(requested));
@@ -318,33 +325,115 @@ public sealed class PayrollWorkspace
     }
 
     /// <summary>
-    /// B4 (2a): voqea qabul qilingandan keyin (telefon v1 POST/void, agent taps) — ochiq oylarning jadvalli qatorlari qayta hisoblanib
-    /// saqlanadi (<see cref="PayrollGate"/> ostida; WriteGate'dan KEYIN, ushlab turmasdan — tartib: PayrollGate → WriteGate) va
-    /// <c>Nudge(Payroll)</c>. Voqealar allaqachon saqlangan — qayta hisob xatosi qabulni buzmaydi (log; o'qishda baribir yangilanadi).
+    /// B4 (2a): voqea qabul qilingandan / bekor qilingandan keyin (telefon v1 POST/void, agent taps) — <paramref name="employees"/>
+    /// (voqealari o'zgargan xodimlar) bo'yicha. N3: ish shu xodimlarning ochiq oydagi qatorlariga qarab:
+    /// <list type="bullet">
+    /// <item>ochiq oyda qatori yo'q — hech narsa (turtki ham yo'q): oy sahifasida ular yo'q, tasdiqlanmagan voqealar soni ham faqat
+    /// qatordagi xodimlarniki;</item>
+    /// <item>qatori bor, jadvalli emas (kunbay) — qayta hisob yo'q (Jami Kun × stavka, voqeaga bog'liq emas), faqat
+    /// <c>Nudge(Payroll)</c> o'sha oylarga: oy sahifasidagi davomat ustunlari (kelgan kun, soat), A9 maslahat va tasdiqlanmagan voqealar
+    /// soni voqeadan o'zgaradi, desktop oy sahifasi esa Events turtkisida qayta o'qimaydi;</item>
+    /// <item>jadvalli — <see cref="PayrollGate"/> ostida (WriteGate'dan KEYIN, ushlab turmasdan — tartib: PayrollGate → WriteGate)
+    /// faqat ochiq oylar va faqat shu xodimlar yuklanadi (<see cref="LoadForIngestAsync"/>), qatorlari qayta hisoblanib saqlanadi
+    /// (H10), so'ng <c>Nudge(Payroll)</c>.</item>
+    /// </list>
+    /// Boshqa xodimlar qatoriga tegilmaydi (RowVersion o'zgarmaydi — buxgalter tahriri 409 olmaydi). Saqlangan qiymat to'liq yuklash
+    /// bilan bir xil; o'qish baribir har safar qayta hisoblaydi.
+    /// N5: voqealar allaqachon saqlangan — bu yerdagi HAR QANDAY xato (baza, vaqt, Core) logga yoziladi va yutiladi: javob 200,
+    /// telefon/agent qayta urinmaydi. Xatodan keyin ham turtki yuboriladi (oy noma'lum bo'lsa — Id'siz).
     /// </summary>
-    public static async Task RefreshAfterIngestAsync(IServiceProvider services, Guid installationId)
+    public static async Task RefreshAfterIngestAsync(IServiceProvider services, Guid installationId, IEnumerable<Guid> employees)
     {
         var sync = services.GetRequiredService<SyncNotifier>();
-        List<Guid> open;
-        using (await services.GetRequiredService<PayrollGate>().EnterAsync(installationId))
+        List<Guid>? periods = null;
+        PayrollWorkspace? ws = null;
+        try
         {
-            var ws = services.GetRequiredService<PayrollWorkspace>();
+            ws = services.GetRequiredService<PayrollWorkspace>();
+            var lines = await ws.OpenLinesOfAsync(installationId, employees.Distinct().ToList());
+            periods = lines.Select(l => l.PeriodId).Distinct().ToList();
+            var scheduled = lines.Where(l => l.Schedule).Select(l => l.EmployeeId).Distinct().ToList();
+            if (scheduled.Count > 0)
+            {
+                using (await services.GetRequiredService<PayrollGate>().EnterAsync(installationId))
+                {
+                    await ws.LoadForIngestAsync(installationId, scheduled);
+                    ws.RecalculateOpenSchedules();
+                    await ws.Db.SaveChangesAsync();
+                }
+            }
+        }
+        catch (Exception ex) // N5: voqea baribir qabul qilingan
+        {
+            services.GetService<ILoggerFactory>()?.CreateLogger("Oylik.Payroll")
+                .LogError(ex, "Voqeadan keyin jadvalli qatorlarni qayta hisoblash bajarilmadi: o'rnatma {InstallationId}", installationId);
             try
             {
-                await ws.LoadAsync(installationId);
-                ws.RecalculateOpenSchedules();
-                await ws.Db.SaveChangesAsync();
+                ws?.Db.ChangeTracker.Clear();
             }
-            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or OverflowException) // voqea baribir qabul qilingan
+            catch (ObjectDisposedException)
             {
-                services.GetRequiredService<ILoggerFactory>().CreateLogger("Oylik.Payroll")
-                    .LogError(ex, "Voqeadan keyin jadvalli qatorlarni qayta hisoblash bajarilmadi: o'rnatma {InstallationId}", installationId);
-                ws.Db.ChangeTracker.Clear();
+                // so'rov tugagan — tozalash shart emas
             }
-            open = ws.Periods.Where(p => !p.IsClosed).Select(p => p.Id).ToList();
+            if (periods is null)
+            {
+                sync.Nudge(installationId, SyncTopic.Payroll); // oy aniqlanmadi — ochiq oy sahifasi qayta o'qisin
+                return;
+            }
         }
-        foreach (var id in open)
-            sync.Nudge(installationId, SyncTopic.Payroll, id: id); // H10: jadvalli qatorlar (A9 maslahat ham)
+        foreach (var id in periods!)
+            sync.Nudge(installationId, SyncTopic.Payroll, id: id); // H10: jadvalli qatorlar; davomat ustunlari, A9 maslahat
+    }
+
+    /// <summary>N3: xodimlarning ochiq oylardagi qatorlari (oy, xodim, jadvallimi) — kuzatuvsiz, ikki kichik so'rov, navbatsiz.</summary>
+    internal async Task<List<(Guid PeriodId, Guid EmployeeId, bool Schedule)>> OpenLinesOfAsync(Guid installationId, IReadOnlyCollection<Guid> employees)
+    {
+        if (employees.Count == 0)
+            return [];
+        var open = await db.Periods.AsNoTracking()
+            .Where(p => EF.Property<Guid>(p, ServerDb.InstallationColumn) == installationId && p.Status != Domain.PeriodStatus.Closed)
+            .Select(p => p.Id).ToListAsync();
+        if (open.Count == 0)
+            return [];
+        var rows = await db.Lines.AsNoTracking()
+            .Where(l => EF.Property<Guid>(l, ServerDb.InstallationColumn) == installationId && open.Contains(l.PeriodId) && employees.Contains(l.EmployeeId))
+            .Select(l => new { l.PeriodId, l.EmployeeId, l.PayMode }).ToListAsync();
+        return rows.Select(r => (r.PeriodId, r.EmployeeId, r.PayMode == Domain.PayMode.Schedule)).ToList();
+    }
+
+    /// <summary>
+    /// N3: voqeadan keyingi qayta hisob uchun tor yuklash — sozlamalar, jadvallar, ochiq oylar (faqat <paramref name="employees"/>
+    /// ning jadvalli qatorlari, avanssiz), shu xodimlarning kartasi, biriktirish/istisno/sababli kunlari va voqealari (ochiq oylar +
+    /// joriy oy oynasida, <see cref="LoadAsync"/> bilan bir xil). Natija to'liq yuklash bilan bir xil: juftlash har xodimda alohida
+    /// (<see cref="Domain.AttendanceRules.AnalyzeAll"/>), jadvalli hisob faqat xodimning o'z ma'lumotidan. Faqat
+    /// <see cref="RecalculateOpenSchedules"/> + <c>Db.SaveChangesAsync</c> uchun — <see cref="SaveAsync(List{Domain.AuditEntry}, V2Caller, Guid?, bool, IEnumerable{Guid}?)"/> emas.
+    /// </summary>
+    public async Task LoadForIngestAsync(Guid installationId, IReadOnlyCollection<Guid> employees)
+    {
+        InstallationId = installationId;
+        var ids = employees.ToList();
+        ResetEvents();
+        (_partial, _eventEmployees) = (true, ids);
+        SettingsRow = await db.Settings.FirstOrDefaultAsync(s => s.InstallationId == installationId)
+                      ?? await CreateSettingsAsync(installationId);
+        Settings = ToAppSettings(SettingsRow);
+        Staff = await Of(db.Staff).Where(e => ids.Contains(e.Id)).ToListAsync();
+        Periods = await Of(db.Periods).Where(p => p.Status != Domain.PeriodStatus.Closed)
+            .Include(p => p.Lines.Where(l => ids.Contains(l.EmployeeId) && l.PayMode == Domain.PayMode.Schedule))
+            .ToListAsync();
+        Branches = [];
+        Schedules = (await Of(db.Schedules).ToListAsync()).ToDictionary(s => s.Id);
+        _assignments = await Of(db.ScheduleAssignments).Where(a => ids.Contains(a.EmployeeId)).ToListAsync();
+        _overrides = await Of(db.ScheduleOverrides).Where(o => ids.Contains(o.EmployeeId)).ToListAsync();
+        _excused = await Of(db.ExcusedDays).Where(x => ids.Contains(x.EmployeeId)).ToListAsync();
+        await EnsureEventsAsync(Periods.Select(p => p.Key).Append(new Domain.MonthKey(Today.Year, Today.Month)));
+    }
+
+    private void ResetEvents()
+    {
+        _events.Clear();
+        _eventWindows = [];
+        _analysis = null;
     }
 
     /// <summary>H11: oydagi tasdiqlanmagan voqealar (OpenNoOut / OrphanOut) — yopishdan oldin ogohlantirish.</summary>
@@ -407,6 +496,8 @@ public sealed class PayrollWorkspace
     public async Task<bool> SaveAsync(List<Domain.AuditEntry> audit, V2Caller caller, Guid? periodId = null, bool syncSnapshots = true,
         IEnumerable<Guid>? touchedEmployees = null)
     {
+        if (_partial) // tor yuklashda Staff to'liq emas — snapshot sinxroni yo'q xodimni «o'chirilgan» deb belgilardi
+            throw new InvalidOperationException("LoadForIngestAsync bilan yuklangan ish maydoni SaveAsync uchun emas.");
         RecalculateOpenSchedules();
         db.ChangeTracker.DetectChanges();
         var snapshotsChanged = syncSnapshots && await SyncSnapshotsAsync(touchedEmployees);
