@@ -387,15 +387,21 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         desktop.ApiKey.Should().NotBeNullOrEmpty("kod ishlatilmagan — kompyuter oladi");
     }
 
-    /// <summary>Server texnik rejimi (oy-exe 4b) o'rniga: taps / status yo'llari 503 + Retry-After, qolgani — haqiqiy server.</summary>
+    /// <summary>
+    /// Server texnik rejimi (oy-exe 4b) o'rniga: taps / status yo'llari 503 (+ <see cref="RetryAfter"/> bo'lsa sarlavha), qolgani —
+    /// haqiqiy server. <see cref="Requests"/> — handlerdan o'tgan barcha so'rovlar (pauzada tarmoq yo'qligini tekshirish uchun).
+    /// </summary>
     private sealed class MaintenanceHandler : DelegatingHandler
     {
         public bool TapsDown { get; set; }
         public bool StatusDown { get; set; }
+        public System.Net.Http.Headers.RetryConditionHeaderValue? RetryAfter { get; set; }
         public int Refused { get; private set; }
+        public int Requests { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            Requests++;
             var path = request.RequestUri!.AbsolutePath;
             if ((TapsDown && path == Oylik.Contracts.V2.ApiV2.Routes.TerminalTaps) || (StatusDown && path == Oylik.Contracts.V2.ApiV2.Routes.TerminalStatus))
             {
@@ -404,11 +410,32 @@ public sealed class AgentSettingsTests : IAsyncLifetime
                 {
                     Content = JsonContent.Create(new { status = 503, code = "MAINTENANCE", title = "Server texnik rejimda" }),
                 };
-                down.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(120));
+                down.Headers.RetryAfter = RetryAfter;
                 return Task.FromResult(down);
             }
             return base.SendAsync(request, ct);
         }
+    }
+
+    /// <summary>B4 G5: ServerException.RetryAfter — soniya yoki sana (sana − hozir, o'tgan — 0); sarlavhasiz — null.</summary>
+    [Fact]
+    public async Task Server_exception_reads_retry_after_as_seconds_or_date()
+    {
+        async Task<ServerException> FailAsync(System.Net.Http.Headers.RetryConditionHeaderValue? retryAfter)
+        {
+            var handler = new MaintenanceHandler { TapsDown = true, RetryAfter = retryAfter };
+            var client = new ServerClient(_http.BaseAddress!.ToString(), null, _server.CreateDefaultClient(handler));
+            var ex = await FluentActions.Awaiting(() => client.SendAsync<object>(HttpMethod.Post, Oylik.Contracts.V2.ApiV2.Routes.TerminalTaps, new { }))
+                .Should().ThrowAsync<ServerException>();
+            ex.Which.Status.Should().Be(HttpStatusCode.ServiceUnavailable);
+            ex.Which.Code.Should().Be("MAINTENANCE");
+            return ex.Which;
+        }
+
+        (await FailAsync(new(TimeSpan.FromSeconds(120)))).RetryAfter.Should().Be(TimeSpan.FromSeconds(120));
+        (await FailAsync(new(DateTimeOffset.UtcNow.AddSeconds(90)))).RetryAfter.Should().BeCloseTo(TimeSpan.FromSeconds(89), TimeSpan.FromSeconds(3));
+        (await FailAsync(new(DateTimeOffset.UtcNow.AddMinutes(-5)))).RetryAfter.Should().Be(TimeSpan.Zero, "o'tgan sana — darhol");
+        (await FailAsync(null)).RetryAfter.Should().BeNull();
     }
 
     [Fact]
@@ -428,7 +455,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         _terminal.Events.Add((1, "1", now.AddHours(-2)));
         _terminal.Events.Add((2, "1", now.AddHours(-1)));
 
-        // 1) Holat ham, tanishlar ham 503 — terminaldan o'qildi, outbox'da qoladi.
+        // 1) Holat ham, tanishlar ham 503 (Retry-After'siz — pauza yo'q, har tick qayta) — terminaldan o'qildi, outbox'da qoladi.
         var tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(2);
         tick.EventsSent.Should().Be(0);
@@ -453,6 +480,73 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         tick.EventsSent.Should().Be(2);
         (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty();
         (await main.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json))!.Events.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Maintenance_retry_after_pauses_server_calls_up_to_five_minutes()
+    {
+        // B4 G5: 503 + Retry-After — sarlavhadagi vaqtgacha serverga so'rov yo'q (terminal o'qiladi, tanishlar outbox'da), so'ng davom;
+        // Retry-After 5 daqiqadan uzun bo'lsa — 5 daqiqa.
+        var (main, installationId) = await _server.RegisterAsync();
+        await TestServer.PutEmployeesAsync(main, TestServer.Employee("Олим ака") with { TabelNo = "1" });
+        var model = Model();
+        (await model.JoinAsync(null, _http.BaseAddress!.ToString(), installationId.ToString(), await JoinCodeAsync(main, installationId))).Ok.Should().BeTrue();
+        (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false)).Ok.Should().BeTrue();
+        var maintenance = new MaintenanceHandler { TapsDown = true, StatusDown = true, RetryAfter = new(TimeSpan.FromSeconds(60)) };
+        var http = _server.CreateDefaultClient(maintenance);
+        var log = new List<string>();
+        using var bridge = new AgentBridge(_store, _server.Clock, serverHttp: _ => http,
+            terminalFactory: TerminalClient, discover: (_, _, _) => Task.FromResult<string?>(null),
+            realtime: new RealtimeChannel(_ => _server.Server.CreateHandler(), Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling),
+            log: l => { lock (log) log.Add(l); });
+        var now = _server.Clock.GetUtcNow();
+        _terminal.Events.Add((1, "1", now.AddHours(-2)));
+        _terminal.Events.Add((2, "1", now.AddHours(-1)));
+
+        // 1) 503 + Retry-After 60 s — pauza boshlandi.
+        var tick = await bridge.TickAsync();
+        tick.EventsAdded.Should().Be(2);
+        tick.EventsSent.Should().Be(0);
+        tick.ServerError.Should().Contain("texnik rejim");
+        log.Should().ContainSingle(l => l.StartsWith("Server texnik rejimda (503): serverga keyingi urinish 60 s dan keyin"));
+
+        // 2) Server qaytdi, lekin Retry-After hali o'tmadi — serverga birorta so'rov yo'q; terminal o'qiladi, tanishlar outbox'da.
+        maintenance.TapsDown = maintenance.StatusDown = false;
+        _server.Clock.Advance(TimeSpan.FromSeconds(30));
+        _terminal.Events.Add((3, "1", _server.Clock.GetUtcNow().AddMinutes(-1)));
+        var requests = maintenance.Requests;
+        tick = await bridge.TickAsync();
+        maintenance.Requests.Should().Be(requests, "pauzada serverga murojaat yo'q");
+        tick.EventsAdded.Should().Be(1, "terminal o'qish davom etadi");
+        tick.EventsSent.Should().Be(0);
+        tick.ServerError.Should().Contain("texnik rejim");
+        (await _store.GetUnsentTapsAsync(10)).Should().HaveCount(3);
+
+        // 3) Retry-After o'tdi — hammasi ketadi, takror yo'q.
+        _server.Clock.Advance(TimeSpan.FromSeconds(31));
+        tick = await bridge.TickAsync();
+        tick.ServerError.Should().BeNull();
+        tick.EventsSent.Should().Be(3);
+        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty();
+
+        // 4) Retry-After 1 soat — 5 daqiqaga qisiladi.
+        maintenance.TapsDown = true;
+        maintenance.RetryAfter = new(TimeSpan.FromHours(1));
+        _terminal.Events.Add((4, "1", _server.Clock.GetUtcNow()));
+        tick = await bridge.TickAsync();
+        tick.EventsAdded.Should().Be(1);
+        tick.EventsSent.Should().Be(0);
+        log.Should().Contain(l => l.StartsWith("Server texnik rejimda (503): serverga keyingi urinish 300 s dan keyin (Retry-After 3600 s, 5 daqiqaga qisildi)"));
+        maintenance.TapsDown = false;
+        _server.Clock.Advance(TimeSpan.FromSeconds(299));
+        requests = maintenance.Requests;
+        (await bridge.TickAsync()).EventsSent.Should().Be(0);
+        maintenance.Requests.Should().Be(requests, "5 daqiqa hali o'tmadi");
+        _server.Clock.Advance(TimeSpan.FromSeconds(2));
+        tick = await bridge.TickAsync();
+        tick.ServerError.Should().BeNull();
+        tick.EventsSent.Should().Be(1);
+        (await main.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json))!.Events.Should().HaveCount(4);
     }
 
     [Fact]

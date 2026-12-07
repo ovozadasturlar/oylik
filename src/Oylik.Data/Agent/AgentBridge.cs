@@ -284,7 +284,8 @@ public sealed class AgentBridge(
         if (_server is not null && _serverKey == key)
             return _server;
         var apiKey = store.Secrets.ServerApiKey!;
-        _server = serverFactory?.Invoke(s) ?? new HttpAgentServer(CreateConnection(apiKey));
+        // G5: 503 + Retry-After — serverga urinish sarlavhadagi vaqtgacha (≤ 5 daqiqa) suriladi; yangi server/kalit — pauzasiz.
+        _server = new PausingAgentServer(serverFactory?.Invoke(s) ?? new HttpAgentServer(CreateConnection(apiKey)), _clock, _log);
         _serverKey = key;
         _employeesDue = true;
         _commandsDue = true;

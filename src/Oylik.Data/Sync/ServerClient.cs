@@ -5,12 +5,15 @@ using Oylik.Core.Domain;
 
 namespace Oylik.Data.Sync;
 
-public sealed class ServerException(HttpStatusCode status, string message, string? code = null) : Exception(message)
+public sealed class ServerException(HttpStatusCode status, string message, string? code = null, TimeSpan? retryAfter = null) : Exception(message)
 {
     public HttpStatusCode Status { get; } = status;
 
     /// <summary>v2 ProblemDto kodi (<c>ROW_CONFLICT</c>, <c>TERMINAL_OWNED</c>, …); v1 javoblarida null.</summary>
     public string? Code { get; } = code;
+
+    /// <summary>Javobdagi <c>Retry-After</c> (soniya yoki sana − hozir; o'tgan sana — 0); sarlavha yo'q — null.</summary>
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }
 
 /// <summary>TZ 6 endpointlari (desktop tomoni). DTO'lar faqat Oylik.Contracts dan.</summary>
@@ -84,8 +87,13 @@ public sealed class ServerClient
         {
             // matn JSON emas
         }
-        throw new ServerException(res.StatusCode, title ?? $"{(int)res.StatusCode} {res.ReasonPhrase}", code);
+        throw new ServerException(res.StatusCode, title ?? $"{(int)res.StatusCode} {res.ReasonPhrase}", code, RetryAfterOf(res.Headers.RetryAfter));
     }
+
+    private static TimeSpan? RetryAfterOf(System.Net.Http.Headers.RetryConditionHeaderValue? header) =>
+        header?.Delta is { } delta ? (delta > TimeSpan.Zero ? delta : TimeSpan.Zero)
+        : header?.Date is { } at ? (at > DateTimeOffset.UtcNow ? at - DateTimeOffset.UtcNow : TimeSpan.Zero)
+        : null;
 
     private sealed record ProblemBody(string? Title, string? Code);
 

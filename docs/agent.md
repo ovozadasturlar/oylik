@@ -249,8 +249,11 @@ Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, glob
   «noma'lum tabel») tanishlar **yangi o'rnatmaga** yuboriladi (xom tanish — tabel bo'yicha, qaror serverda); «Davom et» tasdig'i
   qaytadan so'raladi. O'sha Kompyuter ID ga qayta ulanish — tekshiruvsiz, hech narsa tozalanmaydi. Log: `Boshqa o'rnatmaga o'tildi:
   xodim keshi tozalandi (N xodim…); M terminal kursori saqlandi (epoch +1) …; K jo'natilmagan tanish yangi o'rnatmaga yuboriladi`.
-- **Server texnik rejimda (503).** Holat yoki tanishlar yo'li 503 (+ `Retry-After`) qaytarsa — tanishlar outbox'da qoladi, keyingi
-  siklda (server qaytgach) yuboriladi; takror yozilmaydi.
+- **Server texnik rejimda (503).** Holat yoki tanishlar yo'li 503 qaytarsa — tanishlar outbox'da qoladi, server qaytgach yuboriladi;
+  takror yozilmaydi. Javobda `Retry-After` bo'lsa (server texnik rejimi — 60 s) agent serverga keyingi urinishni shu vaqtgacha
+  suradi, **ko'pi bilan 5 daqiqa** (uzunrog'i 5 daqiqaga qisiladi): pauzada serverga birorta so'rov ketmaydi, terminal o'qish va
+  outbox'ga yozish davom etadi, holat qatorida «Server texnik rejimda — keyingi urinish HH:mm:ss da». Sarlavha yo'q — keyingi
+  tick'da qayta. Log (pauza boshida bir marta): `Server texnik rejimda (503): serverga keyingi urinish N s dan keyin …`.
 - **Xodimlar.** Serverdan to'liq tortiladi; terminaldagi serverda yo'q tabellar serverga yaratiladi (yuqoridagi import).
 - **Yuzlar.** Har holat oralig'ida (60 s) terminal foydalanuvchilari ro'yxati bilan: terminalda yuzi bor, agent hali yuzini
   yozmagan/tekshirmagan xodim — serverda yuz yo'q bo'lsa terminaldan yuklab serverga qo'yiladi (server mavjud yuz ustiga
