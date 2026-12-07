@@ -6,9 +6,12 @@
 # HTTPS uchun oldiga Caddy yoki Cloudflare Tunnel qo'yiladi (TZ 6).
 services:
   db:
-    # Minor versiya qotirilgan (3h). MAJOR (16) O'ZGARTIRILMAYDI: mavjud oylik-pgdata jildi boshqa major bilan ochilmaydi —
-    # 17 ga o'tish faqat dump → restore bilan (docs/server-postgres.md §7). 16.x ichida yangilash — tegni almashtirish kifoya.
-    image: postgres:16.16-alpine
+    # Tasvir .env dagi OYLIK_PG_IMAGE bilan tanlanadi (3h-2); sukut — 17, minor qotirilgan (latest / 17-alpine emas). MAJOR
+    # jilddagi baza bilan BIR XIL bo'lsin: oylik-pgdata boshqa major bilan ochilmaydi. Eski 16 jildli o'rnatma (dev/sinov) bu
+    # sukut bilan ishga tushmaydi («incompatible», ma'lumot jildda qoladi) — avval dump → 17 → restore (docs/server-postgres.md
+    # §7) yoki vaqtincha OYLIK_PG_IMAGE=postgres:16.16-alpine. Bir major ichida yangilash — tegni almashtirish kifoya.
+    # 18 va undan yangi tasvirlarda jild yo'li /var/lib/postgresql (…/data emas) — pastdagi mount ham o'zgaradi.
+    image: ${OYLIK_PG_IMAGE:-postgres:17.12-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_DB: oylik

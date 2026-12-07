@@ -4,8 +4,10 @@ using System.Text.RegularExpressions;
 namespace Oylik.Server.Tests;
 
 /// <summary>
-/// 3h: server tasviri va compose ustidan arxitektura testi — tasvirlar aniq tegda (PG major 16), root'siz, curl'siz healthcheck,
-/// ulanish satrida parol yo'q (PGPASSWORD). Haqiqiy tekshiruv (build + up + health) — docs/server-postgres.md §1.
+/// 3h: server tasviri va compose ustidan arxitektura testi — tasvirlar aniq tegda, PG tasviri OYLIK_PG_IMAGE bilan tanlanadi
+/// (3h-2: sukut 17 — mijoz bazasi major'i; eski 16 jildlar uchun almashtiriladi), root'siz, curl'siz healthcheck, ulanish
+/// satrida parol yo'q (PGPASSWORD).
+/// Haqiqiy tekshiruv (build + up + health) — docs/server-postgres.md §1.
 /// </summary>
 public sealed partial class DockerfileTests
 {
@@ -55,8 +57,17 @@ public sealed partial class DockerfileTests
     [GeneratedRegex(@"^mcr\.microsoft\.com/dotnet/(sdk|aspnet):\d+\.\d+\.\d+-[a-z]+(@sha256:[0-9a-f]{64})?$")]
     private static partial Regex PinnedDotnetImage();
 
-    [GeneratedRegex(@"^\s*image:\s*postgres:(?<tag>\S+)\s*$", RegexOptions.Multiline)]
-    private static partial Regex PostgresImage();
+    /// <summary>Compose'dagi har qanday postgres tasviri qatori (to'g'ridan-to'g'ri yoki o'zgaruvchi sukuti).</summary>
+    [GeneratedRegex(@"^\s*image:.*postgres.*$", RegexOptions.Multiline)]
+    private static partial Regex AnyPostgresImageLine();
+
+    /// <summary>3h-2: <c>image: ${OYLIK_PG_IMAGE:-postgres:&lt;teg&gt;}</c>.</summary>
+    [GeneratedRegex(@"^\s*image:\s*\$\{OYLIK_PG_IMAGE:-postgres:(?<tag>[^}\s]+)\}\s*$", RegexOptions.Multiline)]
+    private static partial Regex OverridablePostgresImage();
+
+    /// <summary>.env.example dagi namuna: <c>OYLIK_PG_IMAGE=postgres:&lt;teg&gt;</c> (izohda bo'lsa ham).</summary>
+    [GeneratedRegex(@"^#?\s*OYLIK_PG_IMAGE=(?<image>\S*)\s*$", RegexOptions.Multiline)]
+    private static partial Regex PostgresImageSample();
 
     [GeneratedRegex(@"^(?<major>\d+)\.\d+-alpine(\d+\.\d+)?$")]
     private static partial Regex PinnedPostgresTag();
@@ -74,13 +85,35 @@ public sealed partial class DockerfileTests
     }
 
     [Fact]
-    public void Postgres_is_pinned_to_a_minor_version_and_stays_on_major_16()
+    public void Postgres_default_image_is_an_exact_minor_tag_not_latest()
     {
-        var tag = PostgresImage().Match(Read("docker-compose.yml")).Groups["tag"].Value;
+        var compose = Read("docker-compose.yml");
+        var match = OverridablePostgresImage().Match(compose);
+        match.Success.Should().BeTrue("db tasviri: image: ${OYLIK_PG_IMAGE:-postgres:<major>.<minor>-alpine}");
+        var tag = match.Groups["tag"].Value;
         var pinned = PinnedPostgresTag().Match(tag);
-        pinned.Success.Should().BeTrue($"postgres:{tag} — aniq minor bo'lsin (masalan 16.16-alpine)");
-        pinned.Groups["major"].Value.Should().Be("16",
-            "mavjud oylik-pgdata jildi boshqa major bilan ochilmaydi — 17 ga o'tish faqat dump → restore (docs/server-postgres.md §7)");
+        pinned.Success.Should().BeTrue($"sukut postgres:{tag} — aniq minor bo'lsin (masalan 17.12-alpine), latest / 17-alpine emas");
+        pinned.Groups["major"].Value.Should().Be("17",
+            "sukut — mijoz bazasi major'i (17); jild boshqa major bilan ochilmaydi — sukutni o'zgartirish faqat dump → restore bilan (§7)");
+    }
+
+    [Fact]
+    public void Postgres_image_is_chosen_only_through_OYLIK_PG_IMAGE()
+    {
+        var compose = Read("docker-compose.yml");
+        AnyPostgresImageLine().Matches(compose).Select(m => m.Value.Trim()).Should().ContainSingle()
+            .Which.Should().MatchRegex(OverridablePostgresImage().ToString(), "qotirilgan postgres qatori yo'q — mijoz major'i .env dan");
+        // external-pg override'i db tasvirini qayta belgilamaydi (u yerda db o'chiq) — tanlov bitta joyda.
+        AnyPostgresImageLine().Matches(Read("docker-compose.external-pg.yml")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Env_example_postgres_sample_is_an_exact_tag()
+    {
+        var samples = PostgresImageSample().Matches(Read(".env.example")).Select(m => m.Groups["image"].Value).ToList();
+        samples.Should().NotBeEmpty("eski (16) jild uchun nima yozilishi namunada ko'rinsin");
+        samples.Should().OnlyContain(i => i.StartsWith("postgres:", StringComparison.Ordinal) && PinnedPostgresTag().IsMatch(i.Substring("postgres:".Length)),
+            "namuna aniq teg (major.minor-alpine) — latest / 16 / 16-alpine emas");
     }
 
     [Fact]
