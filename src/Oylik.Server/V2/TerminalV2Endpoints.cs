@@ -27,9 +27,10 @@ public static class TerminalV2Endpoints
     private static IResult Owned(string serial) => V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.TerminalOwned,
         "Terminal boshqa agentga biriktirilgan.", $"Seriya: {serial}");
 
-    /// <summary>Egasi bormi va u boshqa (hali mavjud) agentmi. Egasining kaliti o'chirilgan bo'lsa — yangi agent oladi.</summary>
+    /// <summary>Egasi bormi va u boshqa (hali mavjud) agentmi. Egasining kaliti o'chirilgan yoki bekor qilingan (4b-A) bo'lsa — yangi agent oladi.</summary>
     private static async Task<HashSet<Guid>> LiveAgentsAsync(ServerDb db, Guid installationId) =>
-        (await db.ApiKeys.AsNoTracking().Where(k => k.InstallationId == installationId && k.Kind == ClientKind.Agent).Select(k => k.Id).ToListAsync()).ToHashSet();
+        (await db.ApiKeys.AsNoTracking().Where(k => k.InstallationId == installationId && k.Kind == ClientKind.Agent && k.RevokedAt == null)
+            .Select(k => k.Id).ToListAsync()).ToHashSet();
 
     private static bool OwnedByOther(Terminal t, Guid agentId, HashSet<Guid> liveAgents) =>
         t.OwnerAgentId is { } owner && owner != agentId && liveAgents.Contains(owner);

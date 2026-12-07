@@ -10,7 +10,7 @@ namespace Oylik.Server;
 /// Ulanish <see cref="SyncHubAuth"/> middleware'idan o'tgan (ApiKey → o'rnatma). Klientdan chaqiriladigan yagona metod —
 /// <see cref="Ready"/> (ma'lumotsiz).
 /// </summary>
-public sealed class SyncHub : Hub
+public sealed class SyncHub(HubConnections connections) : Hub
 {
     public static string GroupOf(Guid installationId) => installationId.ToString("N");
 
@@ -21,8 +21,21 @@ public sealed class SyncHub : Hub
             Context.Abort(); // middleware'siz kelgan bo'lsa (bo'lmasligi kerak)
             return;
         }
+        // B4 (4b-A): kalit bekor qilinsa shu ulanish uziladi
+        if (caller.ApiKeyId is { } keyId)
+        {
+            Context.Items[typeof(Caller)] = caller;
+            connections.Add(keyId, Context);
+        }
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupOf(caller.InstallationId));
         await base.OnConnectedAsync();
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        if (Context.Items[typeof(Caller)] is Caller { ApiKeyId: { } keyId })
+            connections.Remove(keyId, Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
     }
 
     /// <summary>
@@ -50,10 +63,9 @@ public static class SyncHubAuth
             if (token.Length > 0)
             {
                 var db = http.RequestServices.GetRequiredService<ServerDb>();
-                var hash = Secrets.Hash(token);
-                var installationId = await db.ApiKeys.AsNoTracking().Where(k => k.KeyHash == hash).Select(k => (Guid?)k.InstallationId).FirstOrDefaultAsync();
-                if (installationId is { } id)
-                    caller = new Caller(id, null);
+                // B4 (4b-A): bekor qilingan kalit — 401
+                if (await ApiKeyAuth.FindActiveAsync(db, token) is { } key)
+                    caller = new Caller(key.InstallationId, null, key.Kind, key.Id);
             }
             if (caller is null)
             {

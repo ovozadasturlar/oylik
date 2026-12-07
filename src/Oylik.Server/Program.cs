@@ -30,6 +30,7 @@ builder.Services.AddSignalR().AddJsonProtocol(o =>
         o.PayloadSerializerOptions.Converters.Add(c);
 });
 builder.Services.AddSingleton<SyncNotifier>();
+builder.Services.AddSingleton<HubConnections>(); // B4 (4b-A): bekor qilingan kalit ulanishlarini uzish
 
 // Baza: prod — PostgreSQL (default), testlar — SQLite (Oylik:Database=sqlite). Ulanish satri: ConnectionStrings:Oylik.
 var provider = ServerDb.ParseProvider(builder.Configuration["Oylik:Database"]);

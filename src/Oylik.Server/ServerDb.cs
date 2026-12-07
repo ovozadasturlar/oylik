@@ -41,6 +41,15 @@ public sealed class ApiKey
 
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>
+    /// B4 (4b-A): bekor qilingan payt — qaytarib bo'lmaydi. Bekor qilingan kalit hamma joyda 401 (kalit noto'g'ri kabi), uning sessiyalari
+    /// yopiladi, hub ulanishi uziladi; agent kaliti terminal egasi hisoblanmaydi (yangi agent oladi). Qator o'chirilmaydi (audit, nom).
+    /// </summary>
+    public DateTimeOffset? RevokedAt { get; set; }
+
+    /// <summary>Oxirgi muvaffaqiyatli so'rov (daqiqada bir marta yoziladi — <see cref="ApiKeyAuth.TouchEvery"/>).</summary>
+    public DateTimeOffset? LastSeenAt { get; set; }
+
     /// <summary>Sayt tabel diapazoni boshi: 0 → 1 (asosiy, lokal default), n → n·1 000 000 + 1.</summary>
     public static int TabelBaseOf(int siteIndex) => siteIndex * 1_000_000 + 1;
 }

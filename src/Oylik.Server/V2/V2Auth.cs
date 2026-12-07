@@ -115,8 +115,7 @@ public sealed class V2AuthFilter(UserRole[] roles) : IEndpointFilter
                 ? V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.SessionExpired, "Kalit yoki sessiya yo'q.")
                 : V2Results.Forbidden("Telefon tokeni bilan bu yo'lga kirib bo'lmaydi."); // qurilma (telefon) tokeni — v2 emas
 
-        var keyHash = Secrets.Hash(key);
-        var apiKey = await db.ApiKeys.AsNoTracking().FirstOrDefaultAsync(k => k.KeyHash == keyHash);
+        var apiKey = await ApiKeyAuth.FindActiveAsync(db, key); // B4 (4b-A): bekor qilingan kalit — noto'g'ri kalit kabi
         if (apiKey is null)
             return V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.SessionExpired, "Kalit noto'g'ri.");
         if (apiKey.Kind != ClientKind.Desktop)
@@ -141,6 +140,7 @@ public sealed class V2AuthFilter(UserRole[] roles) : IEndpointFilter
             session.ExpiresAt = now + ApiV2.SessionLifetime; // ishlatilganda uzayadi
             await db.SaveChangesAsync();
         }
+        await ApiKeyAuth.TouchAsync(db, apiKey, now);
 
         http.Items[typeof(V2Caller)] = new V2Caller(apiKey.InstallationId, apiKey.Id, apiKey.Name, user.Id, user.Login, user.Role,
             session.Id, http.Connection.RemoteIpAddress?.ToString());

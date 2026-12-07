@@ -47,8 +47,7 @@ public static class AuthEndpoints
         var key = http.Request.Headers[Api.ApiKeyHeader].ToString();
         if (key.Length == 0)
             return V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.SessionExpired, "Kalit yo'q.");
-        var keyHash = Secrets.Hash(key);
-        var apiKey = await db.ApiKeys.AsNoTracking().FirstOrDefaultAsync(k => k.KeyHash == keyHash);
+        var apiKey = await ApiKeyAuth.FindActiveAsync(db, key); // B4 (4b-A): bekor qilingan kalit bilan kirib bo'lmaydi
         if (apiKey is null)
             return V2Results.Problem(StatusCodes.Status401Unauthorized, ProblemCodes.SessionExpired, "Kalit noto'g'ri.");
         if (apiKey.Kind != ClientKind.Desktop)

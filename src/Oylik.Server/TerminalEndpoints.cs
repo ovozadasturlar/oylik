@@ -98,7 +98,7 @@ public static class TerminalEndpoints
                 return (null, "Xodim topilmadi.");
         }
         if (req.TargetAgentId is { } target
-            && !await db.ApiKeys.AnyAsync(k => k.Id == target && k.InstallationId == installationId && k.Kind == ClientKind.Agent))
+            && !await db.ApiKeys.AnyAsync(k => k.Id == target && k.InstallationId == installationId && k.Kind == ClientKind.Agent && k.RevokedAt == null))
             return (null, "Agent (terminal) topilmadi.");
         byte[]? payload = null;
         if (req.Type == TerminalCommandType.UploadFace)

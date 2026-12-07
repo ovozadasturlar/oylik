@@ -58,15 +58,15 @@ public sealed class AuthFilter(CallerKind allowed) : IEndpointFilter
         if ((allowed & (CallerKind.Desktop | CallerKind.Agent)) != 0
             && http.Request.Headers[Api.ApiKeyHeader].ToString() is { Length: > 0 } key)
         {
-            var hash = Secrets.Hash(key);
-            // Bosqich 3: kalitlar alohida jadvalda (o'rnatmaga 1:ko'p — har mashina o'z kaliti).
-            var apiKey = await db.ApiKeys.AsNoTracking().FirstOrDefaultAsync(k => k.KeyHash == hash);
+            // Bosqich 3: kalitlar alohida jadvalda (o'rnatmaga 1:ko'p — har mashina o'z kaliti). B4 (4b-A): bekor qilingani — 401.
+            var apiKey = await ApiKeyAuth.FindActiveAsync(db, key);
             if (apiKey is not null)
             {
                 // Bosqich 5: kalit to'g'ri, lekin turi bu endpointga ruxsat etilmagan — 403 (401 emas: kalitni o'zgartirish yordam bermaydi)
                 var kind = apiKey.Kind == ClientKind.Agent ? CallerKind.Agent : CallerKind.Desktop;
                 if (!allowed.HasFlag(kind))
                     return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Bu kalit turiga ruxsat yo'q.");
+                await ApiKeyAuth.TouchAsync(db, apiKey, clock.GetUtcNow());
                 caller = new Caller(apiKey.InstallationId, null, apiKey.Kind, apiKey.Id);
             }
         }

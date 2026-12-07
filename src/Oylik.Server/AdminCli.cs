@@ -89,9 +89,13 @@ public static class AdminCli
             var events = await db.Events.CountAsync(e => e.InstallationId == i.Id);
             var periods = await db.Periods.CountAsync(p => EF.Property<Guid>(p, ServerDb.InstallationColumn) == i.Id);
             var users = await db.Users.CountAsync(u => u.InstallationId == i.Id);
-            var keys = await db.ApiKeys.AsNoTracking().Where(k => k.InstallationId == i.Id).Select(k => k.Kind).ToListAsync();
+            var keys = await db.ApiKeys.AsNoTracking().Where(k => k.InstallationId == i.Id)
+                .Select(k => new { k.Kind, Revoked = k.RevokedAt != null }).ToListAsync();
+            var active = keys.Where(k => !k.Revoked).ToList();
+            var revoked = keys.Count - active.Count; // B4 (4b-A): bekor qilinganlar faollar qatoriga kirmaydi
             output.WriteLine($"{i.Id}  «{i.Name}»  yaratilgan {i.CreatedAt:yyyy-MM-dd}");
-            output.WriteLine($"    xodim {staff} · voqea {events} · oy {periods} · hisob {users} · kalitlar: desktop {keys.Count(k => k == ClientKind.Desktop)}, agent {keys.Count(k => k == ClientKind.Agent)}");
+            output.WriteLine($"    xodim {staff} · voqea {events} · oy {periods} · hisob {users} · kalitlar: desktop {active.Count(k => k.Kind == ClientKind.Desktop)}, agent {active.Count(k => k.Kind == ClientKind.Agent)}"
+                + (revoked > 0 ? $", bekor qilingan {revoked}" : ""));
         }
         return Ok;
     }
