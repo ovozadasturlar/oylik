@@ -20,6 +20,15 @@ public static class AuthEndpoints
     public const int FirstLockMinutes = 1;
     public const int MaxLockMinutes = 15;
 
+    /// <summary>
+    /// Band qilish shu vaqtdan keyin ham yakunlanmagan bo'lsa (Verify &lt; 1 s; server qayta ishga tushdi, DB xatosi) — eskirgan:
+    /// hisoblagich chegarada qotib qolmaydi.
+    /// </summary>
+    public static readonly TimeSpan StaleReservation = TimeSpan.FromMinutes(2);
+
+    /// <summary>Test uchun sanoq: login'da hisob paroli necha marta tekshirildi (PBKDF2 — faqat band qilishdan o'tgan urinishlar). Faqat o'sadi.</summary>
+    internal static int VerifyCalls;
+
     /// <summary>Xato hisoblagichi o'qish-yozish jarayon ichida ketma-ket (bitta server jarayoni) — parallel urinishlar yo'qolmaydi.</summary>
     private static readonly SemaphoreSlim LockoutGate = new(1, 1);
 
@@ -83,16 +92,16 @@ public static class AuthEndpoints
             PasswordHasher.Verify(req.Password, Dummy); // vaqt bo'yicha farq qilmasin
             return Invalid();
         }
+        // B4 (1i): qulf tekshiruvi va urinishni band qilish — Verify'dan OLDIN, atomik (LockoutGate). PBKDF2 — gate'dan tashqarida.
+        if (await ReserveAttemptAsync(db, user, clock.GetUtcNow()) is { } blocked)
+            return Locked(http, blocked);
+        // Faol bo'lmagan hisobga to'g'ri parol ham xato kabi sanaladi — javoblar farqlanmaydi (parol to'g'riligi bilinmaydi)
+        if (!VerifyAccountPassword(req.Password, user.PasswordHash) || !user.IsActive)
+            return await RecordFailureAsync(db, user, http, clock.GetUtcNow()) is { } left ? Locked(http, left) : Invalid();
+        // Verify'dan keyin, sessiyadan OLDIN qayta tekshiruv: parallel xato shu orada qulflagan bo'lsa — 429
+        if (await ConfirmSuccessAsync(db, user, clock.GetUtcNow()) is { } lockedLeft)
+            return Locked(http, lockedLeft);
         var now = clock.GetUtcNow();
-        var lockout = await db.LoginLockouts.AsNoTracking().FirstOrDefaultAsync(x => x.InstallationId == user.InstallationId && x.UserId == user.Id);
-        if (lockout?.LockedUntil is { } until && until > now)
-            return Locked(http, until - now);
-        if (!PasswordHasher.Verify(req.Password, user.PasswordHash))
-            return await RecordFailureAsync(db, user, http, now) is { } lockedUntil ? Locked(http, lockedUntil - now) : Invalid();
-        if (!user.IsActive)
-            return Invalid();
-        if (lockout is not null)
-            await ClearLockoutAsync(db, user.InstallationId, user.Id);
         if (PasswordHasher.NeedsRehash(user.PasswordHash))
             user.PasswordHash = PasswordHasher.Hash(req.Password);
 
@@ -173,30 +182,69 @@ public static class AuthEndpoints
             minutes.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Noto'g'ri parol: hisoblagich +1; chegaraga yetsa — qulf (audit bilan). Qaytaradi: qulf tugash vaqti (qulflangan bo'lsa).</summary>
-    private static async Task<DateTimeOffset?> RecordFailureAsync(ServerDb db, UserAccount user, HttpContext http, DateTimeOffset now)
+    /// <summary>
+    /// B4 (1i): urinishni band qilish (Verify'dan oldin, <see cref="LockoutGate"/> ichida, bazadan yangi o'qib). Qulf bo'lsa — qolgan vaqt.
+    /// Band qilingan urinish xato hisoblagichiga qo'shiladi (muvaffaqiyatda <see cref="ConfirmSuccessAsync"/> o'chiradi): parallel
+    /// urinishlar ham shu hisobda — chegaradan ortig'i Verify'ga yetmaydi (birinchi bosqichda <see cref="MaxFailedLogins"/>, qulfdan keyin 1).
+    /// Har band qilish vaqti <see cref="LoginLockout.LastFailureAt"/> ga yoziladi; chegarada, lekin oxirgisi <see cref="StaleReservation"/>
+    /// dan eski bo'lsa — yakunlanmagan deb hisoblanadi: bitta haqiqiy urinish qoladi (xato bo'lsa — qulf).
+    /// </summary>
+    private static async Task<TimeSpan?> ReserveAttemptAsync(ServerDb db, UserAccount user, DateTimeOffset now)
     {
         await LockoutGate.WaitAsync();
         try
         {
-            var row = await db.LoginLockouts.FirstOrDefaultAsync(x => x.InstallationId == user.InstallationId && x.UserId == user.Id);
-            if (row is null)
+            var row = await LoadLockoutAsync(db, user);
+            if (row?.LockedUntil is { } until && until > now)
+                return until - now;
+            var isNew = row is null;
+            row ??= new LoginLockout { InstallationId = user.InstallationId, UserId = user.Id, LastFailureAt = now };
+            var limit = row.LockMinutes > 0 ? 1 : MaxFailedLogins;
+            if (row.Failures >= limit)
             {
-                row = new LoginLockout { InstallationId = user.InstallationId, UserId = user.Id };
-                db.LoginLockouts.Add(row);
+                if (now - row.LastFailureAt < StaleReservation)
+                    return TimeSpan.FromMinutes(NextLockMinutes(row)); // band qilinganlar tekshirilmoqda — natijasi qulf bo'lishi kutiladi
+                row.Failures = limit - 1; // yakunlanmagan band qilishlar eskirgan — bitta haqiqiy urinish qoladi
             }
-            else if (row.LockedUntil is { } until && until > now)
-                return until; // parallel urinish qulfni allaqachon qo'ygan
+            row.Failures++;
             row.LastFailureAt = now;
-            int? minutes = null;
-            if (row.LockMinutes > 0)
-                minutes = Math.Min(row.LockMinutes * 2, MaxLockMinutes); // qulf tugagan, kirilmagan — yangi xato: ikki barobar
-            else if (++row.Failures >= MaxFailedLogins)
-                minutes = FirstLockMinutes;
-            DateTimeOffset? locked = null;
+            await SaveLockoutAsync(db, row, isNew);
+            return null;
+        }
+        finally
+        {
+            LockoutGate.Release();
+        }
+    }
+
+    private static bool VerifyAccountPassword(string? password, string hash)
+    {
+        Interlocked.Increment(ref VerifyCalls);
+        return PasswordHasher.Verify(password, hash);
+    }
+
+    /// <summary>Qulf tugagan, kirilmagan — yangi xato ikki barobar; birinchi bosqich — <see cref="FirstLockMinutes"/>.</summary>
+    private static int NextLockMinutes(LoginLockout row) => row.LockMinutes > 0 ? Math.Min(row.LockMinutes * 2, MaxLockMinutes) : FirstLockMinutes;
+
+    /// <summary>
+    /// Noto'g'ri parol (band qilingan urinish xato bo'lib chiqdi): chegaraga yetsa — qulf (audit bilan). Qaytaradi: qulfning qolgan vaqti.
+    /// Band qilish o'chirilgan bo'lsa (parallel muvaffaqiyatli kirish) — xato yangidan sanaladi.
+    /// </summary>
+    private static async Task<TimeSpan?> RecordFailureAsync(ServerDb db, UserAccount user, HttpContext http, DateTimeOffset now)
+    {
+        await LockoutGate.WaitAsync();
+        try
+        {
+            var row = await LoadLockoutAsync(db, user);
+            if (row?.LockedUntil is { } until && until > now)
+                return until - now; // parallel urinish qulfni allaqachon qo'ygan
+            var isNew = row is null;
+            row ??= new LoginLockout { InstallationId = user.InstallationId, UserId = user.Id, Failures = 1 };
+            row.LastFailureAt = now;
+            int? minutes = row.LockMinutes > 0 || row.Failures >= MaxFailedLogins ? NextLockMinutes(row) : null;
             if (minutes is { } m)
             {
-                row.LockedUntil = locked = now + TimeSpan.FromMinutes(m);
+                row.LockedUntil = now + TimeSpan.FromMinutes(m);
                 row.LockMinutes = m;
                 row.Failures = 0;
                 db.AuditLog.Add(new AuditRecord
@@ -211,13 +259,49 @@ public static class AuthEndpoints
                     Comment = m == FirstLockMinutes ? $"ketma-ket {MaxFailedLogins} ta noto'g'ri parol" : "qulfdan keyin yana noto'g'ri parol",
                 });
             }
-            await db.SaveChangesAsync();
-            return locked;
+            await SaveLockoutAsync(db, row, isNew);
+            return minutes is { } locked ? TimeSpan.FromMinutes(locked) : null;
         }
         finally
         {
             LockoutGate.Release();
         }
+    }
+
+    /// <summary>
+    /// To'g'ri parol (Verify'dan keyin, sessiyadan OLDIN): shu orada parallel xato qulflagan bo'lsa — qolgan vaqt (429); aks holda
+    /// hisoblagich, band qilishlar va daraja o'chadi.
+    /// </summary>
+    private static async Task<TimeSpan?> ConfirmSuccessAsync(ServerDb db, UserAccount user, DateTimeOffset now)
+    {
+        await LockoutGate.WaitAsync();
+        try
+        {
+            var row = await LoadLockoutAsync(db, user);
+            if (row?.LockedUntil is { } until && until > now)
+                return until - now;
+            if (row is not null)
+                await ClearLockoutAsync(db, user.InstallationId, user.Id);
+            return null;
+        }
+        finally
+        {
+            LockoutGate.Release();
+        }
+    }
+
+    /// <summary>Har bosqichda bazadan yangi o'qiladi (kuzatilmaydi) — boshqa so'rovlar yozgani ko'rinadi.</summary>
+    private static Task<LoginLockout?> LoadLockoutAsync(ServerDb db, UserAccount user) =>
+        db.LoginLockouts.AsNoTracking().FirstOrDefaultAsync(x => x.InstallationId == user.InstallationId && x.UserId == user.Id);
+
+    private static async Task SaveLockoutAsync(ServerDb db, LoginLockout row, bool isNew)
+    {
+        if (isNew)
+            db.LoginLockouts.Add(row);
+        else
+            db.LoginLockouts.Update(row);
+        await db.SaveChangesAsync();
+        db.Entry(row).State = EntityState.Detached;
     }
 
     /// <summary>To'g'ri kirish (qulfdan tashqari), parol almashishi, operator tiklashi — qulf, hisoblagich va daraja o'chadi.</summary>

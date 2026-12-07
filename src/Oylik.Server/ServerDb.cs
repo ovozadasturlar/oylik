@@ -280,6 +280,7 @@ public sealed class LoginLockout
     public DateTimeOffset? LockedUntil { get; set; }
     /// <summary>Oxirgi qulf muddati, daqiqa (0 — muvaffaqiyatli kirishdan beri qulf bo'lmagan). Qulf tugagach yangi xato — ikki barobar.</summary>
     public int LockMinutes { get; set; }
+    /// <summary>Oxirgi band qilish yoki xato vaqti (yakunlanmagan band qilish shundan <c>AuthEndpoints.StaleReservation</c> o'tib eskiradi).</summary>
     public DateTimeOffset LastFailureAt { get; set; }
 }
 
