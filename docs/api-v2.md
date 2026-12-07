@@ -140,8 +140,13 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
 - **Desktop kaliti yolg'iz yozmaydi:** `LegacyDesktopSync` sukut `false`. Desktop kaliti bilan chaqiriladigan pairing-codes, join-codes,
   devices (ro'yxat/uzish), yuz PUT, terminal buyruqlari — v2 sessiya + rol (Admin yoki Buxgalter) talab qiladi.
 - **import-legacy:** fayl `Settings.InstallationId` ≠ so'rov o'rnatmasi → `409 INSTALLATION_MISMATCH`
-  (`?allowInstallationMismatch=true` — ongli ravishda). Commit'dan keyin bazadan qayta o'qib solishtiriladi (`Tables`/`Sums` — bazadan,
-  `Expected` — fayldan); voqea boshqa o'rnatmaga tegishli, yetim yoki manbasi (DeviceId) yo'qolgan bo'lsa → `409 IMPORT_MISMATCH`, rollback.
+  (`?allowInstallationMismatch=true` — ongli ravishda; desktop sukut «Yo'q» bilan so'raydi; ogohlantirish yoziladi). Yozuvdan keyin,
+  **commit'dan oldin** shu tranzaksiyada bazadan qayta o'qib solishtiriladi: javobdagi `Tables`/`Sums` — bazadan, `Expected` — fayldan
+  (RolePins va Devices ko'chirilmaydi va sanalmaydi). Son yoki yig'indi farqi, voqea yozilmagan, yetim, boshqa o'rnatmada, farqli
+  (xodim/tur/vaqt) yoki manbasi boshqa o'rnatmada/yo'qolgan bo'lsa → rollback + `409 IMPORT_MISMATCH` (Detail: «sabab: son (≤5 Id)»;
+  `current` — bazadan o'qilgan javob). Terminal manbasi: hech qayerda yo'q qurilma o'sha Id bilan «Terminal (ko'chirilgan)» bo'lib
+  yaratiladi; qurilma faqat boshqa o'rnatmada bo'lsa — 409 (avval `admin merge-installation`). Voqea offset'i o'rnatma zonasidan;
+  tombstone serverdagi faol nusxani nofaol qiladi; audit maydonlari kesiladi, EmployeeId/PeriodId to'ldiriladi.
 - **Tiklash** faqat server operatoridan (server konsoli/CLI, audit bilan); ro'yxat kaliti faqat YANGI o'rnatma yaratadi.
   `POST /api/installations` — urinishlar cheklangan (429). Hisob qulfi: ketma-ket noto'g'ri parol → `429 ACCOUNT_LOCKED`.
 - **Texnik xizmat rejimi** (`admin maintenance on|off`, bayroq bazada): `/api` ostidagi GET/HEAD/OPTIONS bo'lmagan har so'rov
