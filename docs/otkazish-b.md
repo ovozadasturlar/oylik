@@ -73,7 +73,8 @@ o'z kalitlari bilan ishlashda davom etadi.
         Group-Object { "qurilma $($_.deviceId) · serverdan: $($null -ne $_.serverSeq)" } | Select-Object Count, Name
       ```
       `serverdan: False` — eski desktopning o'zi yozgani (qo'lda yoki terminaldan o'qigan). Shunday voqealar va A da o'sha kunlarga
-      voqealar bo'lsa — yaqin takror xavfi: merge dry-run va `period-diff` dagi «Yaqin takror» qatori 0 bo'lishi shart (§1.7).
+      voqealar bo'lsa — yaqin takror xavfi. Mashqda (4) dan keyin `period-diff` (§1.7) «Yaqin takror: N» ni ko'rsatadi: N ≤ 20 —
+      o'tkazish kuni §1.7 (4) bo'yicha qo'lda; N > 20 — o'tkazishdan OLDIN `oy` ga.
    6. Vaqtinchalik konteyner va nusxa baza o'chiriladi.
 3. **Zaxira:** `pg_dump` (mijoz compose'ida zaxira xizmati bo'lsa — o'sha; repodagi compose'da yo'q — `docs/server-postgres.md`
    «Zaxira nusxa» buyrug'i jadval bilan) + offsite; tiklash mashqi. Eski exe/baza/agent fayllari nusxasi — o'tkazish kuni §1.1–§1.2
@@ -154,12 +155,22 @@ o'z kalitlari bilan ishlashda davom etadi.
       serverda shu xodimning oydagi faylda yo'q tirik voqealari va bekor holati farqli voqealari. «Yaqin, turi boshqa» — faqat
       ma'lumot. Kod: **0** — davom; **0 dan boshqa har qanday kod — to'xtash** (3 — kunbay qatorda farq, faylda bor/serverda yo'q
       qator, voqeasiz Jadval farqi «— voqeadan emas», yopiq oyda HAR QANDAY farq yoki ochiq oyda yaqin takror; 1/2 —
-      fayl/argument xatosi: yo'l, oy). Yopiq oyda yaqin takror — faqat ma'lumot. Tugagach fayl
-      konteynerdan o'chiriladi (ism va oylik bor): `docker exec -u 0 <konteyner> rm -f /tmp/chiqish.json`. Kod 0 bo'lsa ham: har
+      fayl/argument xatosi: yo'l, oy). Yopiq oyda yaqin takror — faqat ma'lumot. Oxirgi period-diff'dan
+      keyin fayl konteynerdan o'chiriladi (ism va oylik bor): `docker exec -u 0 <konteyner> rm -f /tmp/chiqish.json`. Kod 0 bo'lsa ham: har
       farqli **Jadval** tabeli merge hisobotida (§1.5) «tabel N: … voqea K (sana: son)» qatorida SHU oy sanasi bilan bo'lishi kutiladi.
       Bo'lmasa — buxgalter desktopda Davomat'da o'sha xodimning faylda yo'q voqealarini ko'radi (eksportdan keyin kelgan telefon/
       terminal voqeasi — normal); tushunib bo'lmasa → **to'xtash**, `oy` ga. Yopiq oylar uchun ham shu buyruq — «Farq yo'q» va kod 0
       kutiladi.
+   4. **Ochiq oyda «Yaqin takror (≤2 daq): N» > 0** (kod 3) — bitta tap ikki nusxada: noutbukdagisi (eski desktop yozgan, fayldan
+      kelgan) va §1.5 da A dan ko'chgani (telefon/terminal/agent). Noutbuk ma'lumoti eski oynada tekshirilgan. Ingest paytida
+      A10 ham 2 daqiqa ichidagi ikkinchi tapni qabul qilmasdi:
+      - **N ≤ 20** — buxgalter Davomat'da period-diff ko'rsatgan tabellar bo'yicha har juftdan **merge nusxasini** (manbasi A
+        telefoni/terminali) «Bekor qilish (sabab)» bilan bekor qiladi, sabab: `o'tkazishda takror (A10)`. Noutbuk nusxasi (`qo'lda`
+        yoki eski desktop yozgan) QOLADI. Ikkala nusxaning vaqti va manbasi bir xil bo'lsa — istalgan bittasi. **Istisno:** buxgalter
+        noutbuk nusxasini xato deb bilsa, o'shani bekor qiladi; bu holat (tabel, sana) yozib qo'yiladi.
+      - **N > 20** — **to'xtash**, `oy` ga: ko'p qo'lda bekor qilish xatoga olib keladi, alohida yechim kerak. N ni oldindan
+        §0.2 (5) o'lchovi va mashq ko'rsatadi.
+      Keyin period-diff QAYTA: «Yaqin takror (≤2 daq): 0» va kod 0 bo'lsagina davom.
 8. **Hisoblar:** Sozlamalar → Hisoblar: buxgalter (Buxgalter), rahbar (Rahbar), kerak bo'lsa qorovul (parol ≥ 8 belgi); `admin`
    paroli almashtiriladi (o'z paroli — joriy parol so'raladi). Ketma-ket 5 noto'g'ri parol hisobni vaqtincha qulflaydi (1, 2, 4, 8,
    ko'pi bilan 15 daqiqa; ekranda qolgan daqiqa) — kutish yoki Admin parol o'rnatadi / server konsolida `admin reset-password`.
