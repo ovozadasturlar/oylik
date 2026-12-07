@@ -74,7 +74,7 @@ public sealed class PayrollWorkspace
     private List<Domain.ScheduleOverride> _overrides = [];
     private List<Domain.ExcusedDay> _excused = [];
     private readonly List<Domain.AttendanceEvent> _events = [];
-    private (DateTimeOffset From, DateTimeOffset To)? _eventWindow;
+    private List<(DateTimeOffset From, DateTimeOffset To)> _eventWindows = []; // yuklangan oraliqlar (birlashtirilgan, UTC)
     private IReadOnlyDictionary<Guid, Domain.EmployeeAttendance>? _analysis;
 
     public DateTimeOffset Now => clock.GetUtcNow();
@@ -146,28 +146,78 @@ public sealed class PayrollWorkspace
         OvertimeValue = s.OvertimeValue,
     };
 
-    /// <summary>Oylar (± 1 kun — tungi smena) davomati xotirada bo'lishini ta'minlaydi; oyna faqat kengayadi.</summary>
+    /// <summary>
+    /// Oy chegarasidan tashqari yuklanadigan zaxira (tungi smena: oy oxiridagi In'ning Out'i keyingi oyda). Juftlik chegarasi —
+    /// smena + <see cref="Api.ShiftPairingSlack"/> (sutkalik → 28 soat) — undan katta: oy ichidagi In bilan zaxiradan tashqaridagi
+    /// voqea juftlashmaydi.
+    /// </summary>
+    public static readonly TimeSpan EventMargin = TimeSpan.FromDays(2);
+
+    /// <summary>
+    /// So'ralgan oylar davomati xotirada bo'lishini ta'minlaydi (#10): har oy alohida — mahalliy zona chegaralarida
+    /// ± <see cref="EventMargin"/>; faqat hali yuklanmagan qismlar so'raladi. Oylar orasidagi voqealar yuklanmaydi (eski oy ochilsa —
+    /// o'sha oydan bugungacha hammasi emas). Natija bir xil: juftlash har xodimda ketma-ket, zaxiradagi birinchi voqeadan keyin holat
+    /// (ochiq In bor/yo'q) oldingi voqealarga bog'liq emas, oy ichidagi In'ning juftlashish masofasi zaxiradan qisqa.
+    /// </summary>
     public async Task EnsureEventsAsync(IEnumerable<Domain.MonthKey> months)
     {
-        var keys = months.ToList();
-        if (keys.Count == 0)
+        var requested = Merge(months.Distinct().Select(MonthWindow));
+        var missing = requested.SelectMany(w => Subtract(w, _eventWindows)).ToList();
+        if (missing.Count == 0)
             return;
-        var from = new DateTimeOffset(keys.Min().FirstDay.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).AddDays(-2);
-        var to = new DateTimeOffset(keys.Max().Next().FirstDay.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).AddDays(2);
-        if (_eventWindow is { } w)
+        var have = _events.Select(e => e.Id).ToHashSet(); // PutEvent qo'shgan (oynadan tashqari) voqea takrorlanmasin
+        foreach (var (from, to) in missing)
         {
-            if (from >= w.From && to <= w.To)
-                return;
-            from = from < w.From ? from : w.From;
-            to = to > w.To ? to : w.To;
+            var rows = await db.Events.AsNoTracking()
+                .Where(e => e.InstallationId == InstallationId && e.OccurredAtUtc >= from && e.OccurredAtUtc < to)
+                .ToListAsync();
+            _events.AddRange(rows.Where(r => have.Add(r.Id)).Select(ToDomain));
         }
-        var rows = await db.Events.AsNoTracking()
-            .Where(e => e.InstallationId == InstallationId && e.OccurredAtUtc >= from && e.OccurredAtUtc < to)
-            .ToListAsync();
-        _events.Clear();
-        _events.AddRange(rows.Select(ToDomain));
-        _eventWindow = (from, to);
+        _eventWindows = Merge(_eventWindows.Concat(requested));
         _analysis = null;
+    }
+
+    /// <summary>Oy oynasi (UTC — Npgsql timestamptz faqat 0 offset oladi): mahalliy oy boshi − zaxira … keyingi oy boshi + zaxira.</summary>
+    private (DateTimeOffset From, DateTimeOffset To) MonthWindow(Domain.MonthKey key) =>
+        ((LocalMidnight(key.FirstDay) - EventMargin).ToUniversalTime(), (LocalMidnight(key.Next().FirstDay) + EventMargin).ToUniversalTime());
+
+    private DateTimeOffset LocalMidnight(DateOnly day)
+    {
+        var local = day.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(local, Zone.GetUtcOffset(local));
+    }
+
+    /// <summary>Kesishgan/tutash oraliqlar birlashtiriladi (vaqt bo'yicha tartibda).</summary>
+    private static List<(DateTimeOffset From, DateTimeOffset To)> Merge(IEnumerable<(DateTimeOffset From, DateTimeOffset To)> windows)
+    {
+        var merged = new List<(DateTimeOffset From, DateTimeOffset To)>();
+        foreach (var w in windows.OrderBy(w => w.From))
+        {
+            if (merged.Count > 0 && w.From <= merged[^1].To)
+                merged[^1] = (merged[^1].From, w.To > merged[^1].To ? w.To : merged[^1].To);
+            else
+                merged.Add(w);
+        }
+        return merged;
+    }
+
+    /// <summary><paramref name="window"/> ning <paramref name="loaded"/> qoplamagan qismlari.</summary>
+    private static IEnumerable<(DateTimeOffset From, DateTimeOffset To)> Subtract((DateTimeOffset From, DateTimeOffset To) window,
+        IEnumerable<(DateTimeOffset From, DateTimeOffset To)> loaded)
+    {
+        var from = window.From;
+        foreach (var l in loaded.OrderBy(l => l.From))
+        {
+            if (l.To <= from || l.From >= window.To)
+                continue;
+            if (l.From > from)
+                yield return (from, l.From);
+            from = l.To;
+            if (from >= window.To)
+                yield break;
+        }
+        if (from < window.To)
+            yield return (from, window.To);
     }
 
     public static Domain.AttendanceEvent ToDomain(AttendanceEvent e) => new()
