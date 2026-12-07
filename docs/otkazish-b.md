@@ -73,7 +73,9 @@ o'z kalitlari bilan ishlashda davom etadi.
    `docker load -i oylik-server-<sana>.tar` → `.env` da `OYLIK_VERSION=<sana>`; compose/`.env` da `Oylik__LegacyDesktopSync` `true`
    qilib qo'yilmagan (sukut `false` — eski exe'lar «Dastur yangilansin» oladi va yoza olmaydi) → `docker compose up -d --no-deps
    oylik-server` → **darhol** `admin maintenance on` (telefon va agent yozuvlari 503 — ular navbatda kutadi) → `GET /api/health`:
-   `status: ok`, `version: 0.3.0`, `protocol: 2`; loglarda migratsiyalar xatosiz.
+   `status: ok`, `version: 0.3.0`, `protocol: 2`; loglarda migratsiyalar xatosiz. `admin maintenance` (argumentsiz) — «YOQIQ».
+   Rejimda o'tadi: o'qish (GET), login/logout, JOIN, ulanish kodi, eski bazadan ko'chirish, kalitlar, hisoblar; qolgan yozuvlar —
+   503 (navbatda kutadi). Rejimda yuz yuklamang va terminal buyrug'i bermang (natijasi 503 — buyruq «bajarilmoqda» bo'lib qoladi).
 4. **Admin va birinchi kod** (server konsolida; parol va kod faqat ekranda, foydalanuvchiga aytiladi, hech qayerga yozilmaydi):
    ```
    admin reset-password --installation <haqiqiy o'rnatma Id>      → login: admin, yangi parol
@@ -111,7 +113,8 @@ o'z kalitlari bilan ishlashda davom etadi.
     - Boshqa o'rnatmada bo'lsa (§1.5 dagi A): birinchi kompyuterda Sozlamalar → «Ulanish kodi» → turi **Agent** → agent tray
       «Sozlamalar…» → «Ulanish» kod bilan → agent **tabel ↔ ism tekshiruvi** natijasini ko'rsatadi (mos kelmaganlar bo'lsa —
       to'xtash, foydalanuvchi qarori) → tasdiq. Kursor saqlanadi: eski tanishlar qayta yuborilmaydi, to'xtash paytidagilari keladi;
-      yuzlar qayta tekshiriladi.
+      yuzlar qayta tekshiriladi. Kod tekshiruvdan oldin ishlatiladi: «Yo'q» bosilsa yoki to'xtatilsa — serverda ishlatilmagan agent
+      kaliti qoladi (Sozlamalar → «Kompyuterlar» → «Bekor qilish»), qayta urinish — yangi kod bilan.
     Tekshiruv: tray «ulandi», desktopda terminallar holati.
 11. **Texnik xizmat tugadi:** `admin maintenance off` → telefon va agent navbatidagi tanishlar yetib keladi. Terminalda tanish →
     desktoplarda 2–10 s ichida; o'tkazish paytidagi tanishlar Davomat'da manba (eshik) nomi bilan.
@@ -129,7 +132,9 @@ o'z kalitlari bilan ishlashda davom etadi.
 - 5-qadam (merge) dan keyin: 5-qadam oldidagi dump'dan.
 - 7-qadamdan keyin (yangi desktopda yozuvlar bo'lgan): serverni qaytarish = o'sha yozuvlar yo'qoladi — faqat foydalanuvchi qarori
   bilan.
-- Agent: eski `Oylik.Agent.exe`, `agent.json`, `agent.db` zaxiradan.
+- Agent: eski `Oylik.Agent.exe`, `agent.json`, `agent.db` zaxiradan — uchalasi birga (eski exe yangi `agent.json` maydonlarini, masalan
+  `initialLookBackDays`, rad etadi).
+- Texnik rejim paytida olingan dump'dan tiklansa, bayroq yoqiq holda tiklanadi → `admin maintenance off`.
 
 ## 3. Qabul ro'yxati
 
