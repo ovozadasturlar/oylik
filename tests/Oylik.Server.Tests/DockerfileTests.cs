@@ -166,4 +166,14 @@ public sealed partial class DockerfileTests
         Read(".env.example").Split('\n').Where(l => l.Contains("OYLIK_DB_CONNECTION=", StringComparison.Ordinal))
             .Should().NotBeEmpty().And.OnlyContain(l => !l.Contains("Password", StringComparison.OrdinalIgnoreCase), "namuna satri parolsiz");
     }
+
+    /// <summary>B4 (N1): server hovuzi PG ulanish chegarasidan (sukut 100) kichik — so'rovlar to'lqini navbatda kutadi, 500 emas.</summary>
+    [Fact]
+    public void Connection_pool_stays_below_the_postgres_connection_limit()
+    {
+        var connection = ConnectionStringLine().Match(Read("docker-compose.yml")).Value;
+        var size = Regex.Match(connection, @"Maximum Pool Size=(\d+)");
+        size.Success.Should().BeTrue("hovuz chegarasi ulanish satrida");
+        int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture).Should().BeInRange(1, 90);
+    }
 }

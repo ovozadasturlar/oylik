@@ -49,7 +49,8 @@ services:
       Server__LanPort: ${OYLIK_PORT:-5000}
       # Parol ulanish satrida EMAS (3h): parolda «;» yoki «=» bo'lsa satr buzilardi. Npgsql parolni PGPASSWORD env'dan o'zi oladi
       # (satrda Password= bo'lsa — o'sha ustun). external-pg override ham shu PGPASSWORD'dan foydalanadi.
-      ConnectionStrings__Oylik: Host=db;Port=5432;Database=oylik;Username=oylik
+      # Hovuz PG ulanish chegarasidan (sukut 100) kichik: to'lqinda so'rovlar navbatda kutadi, PG «too many clients» bermaydi
+      ConnectionStrings__Oylik: Host=db;Port=5432;Database=oylik;Username=oylik;Maximum Pool Size=50
       PGPASSWORD: ${OYLIK_DB_PASSWORD:-}
     depends_on:
       db:
