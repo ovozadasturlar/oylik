@@ -18,7 +18,10 @@ public sealed class MaintenanceMode(IServiceScopeFactory scopes, IConfiguration 
     public const int RetryAfterSeconds = 60;
     public const string Title = "Server texnik xizmatda — yozuv keyinroq qabul qilinadi (o'qish ishlaydi).";
 
-    /// <summary>Rejim yoqiq bo'lsa ham o'tadigan yozuv yo'llari — runbook §6–§10 shu rejimda bajariladi. Nomi — test va hujjat uchun.</summary>
+    /// <summary>
+    /// Rejim yoqiq bo'lsa ham o'tadigan yozuv yo'llari — runbook §6–§10 va o'tkazish yo'riqnomasi §1.7 (4) shu rejimda bajariladi.
+    /// Nomi — test va hujjat uchun. Faqat 503 ni o'tkazib yuboradi: autentifikatsiya va rol tekshiruvi endpoint'da o'zgarmaydi.
+    /// </summary>
     public sealed record AllowedWrite(string Name, string Description, Func<string, PathString, bool> Matches);
 
     public static readonly IReadOnlyList<AllowedWrite> Allowed =
@@ -27,23 +30,27 @@ public sealed class MaintenanceMode(IServiceScopeFactory scopes, IConfiguration 
         new("logout", "POST " + ApiV2.Routes.Logout, (m, p) => m == "POST" && Is(p, ApiV2.Routes.Logout)),
         new("join", "POST " + Api.Routes.JoinInstallation + " (kompyuter/agent ulanishi, §6, §9, §10)",
             (m, p) => m == "POST" && Is(p, Api.Routes.JoinInstallation)),
-        new("join-codes", "POST /api/installations/{id}/join-codes (§9, §10)", (m, p) => m == "POST" && IsJoinCodes(p)),
+        new("join-codes", "POST /api/installations/{id}/join-codes (§9, §10)", (m, p) => m == "POST" && IsIdAction(p, Api.Routes.Installations, "join-codes")),
         new("import-legacy", "POST " + ApiV2.Routes.ImportLegacy + " (§7)", (m, p) => m == "POST" && Is(p, ApiV2.Routes.ImportLegacy)),
         new("admin-keys", ApiV2.Routes.AdminKeys + "/** (kalitlarni bekor qilish, §9)", (_, p) => p.StartsWithSegments(ApiV2.Routes.AdminKeys)),
         new("users", ApiV2.Routes.Users + "/** (hisoblar, parol, §8)", (_, p) => p.StartsWithSegments(ApiV2.Routes.Users)),
         new("sessions", ApiV2.Routes.Sessions + "/** (§8)", (_, p) => p.StartsWithSegments(ApiV2.Routes.Sessions)),
+        // §1.7 (4) yaqin takrorni bekor qilish — faqat v2 bekor qilish (Admin/Buxgalter). Qo'lda qo'shish (POST .../events),
+        // v1 telefon voqeasi va v1 bekor qilish (/api/attendance/events/...) 503 da qoladi.
+        new("void-event", "POST " + ApiV2.Routes.AttendanceEvents + "/{id}/void (§1.7 (4) yaqin takrorni bekor qilish)",
+            (m, p) => m == "POST" && IsIdAction(p, ApiV2.Routes.AttendanceEvents, "void")),
     ];
 
     private static bool Is(PathString path, string route) =>
         path.StartsWithSegments(route, out var rest) && (!rest.HasValue || rest.Value == "/");
 
-    /// <summary><c>/api/installations/{guid}/join-codes</c></summary>
-    private static bool IsJoinCodes(PathString path)
+    /// <summary>Aynan <c>{prefix}/{guid}/{action}</c> — ortiqcha segment yoki guid bo'lmagan Id o'tmaydi.</summary>
+    private static bool IsIdAction(PathString path, string prefix, string action)
     {
-        if (!path.StartsWithSegments(Api.Routes.Installations, out var rest) || rest.Value is not { } tail)
+        if (!path.StartsWithSegments(prefix, out var rest) || rest.Value is not { } tail)
             return false;
         var parts = tail.Trim('/').Split('/');
-        return parts.Length == 2 && Guid.TryParse(parts[0], out _) && string.Equals(parts[1], "join-codes", StringComparison.OrdinalIgnoreCase);
+        return parts.Length == 2 && Guid.TryParse(parts[0], out _) && string.Equals(parts[1], action, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Bu so'rov rejimga bo'ysunadimi: <c>/api</c> ostida, yozuv metodi, istisno emas.</summary>

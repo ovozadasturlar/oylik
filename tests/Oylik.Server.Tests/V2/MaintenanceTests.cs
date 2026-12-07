@@ -133,6 +133,7 @@ public abstract class MaintenanceScenarios : IAsyncLifetime
         ["admin-keys"] = [("POST", ApiV2.Routes.RevokeKey(Guid.NewGuid()))],
         ["users"] = [("POST", ApiV2.Routes.Users), ("PATCH", ApiV2.Routes.User(Guid.NewGuid())), ("POST", ApiV2.Routes.UserPassword(Guid.NewGuid()))],
         ["sessions"] = [("DELETE", ApiV2.Routes.Session(Guid.NewGuid()))],
+        ["void-event"] = [("POST", ApiV2.Routes.VoidEvent(Guid.NewGuid()))],
     };
 
     protected async Task Cli_shows_turns_on_and_off_persists_and_audits_each_installation()
@@ -202,8 +203,8 @@ public abstract class MaintenanceScenarios : IAsyncLifetime
     protected async Task Each_allowed_entry_passes_and_list_is_exactly_the_agreed_one()
     {
         MaintenanceMode.Allowed.Select(a => a.Name).Should().BeEquivalentTo(
-            ["login", "logout", "join", "join-codes", "import-legacy", "admin-keys", "users", "sessions"],
-            "ro'yxat oy bilan kelishilgan (runbook §6–§10); o'zgarsa — ongli ravishda, testi bilan");
+            ["login", "logout", "join", "join-codes", "import-legacy", "admin-keys", "users", "sessions", "void-event"],
+            "ro'yxat oy bilan kelishilgan (runbook §6–§10, yo'riqnoma §1.7 (4)); o'zgarsa — ongli ravishda, testi bilan");
         AllowedSamples.Keys.Should().BeEquivalentTo(MaintenanceMode.Allowed.Select(a => a.Name), "har bandga namuna so'rov");
 
         await CliAsync("on");
@@ -248,6 +249,63 @@ public abstract class MaintenanceScenarios : IAsyncLifetime
         (await HubAsync(_mainKey)).State.Should().Be(HubConnectionState.Connected);
 
         (await admin.PostAsync(ApiV2.Routes.Logout, null)).IsSuccessStatusCode.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Yo'riqnoma §1.7 (4): rejim yoqiq paytda buxgalter yaqin takrorning merge nusxasini v2 orqali bekor qiladi. Gate faqat 503 ni
+    /// o'tkazadi — rol tekshiruvi o'zgarmaydi (Rahbar 403). Boshqa davomat yozuvlari (qo'lda qo'shish, v1 telefon voqeasi va bekor
+    /// qilish) va bekor qilish yo'liga o'xshash, lekin aynan shu shaklda bo'lmagan yo'llar 503 da qoladi.
+    /// </summary>
+    protected async Task Bux_voids_event_during_maintenance_other_attendance_writes_stay_blocked()
+    {
+        const string reason = "o'tkazishda takror (A10)";
+        var employee = TestServer.Employee("Sinov Xodim") with { TabelNo = "1" };
+        await TestServer.PutEmployeesAsync(_desktop, employee);
+        var (phone, _) = await Server.PairAsync(_desktop, _installation);
+        var merged = new AttendanceEventDto(Guid.NewGuid(), employee.Id, AttendanceType.In, Server.Clock.GetUtcNow(), null);
+        (await phone.PostAsJsonAsync(Api.Routes.Events, new[] { merged }, Api.Json)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var (admin, _) = await Server.LoginV2Async(_mainKey, "admin", _password);
+        foreach (var (login, role) in new[] { ("bux", UserRole.Buxgalter), ("rahbar", UserRole.Rahbar) })
+            (await admin.PostAsJsonAsync(ApiV2.Routes.Users, new CreateUserRequest(login, "Sinov " + login, role, "parol-1234"), Api.Json))
+                .IsSuccessStatusCode.Should().BeTrue();
+        var (bux, _) = await Server.LoginV2Async(_mainKey, "bux", "parol-1234");
+        var (rahbar, _) = await Server.LoginV2Async(_mainKey, "rahbar", "parol-1234");
+
+        await CliAsync("on");
+
+        // Boshqa davomat yozuvlari — 503 (haqiqiy token bilan ham)
+        await ShouldBeMaintenanceAsync(await bux.PostAsJsonAsync(ApiV2.Routes.AttendanceEvents,
+            new CreateManualEventRequest(employee.Id, AttendanceType.Out, Server.Clock.GetUtcNow()), Api.Json), "v2 qo'lda qo'shish");
+        await ShouldBeMaintenanceAsync(await phone.PostAsJsonAsync(Api.Routes.Events,
+            new[] { merged with { Id = Guid.NewGuid(), Type = AttendanceType.Out } }, Api.Json), "v1 telefon voqeasi");
+        await ShouldBeMaintenanceAsync(await phone.PostAsJsonAsync(Api.Routes.VoidEvent(merged.Id), new VoidEventRequest(reason), Api.Json),
+            "v1 bekor qilish (telefon o'z voqeasini)");
+        await ShouldBeMaintenanceAsync(await bux.PostAsJsonAsync(ApiV2.Routes.VoidEvent(merged.Id) + "/extra", new VoidEventRequest(reason), Api.Json),
+            "ortiqcha segment");
+        await ShouldBeMaintenanceAsync(await bux.PostAsJsonAsync(ApiV2.Routes.AttendanceEvents + "/takror/void", new VoidEventRequest(reason), Api.Json),
+            "Id guid emas");
+        await ShouldBeMaintenanceAsync(await bux.PostAsJsonAsync($"{ApiV2.Routes.AttendanceEvents}/{merged.Id}", new VoidEventRequest(reason), Api.Json),
+            "void'siz");
+
+        // Rol tekshiruvi o'zgarmaydi: Rahbar — 403, 503 emas
+        var denied = await rahbar.PostAsJsonAsync(ApiV2.Routes.VoidEvent(merged.Id), new VoidEventRequest(reason), Api.Json);
+        denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await denied.Content.ReadFromJsonAsync<ProblemDto>(Api.Json))!.Code.Should().Be(ProblemCodes.NoPermission);
+
+        // Buxgalter bekor qiladi
+        var res = await bux.PostAsJsonAsync(ApiV2.Routes.VoidEvent(merged.Id), new VoidEventRequest(reason), Api.Json);
+        res.StatusCode.Should().Be(HttpStatusCode.OK, "§1.7 (4) rejim yoqiq paytda");
+        (await res.Content.ReadFromJsonAsync<EventV2Dto>(Api.Json))!.Should().Match<EventV2Dto>(e => e.IsVoided && e.VoidReason == reason);
+
+        using (var scope = Server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+            (await db.Events.AsNoTracking().SingleAsync(e => e.Id == merged.Id)).Should()
+                .Match<AttendanceEvent>(e => e.IsVoided && e.VoidReason == reason);
+            (await db.Events.AsNoTracking().CountAsync(e => e.InstallationId == _installation)).Should().Be(1, "503 olgan yozuvlar saqlanmagan");
+        }
+        var audit = (await bux.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?employeeId={employee.Id}", Api.Json))!;
+        audit.Items.Should().ContainSingle(a => a.Action == "AttendanceEvent.Voided").Which.UserLogin.Should().Be("bux");
     }
 
     protected async Task Cli_revoked_key_hub_connection_is_aborted_within_seconds()
@@ -311,6 +369,7 @@ public sealed class MaintenanceTests : MaintenanceScenarios
     [Fact] public Task Every_write_outside_the_list_gets_503_and_none_without_maintenance_() => Every_write_outside_the_list_gets_503_and_none_without_maintenance();
     [Fact] public Task Each_allowed_entry_passes_and_list_is_exactly_the_agreed_one_() => Each_allowed_entry_passes_and_list_is_exactly_the_agreed_one();
     [Fact] public Task Runbook_steps_work_during_maintenance_() => Runbook_steps_work_during_maintenance();
+    [Fact] public Task Bux_voids_event_during_maintenance_other_attendance_writes_stay_blocked_() => Bux_voids_event_during_maintenance_other_attendance_writes_stay_blocked();
     [Fact] public Task Cli_revoked_key_hub_connection_is_aborted_within_seconds_() => Cli_revoked_key_hub_connection_is_aborted_within_seconds();
     [Fact] public Task Cached_flag_is_picked_up_without_restart_() => Cached_flag_is_picked_up_without_restart();
 }
@@ -344,6 +403,7 @@ public sealed class MaintenancePostgresTests : MaintenanceScenarios
     [PostgresFact] public Task Every_write_outside_the_list_gets_503_and_none_without_maintenance_() => Every_write_outside_the_list_gets_503_and_none_without_maintenance();
     [PostgresFact] public Task Each_allowed_entry_passes_and_list_is_exactly_the_agreed_one_() => Each_allowed_entry_passes_and_list_is_exactly_the_agreed_one();
     [PostgresFact] public Task Runbook_steps_work_during_maintenance_() => Runbook_steps_work_during_maintenance();
+    [PostgresFact] public Task Bux_voids_event_during_maintenance_other_attendance_writes_stay_blocked_() => Bux_voids_event_during_maintenance_other_attendance_writes_stay_blocked();
     [PostgresFact] public Task Cli_revoked_key_hub_connection_is_aborted_within_seconds_() => Cli_revoked_key_hub_connection_is_aborted_within_seconds();
     [PostgresFact] public Task Cached_flag_is_picked_up_without_restart_() => Cached_flag_is_picked_up_without_restart();
 }
