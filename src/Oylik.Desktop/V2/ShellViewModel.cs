@@ -102,6 +102,13 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _retry;
     private int _retryIndex;
     private bool _disposed;
+    private bool _realtimeLost;
+    private bool _refreshAgain;
+
+    /// <summary>
+    /// 3c: ochiq bo'limlarning oxirgi to'liq qayta o'qilishi (qayta ulanish / server qaytdi / qayta kirish); testlar kutadi.
+    /// </summary>
+    public Task Refreshing { get; private set; } = Task.CompletedTask;
     private readonly ClientHome? _home;
     private UiSettings _uiSettings;
 
@@ -120,6 +127,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         _api.StateChanged += state => _ui(() => OnApiState(state));
         _api.SessionExpired += () => _ui(OnSessionExpired);
         _api.Nudged += nudge => _ui(() => OnNudged(nudge));
+        _api.RealtimeChanged += state => _ui(() => OnRealtime(state));
         Strings.LanguageChanged += RefreshTexts;
     }
 
@@ -257,7 +265,10 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             StopRetry();
             _retryIndex = 0;
             MissingReason = null;
+            var wasMissing = Overlay == ShellOverlay.ServerMissing;
             Overlay = _api.Session is not null ? ShellOverlay.None : ShellOverlay.Login;
+            if (wasMissing && Overlay == ShellOverlay.None)
+                RefreshOpenPages(); // 3c: server yo'q paytidagi o'zgarishlar (sessiyasiz bo'lsa — qayta kirgach, OnSignedIn)
         }
         catch (ProtocolMismatchException ex)
         {
@@ -324,6 +335,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         if (!keepWorkspace)
             BuildWorkspace(session.User.Role);
         Overlay = ShellOverlay.None;
+        if (keepWorkspace)
+            RefreshOpenPages(); // 3c: sessiya tugagan (yoki server yo'q) paytdagi o'zgarishlar
     }
 
     private void BuildWorkspace(UserRole role)
@@ -411,20 +424,68 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     {
         if (_disposed || SignedInUser is null)
             return;
+        _ = Dispatch(nudge);
+    }
+
+    private List<Task> Dispatch(SyncNudge nudge)
+    {
+        var tasks = new List<Task>();
         if (_pages.GetValueOrDefault(V2Page.Payroll) is PayrollPageViewModel payroll)
-            _ = payroll.OnNudge(nudge);
+            tasks.Add(payroll.OnNudge(nudge));
         if (_pages.GetValueOrDefault(V2Page.Employees) is EmployeesPageViewModel employees)
-            _ = employees.OnNudge(nudge);
+            tasks.Add(employees.OnNudge(nudge));
         if (_pages.GetValueOrDefault(V2Page.Attendance) is AttendancePageViewModel attendance)
-            _ = attendance.OnNudge(nudge);
+            tasks.Add(attendance.OnNudge(nudge));
         if (_pages.GetValueOrDefault(V2Page.Periods) is PeriodsPageViewModel periods)
-            _ = periods.OnNudge(nudge);
+            tasks.Add(periods.OnNudge(nudge));
         if (_pages.GetValueOrDefault(V2Page.Settings) is SettingsPageViewModel settings)
-            _ = settings.OnNudge(nudge);
+            tasks.Add(settings.OnNudge(nudge));
         if (_pages.GetValueOrDefault(V2Page.Today) is TodayPanelViewModel today)
-            _ = today.OnNudge(nudge);
+            tasks.Add(today.OnNudge(nudge));
         if (_pages.GetValueOrDefault(V2Page.Audit) is AuditPageViewModel audit)
-            _ = audit.OnNudge(nudge);
+            tasks.Add(audit.OnNudge(nudge));
+        return tasks;
+    }
+
+    /// <summary>
+    /// 3c: realtime uzilib qayta ulandi (Disconnected → [Connecting →] Connected) — uzilish paytidagi turtkilar yo'qolgan, ochiq
+    /// bo'limlar to'liq qayta o'qiladi. Birinchi ulanish (Off/Connecting → Connected) — yo'q: bo'lim endigina yuklangan.
+    /// </summary>
+    private void OnRealtime(Oylik.Client.Connection.RealtimeState state)
+    {
+        if (state == Oylik.Client.Connection.RealtimeState.Disconnected)
+            _realtimeLost = true;
+        else if (state == Oylik.Client.Connection.RealtimeState.Connected && _realtimeLost)
+        {
+            _realtimeLost = false;
+            RefreshOpenPages();
+        }
+    }
+
+    /// <summary>
+    /// 3c: ochiq bo'limlar <see cref="SyncTopic.All"/> turtkisi bilan qayta o'qiladi — joyida (tanlov, tahrirdagi katak, yozilgan,
+    /// saqlanmagan qiymat saqlanadi). Yangilash ketayotganda yana so'ralsa — undan keyin bir marta (ko'p emas).
+    /// </summary>
+    private void RefreshOpenPages()
+    {
+        if (_disposed || SignedInUser is null || _pages.Count == 0)
+            return;
+        if (!Refreshing.IsCompleted)
+        {
+            _refreshAgain = true;
+            return;
+        }
+        Refreshing = RefreshLoopAsync();
+    }
+
+    private async Task RefreshLoopAsync()
+    {
+        do
+        {
+            _refreshAgain = false;
+            await Task.WhenAll(Dispatch(new SyncNudge(SyncTopic.All)));
+        }
+        while (_refreshAgain && !_disposed && SignedInUser is not null);
     }
 
     [RelayCommand]

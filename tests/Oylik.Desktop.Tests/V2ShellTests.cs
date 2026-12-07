@@ -189,6 +189,93 @@ public sealed class V2ShellTests : IAsyncLifetime
         shell.CurrentPageKind.Should().Be(V2Page.Payroll);
     }
 
+    /// <summary>
+    /// 3c: «Server yo'q» yopilganda ochiq bo'limlar qayta o'qiydi (server yo'q paytidagi o'zgarishlar ko'rinadi), yozilgan, saqlanmagan
+    /// qiymat saqlanadi; sessiya tugab, o'sha foydalanuvchi qayta kirganda ham.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Server_back_reloads_open_pages_and_keeps_typed_values()
+    {
+        var shell = Shell(device: "PC-1");
+        await shell.StartAsync();
+        await SignInAsync(shell, "admin", _password);
+        shell.Navigate(V2Page.Employees);
+        var employees = (EmployeesPageViewModel)shell.CurrentPage!;
+        shell.Navigate(V2Page.Settings);
+        var settings = (SettingsPageViewModel)shell.CurrentPage!;
+        await shell.FirstLoadAsync(V2Page.Employees);
+        await shell.FirstLoadAsync(V2Page.Settings);
+        settings.CompanyName = "Yozilgan nom";
+
+        // Boshqa kompyuter — shu shell'ning tarmog'i uzilgan paytda ham serverga yetadi.
+        var admin = Api(Settings("admin-pc"), _server.Server.CreateHandler());
+        await admin.LoginAsync("admin", _password);
+
+        _online = false;
+        await FluentActions.Awaiting(() => shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<ServerUnavailableException>();
+        shell.Overlay.Should().Be(ShellOverlay.ServerMissing);
+        await admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Uzilishda Qo'shilgan"));
+        await admin.PostAsync<BranchDto>(ApiV2.Routes.Branches, new CreateBranchRequest("Sergeli"));
+
+        _online = true;
+        await shell.RetryNowAsync();
+        shell.Overlay.Should().Be(ShellOverlay.None);
+        await shell.Refreshing;
+        employees.Rows.Should().Contain(r => r.Name == "Uzilishda Qo'shilgan", "server yo'q paytidagi o'zgarish ko'rinadi");
+        settings.Branches.Should().Contain(b => b.NameText == "Sergeli");
+        settings.CompanyName.Should().Be("Yozilgan nom", "saqlanmagan kiritish qayta o'qishda o'chmaydi");
+        settings.IsDirty.Should().BeTrue();
+        shell.CurrentPage.Should().BeSameAs(settings);
+
+        // Sessiya tugadi, shu paytda boshqa kompyuter xodim qo'shdi — o'sha foydalanuvchi qayta kirgach ko'rinadi.
+        await admin.DeleteAsync(ApiV2.Routes.Session((await admin.GetAsync<List<SessionDto>>(ApiV2.Routes.Sessions)).Single(s => s.DeviceName == "PC-1").Id));
+        await FluentActions.Awaiting(() => shell.Api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Should().ThrowAsync<SessionExpiredException>();
+        await admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Sessiyasiz Qo'shilgan"));
+        await SignInAsync(shell, "admin", _password);
+        shell.Overlay.Should().Be(ShellOverlay.None);
+        await shell.Refreshing;
+        employees.Rows.Should().Contain(r => r.Name == "Sessiyasiz Qo'shilgan");
+        settings.CompanyName.Should().Be("Yozilgan nom");
+    }
+
+    /// <summary>
+    /// 3c: realtime uzilib qayta ulansa (Disconnected → Connecting → Connected) ochiq bo'limlar qayta o'qiydi; birinchi ulanish
+    /// (Connecting → Connected) va uzilishsiz takroriy Connected — o'qimaydi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Realtime_reconnect_reloads_open_pages_but_first_connect_does_not()
+    {
+        var settings = Settings("PC-1");
+        var api = new RealtimeProbeApi(Api(settings));
+        var shell = new ShellViewModel(api, settings, ui: a => a());
+        _shells.Add(shell);
+        await shell.StartAsync();
+        await SignInAsync(shell, "admin", _password);
+        shell.Navigate(V2Page.Employees);
+        var employees = (EmployeesPageViewModel)shell.CurrentPage!;
+        await shell.FirstLoadAsync(V2Page.Employees);
+        var admin = await AdminAsync();
+        await admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Uzilishda Qo'shilgan"));
+
+        var gets = api.Gets;
+        api.Raise(Oylik.Client.Connection.RealtimeState.Connecting);
+        api.Raise(Oylik.Client.Connection.RealtimeState.Connected);
+        await shell.Refreshing;
+        api.Gets.Should().Be(gets, "birinchi ulanish — bo'lim endigina yuklangan, qayta o'qilmaydi");
+        employees.Rows.Should().NotContain(r => r.Name == "Uzilishda Qo'shilgan");
+
+        api.Raise(Oylik.Client.Connection.RealtimeState.Disconnected);
+        api.Raise(Oylik.Client.Connection.RealtimeState.Connecting);
+        api.Raise(Oylik.Client.Connection.RealtimeState.Connected);
+        await shell.Refreshing;
+        employees.Rows.Should().Contain(r => r.Name == "Uzilishda Qo'shilgan", "uzilish paytidagi turtki yo'qolgan — qayta o'qildi");
+
+        gets = api.Gets;
+        api.Raise(Oylik.Client.Connection.RealtimeState.Connected);
+        await shell.Refreshing;
+        api.Gets.Should().Be(gets, "uzilishsiz Connected — qayta o'qilmaydi");
+    }
+
     [AvaloniaTheory]
     [InlineData(null, ShellOverlay.UpdateServer)]
     [InlineData(3, ShellOverlay.UpdateApp)]
@@ -330,6 +417,45 @@ public sealed class V2ShellTests : IAsyncLifetime
         }
         using var paint = new SkiaSharp.SKPaint { Typeface = face, TextSize = (float)size };
         return paint.MeasureText(text);
+    }
+
+    /// <summary>
+    /// 3c: realtime holatini test beradi (<see cref="Raise"/>); server turtkilari uzatilmaydi — qayta o'qish faqat holatdan bo'ladi.
+    /// GET so'rovlari sanaladi; qolgani haqiqiy API'ga.
+    /// </summary>
+    private sealed class RealtimeProbeApi(IOylikApi inner) : IOylikApi
+    {
+        private int _gets;
+
+        public int Gets => Volatile.Read(ref _gets);
+
+        public void Raise(Oylik.Client.Connection.RealtimeState state) => RealtimeChanged?.Invoke(state);
+
+        public UserSession? Session => inner.Session;
+        public ApiState State => inner.State;
+
+        public event Action? SessionExpired { add => inner.SessionExpired += value; remove => inner.SessionExpired -= value; }
+        public event Action<ApiState>? StateChanged { add => inner.StateChanged += value; remove => inner.StateChanged -= value; }
+        public event Action<Oylik.Contracts.SyncNudge>? Nudged { add { } remove { } }
+        public event Action<Oylik.Client.Connection.RealtimeState>? RealtimeChanged;
+
+        public Task<T> GetAsync<T>(string path, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _gets);
+            return inner.GetAsync<T>(path, ct);
+        }
+
+        public Task<Oylik.Contracts.HealthResponse> CheckAsync(CancellationToken ct = default) => inner.CheckAsync(ct);
+        public Task<UserSession> LoginAsync(string login, string password, CancellationToken ct = default) => inner.LoginAsync(login, password, ct);
+        public Task LogoutAsync(CancellationToken ct = default) => inner.LogoutAsync(ct);
+        public Task<T> PostAsync<T>(string path, object? body, CancellationToken ct = default) => inner.PostAsync<T>(path, body, ct);
+        public Task PostAsync(string path, object? body, CancellationToken ct = default) => inner.PostAsync(path, body, ct);
+        public Task<T> PutAsync<T>(string path, object? body, CancellationToken ct = default) => inner.PutAsync<T>(path, body, ct);
+        public Task<T> PatchAsync<T>(string path, object? body, CancellationToken ct = default) => inner.PatchAsync<T>(path, body, ct);
+        public Task DeleteAsync(string path, CancellationToken ct = default) => inner.DeleteAsync(path, ct);
+        public Task<byte[]?> GetBytesAsync(string path, CancellationToken ct = default) => inner.GetBytesAsync(path, ct);
+        public Task PutBytesAsync(string path, byte[] content, string contentType, CancellationToken ct = default) =>
+            inner.PutBytesAsync(path, content, contentType, ct);
     }
 
     private sealed class DeadHandler : HttpMessageHandler

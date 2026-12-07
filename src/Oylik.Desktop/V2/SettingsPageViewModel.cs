@@ -353,8 +353,9 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
         {
             if (byId.TryGetValue(b.Id, out var row))
             {
+                if (row.NameText == row.Dto.Name)
+                    row.NameText = b.Name; // 3c: yozilgan, hali saqlanmagan nom (Enter/fokus chiqishigacha) ustidan yozilmaydi
                 row.Dto = b;
-                row.NameText = b.Name;
             }
             else
                 row = new BranchRowV2(this, b);
@@ -389,9 +390,16 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             row.NameText = row.Dto.Name;
             return;
         }
-        var ok = await RunAsync(() => _api.PatchAsync<BranchDto>(ApiV2.Routes.Branch(row.Dto.Id), new UpdateBranchRequest(Name: name, RowVersion: row.Dto.RowVersion)));
+        BranchDto? saved = null;
+        var ok = await RunAsync(async () =>
+            saved = await _api.PatchAsync<BranchDto>(ApiV2.Routes.Branch(row.Dto.Id), new UpdateBranchRequest(Name: name, RowVersion: row.Dto.RowVersion)));
         if (!ok)
             row.NameText = row.Dto.Name;
+        else if (saved is not null)
+        {
+            row.Dto = saved; // saqlangan nom endi «tahrirda» emas — keyingi qayta o'qish uni yangilay oladi
+            row.NameText = saved.Name;
+        }
         await KeepErrorAsync(ok, ReloadBranchesAsync);
     }
 
@@ -679,7 +687,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             if (version != _version)
                 return;
             ShowDevices(devices.Result);
-            ShowSettings(settings.Result);
+            if (!IsDirty)
+                ShowSettings(settings.Result); // 3c: to'liq qayta o'qishda yozilgan, saqlanmagan qiymatlar ustidan yozilmaydi
             ShowBranches(branches.Result);
             ShowSchedules(schedules.Result);
             ShowUsers(users.Result, sessions.Result);

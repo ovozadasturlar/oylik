@@ -193,6 +193,43 @@ public sealed class V2SettingsTests : IAsyncLifetime
         vm.CompanyName.Should().Be("Uchinchi", "o'zgarish yo'q bo'lsa — turtki yangilaydi");
     }
 
+    /// <summary>
+    /// 3c: to'liq qayta o'qish (SyncTopic.All — realtime qayta ulandi / «Server yo'q» yopildi) yozilgan, saqlanmagan sozlama va filial
+    /// nomini o'chirmaydi; boshqa kompyuterdagi o'zgarishlar (boshqa filial nomi, yangi filial) ko'rinadi; saqlangan nom keyingi
+    /// o'qishda yangilanadi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Full_reload_keeps_typed_settings_and_branch_names()
+    {
+        await _other.PostAsync<BranchDto>(ApiV2.Routes.Branches, new CreateBranchRequest("Chilonzor"));
+        var vm = await PageAsync();
+        var typed = vm.Branches.Single(b => b.NameText == "Chilonzor");
+        var other = vm.Branches.First(b => b.Dto.Id != typed.Dto.Id);
+        vm.CompanyName = "Mening nomim";
+        typed.NameText = "Yozilmoqda";
+
+        var otherDto = (await _other.GetAsync<List<BranchDto>>(ApiV2.Routes.Branches)).Single(b => b.Id == other.Dto.Id);
+        await _other.PatchAsync<BranchDto>(ApiV2.Routes.Branch(otherDto.Id), new UpdateBranchRequest(Name: "Yunusobod", RowVersion: otherDto.RowVersion));
+        await _other.PostAsync<BranchDto>(ApiV2.Routes.Branches, new CreateBranchRequest("Sergeli"));
+
+        await vm.OnNudge(new SyncNudge(SyncTopic.All));
+        vm.Error.Should().BeNull();
+        vm.CompanyName.Should().Be("Mening nomim", "saqlanmagan kiritish to'liq qayta o'qishda o'chmaydi");
+        vm.IsDirty.Should().BeTrue();
+        typed.NameText.Should().Be("Yozilmoqda", "Enter / fokus chiqishigacha — tahrirda");
+        vm.Branches.Single(b => b.Dto.Id == other.Dto.Id).NameText.Should().Be("Yunusobod", "tegilmagan qator yangilanadi");
+        vm.Branches.Should().Contain(b => b.NameText == "Sergeli");
+
+        await typed.CommitAsync();
+        vm.Error.Should().BeNull();
+        var saved = (await _other.GetAsync<List<BranchDto>>(ApiV2.Routes.Branches)).Single(b => b.Id == typed.Dto.Id);
+        saved.Name.Should().Be("Yozilmoqda");
+        await _other.PatchAsync<BranchDto>(ApiV2.Routes.Branch(saved.Id), new UpdateBranchRequest(Name: "Olmazor", RowVersion: saved.RowVersion));
+        await vm.OnNudge(new SyncNudge(SyncTopic.All));
+        vm.Branches.Single(b => b.Dto.Id == saved.Id).NameText.Should().Be("Olmazor", "saqlangan nom endi tahrirda emas");
+        vm.CompanyName.Should().Be("Mening nomim");
+    }
+
     [AvaloniaFact]
     public async Task Invalid_percents_show_server_error()
     {
