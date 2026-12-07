@@ -19,7 +19,7 @@
 | Parol ≥ 8, hisob qulfi 1/2/4/8/≤15 daq, login limiti IP+login, PBKDF2 600k, joriy parol, sessiya 7 kun va kalitga bog'liq | 88f2e72, 2ccefb9 | api-v2 §10, runbook §8 |
 | Hisob qulfi parallel urinishlarda ham ishlaydi (urinish Verify'dan oldin band qilinadi, yakunlanmagani 2 daqiqada eskiradi) | c3018a1 | — |
 | Telefon faqat o'zi yozgan voqeani bekor qiladi; telefon yozuvlari auditda | 2c153ef | — |
-| Telefon juftlash va JOIN limiti o'rnatma bo'yicha (soxta o'rnatma bilan hujum haqiqiysini bloklamaydi) | 047c78e | — |
+| Telefon juftlash va JOIN limiti o'rnatma bo'yicha, kod tekshiruvidan oldin atomik (parallel so'rovlar ham ≤ 5); bir vaqtda ≤ 16 so'rov, DB hovuzi ≤ 50 | 047c78e, 37c819a | server-postgres §2.2 |
 
 ## Ma'lumot to'g'riligi
 
@@ -67,6 +67,13 @@
 - Eski hash yangilanayotganda parallel admin tahriri — 500 (qayta urinish yetarli).
 - Yakunlanmagan login urinishi (Verify paytida restart) chegaradan past bo'lsa hisoblagichda qoladi — keyingi muvaffaqiyatli
   kirishgacha qulf bitta xato erta tushadi.
+- Hisob qulfi va kod limitlari bitta server jarayoni ichida atomik — server bitta replika bo'lishi shart (runbook boshida);
+  `LockoutGate` barcha o'rnatmalar uchun bitta semafor (qisqa o'qish/yozish, PBKDF2 tashqarida).
+- Parallel noto'g'ri parollarda 429 xabaridagi qolgan daqiqa taxminiy (kutilayotgan qulf muddati).
+- O'rnatma GUID'ini bilgan kishi (QR, sobiq xodim telefoni) shu o'rnatmaga juftlash/JOIN'ni daqiqalab bloklay oladi; 429
+  javobi o'rnatma mavjudligini bildiradi.
+- Qo'lda juftlash (InstallationId'siz, faqat server + kod) IP bo'yicha cheklanadi — shlyuz ortida hamma bitta IP; QR bilan
+  juftlash tavsiya (APK QR'da Id yuboradi).
 - Telefon bekor qilishi 403 olsa, APK'da voqea bekor qilingan bo'lib qoladi.
 - APK «Server rad etgan voqealar»ning faqat sonini ko'rsatadi (qaysilari — ro'yxat yo'q); boshqa o'rnatmaga qayta juftlangach
   eski o'rnatmaning jo'natilmagan/rad etilgan voqealari ko'rinmaydi.

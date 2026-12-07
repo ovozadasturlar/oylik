@@ -22,6 +22,9 @@ o'z kalitlari bilan ishlashda davom etadi.
 > `merge-installation`), import tekshiruvi bazadan, agentni kursor saqlab qayta ulash. Ular tayyor va mustaqil qayta tekshirilmaguncha
 > paket yig'ilmaydi va mijozga o'rnatilmaydi. Server CLI hamma joyda: `docker exec <konteyner> dotnet Oylik.Server.dll admin …`
 > (server ishlab turgan konteyner ichida; chiqishda ism yo'q — faqat Id, tabel, sonlar).
+>
+> **Server — bitta nusxa (replika).** Hisob qulfi, kod urinishlari limiti va texnik rejim keshi server jarayoni xotirasida atomik;
+> ikkita `oylik-server` konteyneri bitta bazaga ulansa bu himoyalar ishlamaydi. Compose'da `oylik-server` bitta, `--scale` ishlatilmaydi.
 
 ## 0. Oldindan (o'tkazish kunidan 1–2 kun oldin)
 

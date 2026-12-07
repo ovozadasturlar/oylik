@@ -128,9 +128,13 @@ PostgreSQL docker konteynerda bo'lsa, `psql` ni shu konteyner ichida ishga tushi
 
 ```
 OYLIK_REGISTRATION_KEY=<maxfiy kalit>
-OYLIK_DB_CONNECTION=Host=host.docker.internal;Port=5432;Database=oylik;Username=oylik
+OYLIK_DB_CONNECTION=Host=host.docker.internal;Port=5432;Database=oylik;Username=oylik;Maximum Pool Size=50
 OYLIK_DB_PASSWORD=<oylik roli paroli>
 ```
+
+`Maximum Pool Size=50` — server ulanishlar hovuzi PostgreSQL `max_connections` (sukut 100; boshqa ilovalar ham shu PG'ni
+ishlatsa — ularning ulanishlari bilan birga) dan oshmasin: oshsa bir vaqtdagi ko'p so'rov `53300 too many clients` → 500 beradi,
+chegara bo'lsa so'rovlar hovuzda navbat kutadi. Tekshiruv: `docker exec <pg-konteyner> psql -U <superuser> -tAc "show max_connections"`.
 
 Parol ulanish satriga yozilmaydi — asosiy compose uni server konteyneriga `PGPASSWORD` qilib beradi (parolda `;` bo'lsa satr
 buzilmasin). Eski `.env` dagi `...;Password=<parol>` ham ishlaydi.
