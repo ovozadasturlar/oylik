@@ -30,6 +30,10 @@ o'z kalitlari bilan ishlashda davom etadi.
    kompyuterda yuritilgan — o'sha kompyuterning `oylik.db` si manba. Shu kompyuterdagi eski Oylik'da Sozlamalar → «Server»
    bo'limidagi **Kompyuter ID** yozib olinadi — u haqiqiy o'rnatma Id'si bilan bir xil bo'lishi kerak (import buni tekshiradi:
    `INSTALLATION_MISMATCH`). Agent va har kompyuter qaysi o'rnatmaga ulangani ham yoziladi.
+   **PostgreSQL tasviri:** baza konteynerining aniq versiyasi o'lchanadi — `docker exec <db konteyner> postgres --version` (masalan
+   `17.x`) va `docker inspect --format '{{.Config.Image}}' <db konteyner>`. Server `.env` ga `OYLIK_PG_IMAGE=postgres:<o'sha aniq
+   versiya>-alpine` yoziladi (major ham, minor ham hozirgisi; `latest` yoki faqat major emas) — compose shu tasvir bilan ishlaydi,
+   mashq (§0.2) va tiklash ham AYNAN shu tasvirda qilinadi.
    **Ro'yxat kaliti uzunligi** (qiymati ko'rsatilmaydi): server papkasida
    `((Select-String '^OYLIK_REGISTRATION_KEY=' .env).Line.Length - 23)` — **≥ 32** bo'lishi shart; qisqa bo'lsa 0.3.0 ro'yxatni
    yopadi (mavjud o'rnatmalar ishlayveradi). Almashtirish kerak bo'lsa — yangi tasodifiy kalit (`openssl rand -hex 32`), faqat `.env` ga.
@@ -42,7 +46,8 @@ o'z kalitlari bilan ishlashda davom etadi.
    qulfi vaqtinchalik (1, 2, 4… ko'pi bilan 15 daqiqa): bir hisobga hujum boshqalarini to'xtatmaydi, lekin internetdan admin login'iga
    uzluksiz hujum uni vaqtincha qulflab turishi mumkin. Keyingi qadam (alohida kelishuv bilan): global yo'lni alohida published
    portga ajratish yoki tunnelni compose konteyneri qilish — shunda tunnel sarlavhasidagi mijoz IP'siga ishonish mumkin.
-2. **Mashq** (mijoz serverida vaqtinchalik konteyner, `docs/server-postgres.md` §5, mijoz bazasi dump'ining NUSXASI bilan; asosiy
+2. **Mashq** (mijoz serverida vaqtinchalik konteyner, `docs/server-postgres.md` §5, mijoz bazasi dump'ining NUSXASI bilan, PostgreSQL —
+   §0.1 da o'lchangan `OYLIK_PG_IMAGE` tasvirida; asosiy
    server va baza tegilmaydi):
    1. `docker load -i oylik-server-<sana>.tar` → vaqtinchalik konteyner nusxa bazaga → loglarda migratsiyalar, `/api/health`
       `version: 0.3.0`, `protocol: 2`.
