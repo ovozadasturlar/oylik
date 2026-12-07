@@ -162,7 +162,9 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
   boshqa kalit yoki yangilanishdan oldingi sessiya → `401 SESSION_EXPIRED` (desktop qayta kirishni so'raydi).
 - **Texnik xizmat rejimi** (`admin maintenance on|off`, bayroq bazada): `/api` ostidagi GET/HEAD/OPTIONS bo'lmagan har so'rov
   → `503 MAINTENANCE` + `Retry-After` (autentifikatsiyadan oldin — telefon/agent 401/4xx olmaydi, navbatida saqlaydi). Istisnolar:
-  login/logout, JOIN, import-legacy, `admin/keys` (+revoke), `users`/`sessions`, `join-codes` (o'tkazish yo'riqnomasi §4–§10).
+  login/logout, JOIN, import-legacy, `admin/keys` (+revoke), `users`/`sessions`, `join-codes` (o'tkazish yo'riqnomasi §4–§10) va
+  v2 `POST attendance/events/{id}/void` (aynan shu shakl; yaqin takrorni bekor qilish, yo'riqnoma §1.7 (4); rol o'zgarmaydi —
+  Admin/Buxgalter). Qo'lda voqea qo'shish, v1 telefon voqeasi va v1 bekor qilish — 503.
 - **O'rnatmalarni birlashtirish** (`admin merge-installation`): A dagi telefonlar B ga ko'chadi (token o'sha); telefon hali A xodim
   Id'larini yuboradi — B da taxallus (alias) jadvali: v1 `POST events` A Id'ni B xodimiga almashtiradi, v1 `GET employees` taxallus
   Id'larni `IsActive=false` bilan beradi; B xodimlari qayta yuboriladi (telefon ro'yxati yangilanadi).
