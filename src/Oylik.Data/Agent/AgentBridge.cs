@@ -716,7 +716,7 @@ public sealed class AgentBridge(
                 }
             }
 
-            // 3c. Voqealar → xom tanishlar (qaror serverda). Dastlabki import (kursor 0) — InitialLookBackDays, faqat server bilan.
+            // 3c. Voqealar → xom tanishlar (qaror serverda). Dastlabki import (kursor 0) — agent.json initialLookBackDays, faqat server bilan.
             if (awaitingConfirm)
             {
                 // Tanishlar ham kutadi — Kompyuter ID tasdiqlanmagan o'rnatmaga yuborilmasin.
@@ -729,7 +729,7 @@ public sealed class AgentBridge(
             }
             else
             {
-                var days = s.InitialLookBackDays;
+                var days = store.Config.InitialLookBackDays;
                 var lookBack = initial && days > 0 ? TimeSpan.FromDays(days) : _options.EventsLookBack;
                 var recent = await client.FetchFaceEventsAsync(now - lookBack, now.AddMinutes(1), 0, ct);
                 var maxRecent = recent.Count > 0 ? recent.Max(e => e.SerialNo) : 0;

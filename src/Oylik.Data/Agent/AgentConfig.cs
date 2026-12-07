@@ -96,6 +96,10 @@ public sealed record AgentConfig
     public const int MaxTerminals = 10;
     public const int MaxNameLength = 40;
 
+    /// <summary>B4 (G2): «Dastlabki import: N kun» standarti va chegarasi (agent.json <c>initialLookBackDays</c>, 0–30).</summary>
+    public const int DefaultInitialLookBackDays = 30;
+    public const int MaxInitialLookBackDays = 30;
+
     public static readonly AgentConfig Empty = new();
 
     public ServerConfig Server { get; init; } = new();
@@ -104,6 +108,13 @@ public sealed record AgentConfig
 
     /// <summary>§2.7: terminal soati agent soatidan ±2 daqiqadan ko'p farq qilsa agent o'zi tuzatadi (kuniga bir marta, log). Standart — faqat ogohlantirish.</summary>
     public bool AutoClockFix { get; init; }
+
+    /// <summary>
+    /// B4 (G2): kursori yo'q terminal (yangi terminal yoki agent.db yangidan yaratilgan) uchun terminal tarixidan necha kun orqaga
+    /// o'qiladi (0–30, standart 30); 0 — faqat hozirdan (kursor terminalning joriy oxirgi SerialNo'siga). agent.json da — baza
+    /// yo'qolsa ham qoladi; o'zgarsa keyingi tick'dan (hot reload).
+    /// </summary>
+    public int InitialLookBackDays { get; init; } = DefaultInitialLookBackDays;
 
     /// <summary>Bu bosqichda agent faqat BIRINCHI yoqilgan terminal bilan ishlaydi (ko'p terminal oqimi Contracts'dan keyin).</summary>
     public TerminalConfig? ActiveTerminal => Terminals.FirstOrDefault(t => t.Enabled);
@@ -116,6 +127,8 @@ public sealed record AgentConfig
     public AgentConfig WithServer(string? localUrl, string? globalUrl) => this with { Server = new ServerConfig(localUrl, globalUrl) };
 
     public AgentConfig WithAutoClockFix(bool enabled) => this with { AutoClockFix = enabled };
+
+    public AgentConfig WithInitialLookBackDays(int days) => this with { InitialLookBackDays = days };
 
     /// <summary>Kalit bo'yicha yangilaydi (o'rnida), yo'q bo'lsa oxiriga qo'shadi. <paramref name="replaceKey"/> — tahrirda eski kalit (seriya/manzil o'zgarsa).</summary>
     public AgentConfig WithTerminal(TerminalConfig terminal, string? replaceKey = null)
@@ -171,6 +184,9 @@ public sealed record AgentConfig
             if (url is { Length: > 0 } && !ServerClient.IsValidUrl(url))
                 Add($"server manzili noto'g'ri \"{url}\" (http/https)", lines?.Server(field));
 
+        if (InitialLookBackDays is < 0 or > MaxInitialLookBackDays)
+            Add($"\"initialLookBackDays\" 0–{MaxInitialLookBackDays} oralig'ida bo'lishi kerak ({InitialLookBackDays})", lines?.Root("initialLookBackDays"));
+
         if (Terminals.Count > MaxTerminals)
             Add($"terminallar {MaxTerminals} tadan ko'p ({Terminals.Count})", lines?.Terminals);
 
@@ -214,6 +230,9 @@ public sealed class AgentConfigLines
     public void Set(string path, int line) => _lines[path] = line;
 
     public int? Server(string field) => _lines.TryGetValue("server." + field, out var l) ? l : null;
+
+    /// <summary>Ildiz maydoni (<c>initialLookBackDays</c>, …).</summary>
+    public int? Root(string field) => _lines.TryGetValue(field, out var l) ? l : null;
 
     /// <param name="field">null — terminal obyektining o'zi.</param>
     public int? Terminal(int index, string? field) => _lines.TryGetValue(field is null ? $"terminals[{index}]" : $"terminals[{index}].{field}", out var l) ? l : null;

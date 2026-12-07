@@ -278,6 +278,7 @@ public static class AgentConfigParser
         var lines = new AgentConfigLines();
         string? local = null, global = null;
         var autoClockFix = false;
+        var lookBack = AgentConfig.DefaultInitialLookBackDays;
         var terminals = new List<TerminalConfig>();
         foreach (var (name, nameLine, value) in rootObject.Props)
         {
@@ -290,6 +291,14 @@ public static class AgentConfigParser
                         autoClockFix = flag.Type == JsonTokenType.True;
                     else
                         errors.Add(new("\"autoClockFix\" true yoki false bo'lishi kerak", nameLine));
+                    break;
+                case "initialLookBackDays":
+                    lines.Set("initialLookBackDays", nameLine); // oraliq (0–30) — Validate'da, shu qator bilan
+                    if (value is ValueNode { Type: JsonTokenType.Number, Text: { } days }
+                        && int.TryParse(days, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var n))
+                        lookBack = n;
+                    else
+                        errors.Add(new($"\"initialLookBackDays\" butun son bo'lishi kerak (0–{AgentConfig.MaxInitialLookBackDays})", nameLine));
                     break;
                 case "server":
                     if (value is not ObjectNode server)
@@ -368,12 +377,15 @@ public static class AgentConfigParser
                     }
                     break;
                 default:
-                    errors.Add(new($"noma'lum maydon \"{name}\" (server | terminals | autoClockFix)", nameLine));
+                    errors.Add(new($"noma'lum maydon \"{name}\" (server | terminals | autoClockFix | initialLookBackDays)", nameLine));
                     break;
             }
         }
 
-        var config = new AgentConfig { Server = new ServerConfig(local, global), Terminals = terminals, AutoClockFix = autoClockFix }.Normalized();
+        var config = new AgentConfig
+        {
+            Server = new ServerConfig(local, global), Terminals = terminals, AutoClockFix = autoClockFix, InitialLookBackDays = lookBack,
+        }.Normalized();
         errors.AddRange(config.Validate(lines));
         var passwords = new Dictionary<string, string>(StringComparer.Ordinal);
         if (errors.Count == 0)
@@ -446,6 +458,7 @@ public static class AgentConfigWriter
             w.WriteString("global", config.Server.GlobalUrl);
             w.WriteEndObject();
             w.WriteBoolean("autoClockFix", config.AutoClockFix);
+            w.WriteNumber("initialLookBackDays", config.InitialLookBackDays);
             w.WritePropertyName("terminals");
             w.WriteStartArray();
             foreach (var t in config.Terminals)

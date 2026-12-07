@@ -6,6 +6,7 @@ using Oylik.Data.Agent;
 using Oylik.Data.Sync;
 using AgentLanguage = agent::Oylik.Agent.Resources.AgentLanguage;
 using AgentLanguages = agent::Oylik.Agent.Resources.AgentLanguages;
+using AgentSettingsWindow = agent::Oylik.Agent.SettingsWindow;
 using AgentStrings = agent::Oylik.Agent.Resources.AgentStrings;
 
 namespace Oylik.Desktop.Tests;
@@ -29,7 +30,7 @@ public sealed partial class AgentStringsTests : IDisposable
         ServerConfigured = true, LastSyncAt = At, UpdatedAt = At,
     };
 
-    [GeneratedRegex(@"https?://\S+|agent\.secrets|agent\.json|autoClockFix|\b(OK|QR|URL|ID|API|Oylik|Wi|Fi|LAN|Windows|Agent|N|Terminal|true|false)\b")]
+    [GeneratedRegex(@"https?://\S+|agent\.secrets|agent\.json|autoClockFix|initialLookBackDays|\b(OK|QR|URL|ID|API|Oylik|Wi|Fi|LAN|Windows|Agent|N|Terminal|true|false)\b")]
     private static partial Regex AllowedLatin();
 
     [GeneratedRegex("[A-Za-z]")]
@@ -141,6 +142,27 @@ public sealed partial class AgentStringsTests : IDisposable
         AgentStrings.SetLanguage(AgentLanguage.Ru);
         AgentStrings.LanguageChanged -= handler;
         changed.Should().Be(1, "o'sha til — hodisa yo'q");
+    }
+
+    [Fact]
+    public void Join_check_text_warns_about_switching_and_caps_the_mismatch_list()
+    {
+        // B4 (G1/G3): tasdiq oynasi matni — o'tish ogohlantirishi, xodimlar soni, mos kelmaganlar (10 tagacha), tekshirilmagan terminal.
+        AgentStrings.SetLanguage(AgentLanguage.UzLatn);
+        var mismatches = Enumerable.Range(1, 12).Select(i => new AgentJoinMismatch(i.ToString(System.Globalization.CultureInfo.InvariantCulture), $"Xodim {i}", i == 1 ? "Boshqa ism" : null)).ToList();
+        var text = AgentSettingsWindow.JoinCheckText(new AgentJoinCheck(Guid.NewGuid(), SwitchingInstallation: true, Employees: 5, Terminals: 2, TerminalUsers: 12,
+            mismatches, [new AgentJoinUnchecked("Garaj", "javob bermadi")]));
+        text.Should().StartWith("Boshqa o'rnatmaga o'tish: oldingi tanishlar qayta yuborilmaydi.");
+        text.Should().Contain("Yangi o'rnatmada faol xodimlar: 5.").And.Contain("Mos kelmaganlar (12):")
+            .And.Contain("• tabel 1: terminalda «Xodim 1», o'rnatmada «Boshqa ism»")
+            .And.Contain("• tabel 2 («Xodim 2») — o'rnatmada yo'q")
+            .And.Contain("… yana 2 ta").And.Contain("Terminal «Garaj» tekshirilmadi: javob bermadi");
+        text.Should().NotContain("tabel 11 ", "ro'yxat 10 tagacha");
+        AgentSettingsWindow.JoinCheckText(new AgentJoinCheck(Guid.NewGuid(), false, 3, 1, 3, [], []))
+            .Should().Be("Yangi o'rnatmada faol xodimlar: 3.\nTerminal foydalanuvchilari tabel va ism bo'yicha mos keladi.");
+        AgentStrings.SetLanguage(AgentLanguage.Ru);
+        AgentSettingsWindow.JoinCheckText(new AgentJoinCheck(Guid.NewGuid(), true, 0, 1, 0, [], []))
+            .Should().StartWith("Переход на другую установку: прежние отметки повторно не отправляются.");
     }
 
     [Fact]

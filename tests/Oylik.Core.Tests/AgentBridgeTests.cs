@@ -408,7 +408,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.Import!.Added.Should().Be(1, "avval 3d — xodim importi");
         tick.EventsAdded.Should().Be(5, "30 kunlik tarix, noma'lum tabel voqeasi ham (import o'tgan)");
         tick.EventsSent.Should().Be(5);
-        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(AgentState.DefaultInitialLookBackDays));
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(AgentConfig.DefaultInitialLookBackDays));
         (await Cursor()).Should().Be(5);
         log.Should().Contain("Terminaldan dastlabki import (Terminal 1): 5 tanish (30 kun)");
         _server.Taps.Select(t => t.EmployeeNo).Should().Equal("1", "1", "7", "1", "1");
@@ -460,12 +460,70 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsLookBack);
     }
 
-    // ---------- Bosqich 8 §0.3: «Dastlabki import: N kun» ----------
+    // ---------- Bosqich 8 §0.3: «Dastlabki import: N kun» (B4 G2: agent.json initialLookBackDays) ----------
+
+    [Fact]
+    public async Task Initial_look_back_is_read_from_agent_json_without_restart()
+    {
+        // B4 (G2): agent.json qo'lda tahrirlansa — kuzatuvchi Load() chaqiradi (hot reload), kursori yo'q terminal shu qiymat bilan.
+        var text = await File.ReadAllTextAsync(_store.ConfigFile.Path);
+        text.Should().Contain("\"initialLookBackDays\": 30", "standart qiymat faylda ko'rinadi");
+        await File.WriteAllTextAsync(_store.ConfigFile.Path, text.Replace("\"initialLookBackDays\": 30", "\"initialLookBackDays\": 3"));
+        _store.ConfigFile.Load().Ok.Should().BeTrue();
+        _store.Config.InitialLookBackDays.Should().Be(3);
+        using var bridge = Bridge();
+        _clock.Now = At(18);
+
+        await bridge.TickAsync();
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(3), "agent.json dagi 3 kun");
+    }
+
+    [Fact]
+    public async Task Initial_look_back_moves_from_agent_db_to_agent_json_once()
+    {
+        // B4 (G2): eski agent qiymatni agent.db (State) da saqlagan — ochilganda agent.json ga (0–30 ga qisilib), ustun standartga qaytadi.
+        await _store.UpdateStateAsync(s => s.InitialLookBackDays = 90);
+        var path = Path.Combine(_root, "agent.db");
+        _store.Dispose();
+        SqliteConnection.ClearAllPools();
+        var log = new List<string>();
+        using (var again = new AgentStore(path, log.Add))
+        {
+            await again.OpenAsync();
+            again.Config.InitialLookBackDays.Should().Be(30, "chegara 0–30");
+            again.State.InitialLookBackDays.Should().Be(AgentConfig.DefaultInitialLookBackDays, "ko'chgach ustun standartga");
+            again.Config.Terminals.Should().NotBeEmpty("terminallar ro'yxati o'zgarmadi");
+            log.Should().ContainSingle(l => l.Contains("initialLookBackDays = 30") && l.Contains("bazada 90 edi"));
+            await again.UpdateStateAsync(s => s.InitialLookBackDays = 7);
+        }
+        SqliteConnection.ClearAllPools();
+        _store = new AgentStore(path);
+        await _store.OpenAsync();
+        _store.Config.InitialLookBackDays.Should().Be(7);
+        _store.State.InitialLookBackDays.Should().Be(AgentConfig.DefaultInitialLookBackDays);
+        _store.State.SchemaVersion.Should().Be(AgentState.CurrentSchemaVersion, "versiya oshmaydi — eski agent bazani qayta yaratmaydi");
+    }
+
+    [Theory]
+    [InlineData("Олим ака", "Олим ака", true)]
+    [InlineData("  олим   АКА ", "Олим ака", true)]
+    [InlineData("Олим", "Олим Каримов", true)]
+    [InlineData("Олим Каримов", "Олим", true)]
+    [InlineData("Олим", "Олимжон Каримов", false)]
+    [InlineData("Олим ака", "Олим Каримов", false)]
+    [InlineData("Абдурахмонов Абдул", "Абдурахмонов Абдулла Ахмедович", true)]
+    [InlineData("Санжар", "Олим", false)]
+    [InlineData("", "Олим", false)]
+    public void Join_check_name_match_ignores_case_spaces_and_terminal_truncation(string terminalName, string serverName, bool same)
+    {
+        // B4 (G3): butun so'zli bosh — mos; 15+ belgili bosh — terminal qirqqan deb mos; qolgani — mos kelmaydi.
+        AgentSettingsModel.SameName(terminalName, serverName).Should().Be(same);
+    }
 
     [Fact]
     public async Task Initial_import_depth_comes_from_the_setting()
     {
-        await _store.UpdateStateAsync(s => s.InitialLookBackDays = 7);
+        await _store.SaveConfigAsync(c => c.WithInitialLookBackDays(7)); // B4 (G2): agent.json
         var log = new List<string>();
         using var bridge = Bridge(log: log);
         _clock.Now = At(18);
@@ -480,7 +538,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
     [Fact]
     public async Task Initial_import_zero_days_sets_cursor_to_current_serial_and_imports_nothing()
     {
-        await _store.UpdateStateAsync(s => s.InitialLookBackDays = 0);
+        await _store.SaveConfigAsync(c => c.WithInitialLookBackDays(0));
         var log = new List<string>();
         using var bridge = Bridge(log: log);
         _clock.Now = At(18);
@@ -1008,7 +1066,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         SqliteConnection.ClearAllPools();
         using var third = new AgentStore(path);
         await third.OpenAsync();
-        third.State.InitialLookBackDays.Should().Be(0);
+        third.Config.InitialLookBackDays.Should().Be(0, "B4 (G2): eski ustun qiymati agent.json ga ko'chdi");
+        third.State.InitialLookBackDays.Should().Be(AgentConfig.DefaultInitialLookBackDays, "ko'chgach ustun standartga qaytdi");
         third.State.ImportConfirmed.Should().BeTrue();
         _store = third; // DisposeAsync uchun
     }

@@ -22,10 +22,6 @@ public sealed class AgentState
     /// </summary>
     public const int CurrentSchemaVersion = 5;
 
-    /// <summary>«Dastlabki import: N kun» standart qiymati va chegarasi (Sozlamalar → Terminal).</summary>
-    public const int DefaultInitialLookBackDays = 30;
-    public const int MaxInitialLookBackDays = 90;
-
     public int Id { get; set; } = 1;
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
@@ -49,10 +45,10 @@ public sealed class AgentState
     public string Language { get; set; } = "uz-Latn";
 
     /// <summary>
-    /// §0.3: kursor 0 bo'lgan birinchi pollda terminal tarixidan shuncha kun orqaga import (0–90, standart 30);
-    /// 0 — hech narsa import qilinmaydi, kursor terminalning joriy oxirgi SerialNo'siga qo'yiladi (faqat hozirdan).
+    /// LEGACY (§0.3): «Dastlabki import: N kun» endi agent.json da (<see cref="AgentConfig.InitialLookBackDays"/>, B4 G2). Ustun faqat
+    /// bir martalik ko'chirishda o'qiladi (<see cref="AgentStore"/> ochilganda: standartdan farq qilsa → agent.json, keyin 30 ga qaytadi).
     /// </summary>
-    public int InitialLookBackDays { get; set; } = DefaultInitialLookBackDays;
+    public int InitialLookBackDays { get; set; } = AgentConfig.DefaultInitialLookBackDays;
     /// <summary>
     /// §0.2: serverdan xodimlar 0 bo'lsa («Kompyuter ID to'g'rimi?») terminaldan xodim/voqea importi foydalanuvchi
     /// Sozlamalarda «Davom et» bosmaguncha boshlanmaydi — bosilgach true; boshqa o'rnatmaga ulanishda qaytadan false.
@@ -367,6 +363,7 @@ public sealed class AgentStore : IDisposable
             await LoadConfigAsync(db, state, ct);
             if (upgradedFrom is >= 1 and <= 4)
                 await MigrateToV5Async(db, ct);
+            await MigrateLookBackAsync(db, state, ct);
         }
         finally
         {
@@ -414,6 +411,22 @@ public sealed class AgentStore : IDisposable
             await db.SaveChangesAsync(ct);
             _log($"agent.db v5: {moved} xodim belgisi faol terminalga ko'chdi, {taps} jo'natilmagan voqea xom tanishga aylandi{(unsent.Count > taps ? $", {unsent.Count - taps} ta terminalsiz voqea tashlandi" : "")}");
         }
+    }
+
+    /// <summary>
+    /// B4 (G2): «Dastlabki import» agent.db dan agent.json ga — bir marta: State qiymati standartdan farq qilsa va agent.json to'g'ri o'qilgan
+    /// bo'lsa qiymat (0–30 ga qisilib) yoziladi, ustun standartga qaytadi. Versiya oshirilmaydi — eski agent bazani qayta yaratmaydi.
+    /// </summary>
+    private async Task MigrateLookBackAsync(AgentDbContext db, AgentState state, CancellationToken ct)
+    {
+        if (state.InitialLookBackDays == AgentConfig.DefaultInitialLookBackDays || ConfigFile.ErrorText is not null)
+            return;
+        var days = Math.Clamp(state.InitialLookBackDays, 0, AgentConfig.MaxInitialLookBackDays);
+        ConfigFile.Save(ConfigFile.Current.WithInitialLookBackDays(days));
+        _log($"«Dastlabki import» agent.json ga ko'chdi: initialLookBackDays = {days}{(days != state.InitialLookBackDays ? $" (bazada {state.InitialLookBackDays} edi, chegara 0–{AgentConfig.MaxInitialLookBackDays})" : "")}");
+        state.InitialLookBackDays = AgentConfig.DefaultInitialLookBackDays;
+        await db.SaveChangesAsync(ct);
+        Volatile.Write(ref _state, Clone(state));
     }
 
     /// <summary>agent.json: o'qish; yo'q bo'lsa v3 sozlamasini ko'chirish (yoki bo'sh andoza); xato — log, bo'sh/oxirgi sozlama bilan davom.</summary>
@@ -607,6 +620,18 @@ public sealed class AgentStore : IDisposable
             row.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             return row.Epoch;
+        }, ct);
+
+    /// <summary>
+    /// B4 (G1): boshqa o'rnatmaga o'tish — har kursorda Epoch++, <see cref="TerminalCursor.LastSerialNo"/> SAQLANADI (oldingi voqealar
+    /// qayta o'qilmaydi). Qaytaradi kursorlar sonini.
+    /// </summary>
+    public Task<int> BumpCursorEpochsAsync(CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            var n = await db.Cursors.ExecuteUpdateAsync(s => s.SetProperty(c => c.Epoch, c => c.Epoch + 1), ct);
+            db.ChangeTracker.Clear();
+            return n;
         }, ct);
 
     /// <summary>Seriya bilingach: manzil kaliti ostidagi kursor seriya kalitiga ko'chadi (seriyada kursor bor bo'lsa kattasi qoladi).</summary>
@@ -818,9 +843,12 @@ public sealed class AgentStore : IDisposable
             return n;
         }, ct);
 
-    /// <summary>§0.1: boshqa o'rnatmaga ulanishda jo'natilmagan tanishlar ham tashlanadi (tabel — boshqa odam bo'lishi mumkin).</summary>
-    public Task<int> DiscardUnsentTapsAsync(CancellationToken ct = default) =>
-        RunAsync(async db => { var n = await db.Taps.Where(t => t.SentAt == null).ExecuteDeleteAsync(ct); db.ChangeTracker.Clear(); return n; }, ct);
+    /// <summary>
+    /// Jo'natilmagan tanishlar soni (Pending + Unknown). B4 (G1): boshqa o'rnatmaga o'tishda ular TASHLANMAYDI — yangi o'rnatmaga
+    /// yuboriladi (ulanishdan oldingi tabel↔ism tekshiruvi bilan himoyalangan).
+    /// </summary>
+    public Task<int> CountUnsentTapsAsync(CancellationToken ct = default) =>
+        RunAsync(db => db.Taps.CountAsync(t => t.SentAt == null, ct), ct);
 
     /// <summary>
     /// Bosqich 8 §0.1: boshqa o'rnatmaga ulanganda outbox'dagi JO'NATILMAGAN voqealar (eski o'rnatma xodim Id'lari bilan — yangi

@@ -73,8 +73,8 @@ public sealed class SettingsWindow : Window
     private readonly CheckBox _terminalEnabled = new() { IsChecked = true };
     private readonly NumericUpDown _lookBack = new()
     {
-        Minimum = 0, Maximum = AgentState.MaxInitialLookBackDays, Increment = 1, FormatString = "0", ClipValueToMinMax = true,
-        Value = AgentState.DefaultInitialLookBackDays, Width = 140, HorizontalAlignment = HorizontalAlignment.Left,
+        Minimum = 0, Maximum = AgentConfig.MaxInitialLookBackDays, Increment = 1, FormatString = "0", ClipValueToMinMax = true,
+        Value = AgentConfig.DefaultInitialLookBackDays, Width = 140, HorizontalAlignment = HorizontalAlignment.Left,
     };
     private string? _editingKey;
     private bool _editingHasPassword;
@@ -691,7 +691,7 @@ public sealed class SettingsWindow : Window
         return text.Length == 0 || text == PasswordPlaceholder ? null : text;
     }
 
-    private int EnteredLookBackDays() => (int)Math.Round((double)(_lookBack.Value ?? AgentState.DefaultInitialLookBackDays));
+    private int EnteredLookBackDays() => (int)Math.Round((double)(_lookBack.Value ?? AgentConfig.DefaultInitialLookBackDays));
 
     private TerminalConfig Draft()
     {
@@ -731,8 +731,21 @@ public sealed class SettingsWindow : Window
             var r = await _model.JoinAsync(_localUrl.Text, _globalUrl.Text, _mainId.Text, _code.Text);
             if (r.Outcome == AgentJoinOutcome.DifferentServer && await ConfirmAsync(AgentStrings.AgentSwitchServerConfirm))
                 r = await _model.JoinAsync(_localUrl.Text, _globalUrl.Text, _mainId.Text, _code.Text, switchConfirmed: true);
+            if (r.Outcome == AgentJoinOutcome.NeedsConfirmation)
+            {
+                // B4 (G3): tekshiruv natijasi (boshqa o'rnatmaga o'tish ogohlantirishi, mos kelmaganlar) — standart javob «Yo'q».
+                if (!await ConfirmAsync($"{JoinCheckText(r.Check!)}\n\n{AgentStrings.AgentJoinCheckConfirm}"))
+                {
+                    _model.CancelJoin();
+                    Say(AgentStrings.AgentJoinCancelled);
+                    return;
+                }
+                r = await _model.ConfirmJoinAsync();
+            }
             Say(r.Outcome switch
             {
+                AgentJoinOutcome.KindMismatch => AgentStrings.AgentJoinKindMismatch,
+                AgentJoinOutcome.TargetEmpty => $"{AgentStrings.AgentJoinBlockedEmpty}\n{JoinCheckText(r.Check!)}",
                 AgentJoinOutcome.Joined => $"{AgentStrings.JoinedInstallation(r.TabelBase)} {AgentStrings.AgentSettingsSaved}{FoundSuffix(r.FoundLocalUrl)}",
                 AgentJoinOutcome.TwoServers => AgentStrings.AgentTwoServers,
                 AgentJoinOutcome.DifferentServer => AgentStrings.AgentServerNotJoined,
@@ -802,6 +815,29 @@ public sealed class SettingsWindow : Window
 
     private static string FoundSuffix(string? foundLocalUrl) => foundLocalUrl is null ? "" : " " + AgentStrings.AgentLocalUrlFound(foundLocalUrl);
 
+    /// <summary>B4 (G3): ulanishdan oldingi tekshiruv matni (tasdiq oynasi / to'xtatish xabari); mos kelmaganlar 10 tagacha.</summary>
+    public static string JoinCheckText(AgentJoinCheck check)
+    {
+        const int Shown = 10;
+        var lines = new List<string>();
+        if (check.SwitchingInstallation)
+            lines.Add(AgentStrings.AgentSwitchInstallationWarning);
+        lines.Add(AgentStrings.AgentJoinCheckEmployees(check.Employees));
+        if (check.Mismatches.Count > 0)
+        {
+            lines.Add(AgentStrings.AgentJoinCheckMismatches(check.Mismatches.Count));
+            lines.AddRange(check.Mismatches.Take(Shown).Select(m => "• " + (m.ServerName is null
+                ? AgentStrings.AgentJoinCheckTabelMissing(m.TabelNo, m.TerminalName)
+                : AgentStrings.AgentJoinCheckNameDiffers(m.TabelNo, m.TerminalName, m.ServerName))));
+            if (check.Mismatches.Count > Shown)
+                lines.Add(AgentStrings.AgentJoinCheckMore(check.Mismatches.Count - Shown));
+        }
+        else if (check.TerminalUsers > 0)
+            lines.Add(AgentStrings.AgentJoinCheckAllMatch);
+        lines.AddRange(check.Unchecked.Select(u => AgentStrings.AgentJoinCheckUnchecked(u.Terminal, u.Error)));
+        return string.Join("\n", lines);
+    }
+
     /// <summary>Tasdiq oynasi — STANDART tugma «Yo'q» (Enter/Esc = rad etish).</summary>
     private async Task<bool> ConfirmAsync(string text)
     {
@@ -811,7 +847,7 @@ public sealed class SettingsWindow : Window
         var dialog = new Window
         {
             Title = AgentStrings.AgentSettingsTitle,
-            Width = 440,
+            Width = 480,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
             ShowInTaskbar = false,
@@ -824,7 +860,7 @@ public sealed class SettingsWindow : Window
                     Spacing = 16,
                     Children =
                     {
-                        new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                        new ScrollViewer { MaxHeight = 420, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } }, // B4: uzun tekshiruv ro'yxati
                         new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } },
                     },
                 },

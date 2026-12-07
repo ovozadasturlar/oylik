@@ -30,13 +30,46 @@ public enum AgentJoinOutcome
     DifferentServer,
     /// <summary>6.1: server ID qaytarmadi (eski server), lekin ID eslab qolingan — qabul qilinmaydi.</summary>
     ServerIdMissing,
+    /// <summary>B4 (G4): kod kompyuter (desktop) uchun yaratilgan — server 400 JOIN_KIND_MISMATCH; kod ishlatilmadi.</summary>
+    KindMismatch,
+    /// <summary>
+    /// B4 (G3): ulanishdan oldingi tekshiruv tasdiq so'raydi (<see cref="AgentJoinResult.Check"/>: boshqa o'rnatmaga o'tish, mos kelmagan
+    /// tabel/ism yoki tekshirilmagan terminal) — hali hech narsa saqlanmadi; <see cref="AgentSettingsModel.ConfirmJoinAsync"/> /
+    /// <see cref="AgentSettingsModel.CancelJoin"/>.
+    /// </summary>
+    NeedsConfirmation,
+    /// <summary>B4 (G3): yangi o'rnatmada xodim yo'q, terminallarda esa foydalanuvchilar bor — ulanish to'xtatildi, hech narsa saqlanmadi.</summary>
+    TargetEmpty,
 }
 
 /// <param name="ServerId">6.1: manzildagi server ID (DifferentServer — yangi ID; Joined — eslab qolingan).</param>
 /// <param name="FoundLocalUrl">6.1: faqat global yozilganda LAN qidiruvi topgan lokal manzil (saqlangan).</param>
-public sealed record AgentJoinResult(AgentJoinOutcome Outcome, string? Error = null, int TabelBase = 0, Guid? ServerId = null, string? FoundLocalUrl = null)
+/// <param name="Check">B4 (G3): ulanishdan oldingi tekshiruv (boshqa o'rnatma va yoqilgan terminal bo'lsa); yo'q — null.</param>
+public sealed record AgentJoinResult(AgentJoinOutcome Outcome, string? Error = null, int TabelBase = 0, Guid? ServerId = null, string? FoundLocalUrl = null,
+    AgentJoinCheck? Check = null)
 {
     public bool Ok => Outcome == AgentJoinOutcome.Joined;
+}
+
+/// <summary>B4 (G3): mos kelmagan terminal foydalanuvchisi; <see cref="ServerName"/> null — tabel yangi o'rnatmada yo'q (yoki nofaol).</summary>
+public sealed record AgentJoinMismatch(string TabelNo, string TerminalName, string? ServerName);
+
+/// <summary>B4 (G3): tekshirib bo'lmagan terminal (javob bermadi / parol saqlanmagan).</summary>
+public sealed record AgentJoinUnchecked(string Terminal, string Error);
+
+/// <summary>
+/// B4 (G3): ulanishdan OLDIN — yangi o'rnatma faol xodimlari (tabel + ism) ↔ yoqilgan terminallar foydalanuvchilari (EmployeeNo + ism).
+/// <see cref="Blocked"/>: o'rnatmada xodim yo'q, terminallarda foydalanuvchi bor — to'xtatiladi (agent bo'sh o'rnatmaga yozmasin).
+/// <see cref="NeedsConfirmation"/>: mos kelmaganlar, tekshirilmagan terminal yoki terminalli agent boshqa o'rnatmaga o'tmoqda.
+/// </summary>
+/// <param name="Terminals">Yoqilgan terminallar soni.</param>
+/// <param name="TerminalUsers">Terminallardagi turli tabellar soni (o'qilganlaridan).</param>
+public sealed record AgentJoinCheck(Guid InstallationId, bool SwitchingInstallation, int Employees, int Terminals, int TerminalUsers,
+    IReadOnlyList<AgentJoinMismatch> Mismatches, IReadOnlyList<AgentJoinUnchecked> Unchecked)
+{
+    public bool Blocked => Employees == 0 && TerminalUsers > 0;
+
+    public bool NeedsConfirmation => !Blocked && (Mismatches.Count > 0 || Unchecked.Count > 0 || (SwitchingInstallation && Terminals > 0));
 }
 
 /// <summary>Agent «Sozlamalar → Server → Manzillarni saqlash» (JOIN'siz manzil to'g'rilash) natijasi.</summary>
@@ -74,7 +107,7 @@ public enum AgentTerminalOutcome
     PasswordRequired,
     /// <summary>Terminal javob bermadi yoki parol xato — <see cref="AgentTerminalResult.Error"/> da sabab.</summary>
     Failed,
-    /// <summary>«Dastlabki import: N kun» 0–<see cref="AgentState.MaxInitialLookBackDays"/> oralig'ida emas.</summary>
+    /// <summary>«Dastlabki import: N kun» 0–<see cref="AgentConfig.MaxInitialLookBackDays"/> oralig'ida emas.</summary>
     LookBackInvalid,
     /// <summary>Bosqich 8: agent.json qoidasi buzildi (takror nom/seriya/manzil, nom uzun, 10 tadan ko'p) — <see cref="AgentTerminalResult.Error"/> da sabab.</summary>
     ConfigInvalid,
@@ -116,7 +149,7 @@ public sealed record AgentSettingsSnapshot(
     int Employees,
     string Language,
     Guid? ServerId = null,
-    int InitialLookBackDays = AgentState.DefaultInitialLookBackDays,
+    int InitialLookBackDays = AgentConfig.DefaultInitialLookBackDays,
     bool EmployeesSynced = false,
     bool ImportConfirmed = false,
     IReadOnlyList<AgentTerminalItem>? Terminals = null,
@@ -186,7 +219,7 @@ public sealed class AgentSettingsModel(
             employees,
             s.Language,
             s.ServerId,
-            s.InitialLookBackDays,
+            config.InitialLookBackDays,
             EmployeesSynced: s.LastSyncAt is not null,
             ImportConfirmed: s.ImportConfirmed,
             Terminals: config.Terminals.Select(t => new AgentTerminalItem(t, store.Secrets.HasTerminalPassword(t.Key))).ToList(),
@@ -302,13 +335,24 @@ public sealed class AgentSettingsModel(
 
     // ---------- Server: mavjud o'rnatmaga ulanish (JOIN, Kind = Agent) ----------
 
+    /// <summary>B4 (G3): JOIN bo'lgan, tekshiruvi tasdiq kutayotgan ulanish — kalit faqat xotirada (oyna yopilsa yo'qoladi, saqlanmaydi).</summary>
+    private sealed record PendingJoin(string? Local, string? Global, JoinInstallationResponse Response, Guid? ServerId, int? LanPort, AgentJoinCheck? Check);
+
+    private PendingJoin? _pending;
+
+    /// <summary>B4 (G3): tasdiq kutayotgan ulanish tekshiruvi; yo'q — null.</summary>
+    public AgentJoinCheck? PendingJoinCheck => _pending?.Check;
+
     /// <summary>
     /// Asosiy kompyuterdagi o'rnatmaga Agent kaliti bilan ulanadi: server manzil(lar)i, asosiy Kompyuter ID va 6 xonali kod →
     /// o'z API kaliti (agent.secrets), manzillar agent.json ga. Xodimlar pull kursori boshidan. Xatolar natijada (otilmaydi).
-    /// §0.1: BOSHQA Kompyuter ID ga ulansa — xodim keshi va terminal yozuv/yuz belgilari tozalanadi (eski o'rnatma
-    /// xodimlari «takroriy tabel» bo'lmasin) va outbox'dagi jo'natilmagan voqealar (eski xodim Id'lari) tashlanadi, import tasdig'i
-    /// qaytadan; terminal kursori SAQLANADI (eski voqealar qayta import qilinmaydi). O'sha Kompyuter ID ga qayta ulanish — hech narsa
-    /// tozalanmaydi.
+    /// B4: boshqa o'rnatmaga (yoki yangi agent terminallar bilan) ulanishdan OLDIN tekshiruv (<see cref="AgentJoinCheck"/>) — bo'sh
+    /// o'rnatma to'xtatiladi (<see cref="AgentJoinOutcome.TargetEmpty"/>), mos kelmaganlar/o'tish tasdiq bilan
+    /// (<see cref="AgentJoinOutcome.NeedsConfirmation"/> → <see cref="ConfirmJoinAsync"/>). Qo'llanganda (<see cref="ApplyJoinAsync"/>)
+    /// boshqa o'rnatmada: xodim keshi va yozuv/yuz belgilari tozalanadi, terminal kursorlari SAQLANADI (Epoch++; oldingi tanishlar
+    /// qayta o'qilmaydi va qayta yuborilmaydi), jo'natilmagan tanishlar yangi o'rnatmaga ketadi, import tasdig'i qaytadan.
+    /// O'sha Kompyuter ID ga qayta ulanish — tekshiruvsiz, hech narsa tozalanmaydi. Kod turi desktop bo'lsa —
+    /// <see cref="AgentJoinOutcome.KindMismatch"/>.
     /// </summary>
     /// <param name="switchConfirmed">6.1: foydalanuvchi boshqa serverga o'tishni tasdiqladi (avvalgi natija DifferentServer).</param>
     public async Task<AgentJoinResult> JoinAsync(string? localUrl, string? globalUrl, string? installationId, string? code, CancellationToken ct = default,
@@ -327,6 +371,7 @@ public sealed class AgentSettingsModel(
 
         if (!store.IsOpen)
             await store.OpenAsync(ct);
+        _pending = null;
         var name = $"{Environment.MachineName} (agent)";
         try
         {
@@ -344,33 +389,23 @@ public sealed class AgentSettingsModel(
                     return new(AgentJoinOutcome.ServerIdMissing);
             }
             var res = await HttpAgentServer.JoinAsAgentAsync(local, global, mainId, joinCode, name, _clock, serverHttp, ct, knownServerId: identity.ServerId);
-            var otherInstallation = store.State.InstallationId is { } previous && previous != res.InstallationId;
-            if (otherInstallation)
+            var sameInstallation = store.State.InstallationId == res.InstallationId;
+            var check = sameInstallation || !store.Config.Terminals.Any(t => t.Enabled)
+                ? null
+                : await CheckJoinAsync(local, global, res, identity.ServerId, switching: store.State.InstallationId is not null, ct);
+            var pending = new PendingJoin(local, global, res, identity.ServerId, identity.LanPort, check);
+            if (check is { Blocked: true })
             {
-                // Avval kesh (StateChanged'dan oldin — sikl uyg'onganda kesh allaqachon toza); terminal kursorlari tegilmaydi.
-                var removed = await store.ClearEmployeesAsync(ct);
-                var discarded = await store.DiscardUnsentEventsAsync(ct) + await store.DiscardUnsentTapsAsync(ct); // eski o'rnatma tabellari yangi o'rnatmada boshqa odam bo'lishi mumkin
-                _log($"Boshqa o'rnatmaga ulanish: xodim keshi tozalandi ({removed} xodim, yozuv/yuz belgilari bilan), {discarded} jo'natilmagan tanish tashlandi; terminal kursori saqlandi");
+                _log("Ulanish to'xtatildi: yangi o'rnatmada xodim yo'q, terminallarda esa foydalanuvchilar bor — Kompyuter ID ni tekshiring " +
+                     "(sozlama o'zgarmadi, olingan server kaliti saqlanmadi)");
+                return new(AgentJoinOutcome.TargetEmpty, ServerId: identity.ServerId, Check: check);
             }
-            store.Secrets.SetServerApiKey(res.ApiKey);
-            await store.SaveConfigAsync(c => c.WithServer(local, global), ct);
-            await store.UpdateStateAsync(s =>
+            if (check is { NeedsConfirmation: true })
             {
-                s.InstallationId = res.InstallationId;
-                s.TabelBase = res.TabelBase;
-                s.ServerId = identity.ServerId; // birinchi muvaffaqiyatli ulanishda eslab qolinadi (yoki tasdiqlangan yangi)
-                s.AgentId = null; // birinchi holat hisobotida server beradi
-                s.EmployeesSyncedAt = null;
-                s.LastSyncAt = null;
-                s.LastStatusReportAt = null;
-                if (otherInstallation)
-                    s.ImportConfirmed = false; // yangi o'rnatmada xodim 0 bo'lsa — qaytadan «Davom et»
-            }, ct);
-            var found = local is null ? await DiscoverLocalAsync(identity.ServerId, identity.LanPort, ct) : null;
-            Current = await SnapshotAsync(ct);
-            _log($"Mavjud o'rnatmaga agent sifatida ulandi (tabel diapazoni {res.TabelBase} dan)");
-            Saved?.Invoke();
-            return new(AgentJoinOutcome.Joined, TabelBase: res.TabelBase, ServerId: identity.ServerId, FoundLocalUrl: found);
+                _pending = pending;
+                return new(AgentJoinOutcome.NeedsConfirmation, TabelBase: res.TabelBase, ServerId: identity.ServerId, Check: check);
+            }
+            return await ApplyJoinAsync(pending, ct);
         }
         catch (ServerIdentityException ex)
         {
@@ -379,12 +414,15 @@ public sealed class AgentSettingsModel(
         }
         catch (ServerException ex)
         {
-            return new(ex.Status switch
+            if (ex.Code == Oylik.Contracts.V2.ProblemCodes.JoinKindMismatch)
+                _log($"Ulanish kodi agent uchun emas: {ex.Message}");
+            return new(ex switch
             {
-                HttpStatusCode.BadRequest => AgentJoinOutcome.CodeWrong,
-                HttpStatusCode.Conflict => AgentJoinOutcome.CodeUsed,
-                HttpStatusCode.Gone => AgentJoinOutcome.CodeExpired,
-                HttpStatusCode.TooManyRequests => AgentJoinOutcome.TooManyAttempts,
+                { Status: HttpStatusCode.BadRequest, Code: Oylik.Contracts.V2.ProblemCodes.JoinKindMismatch } => AgentJoinOutcome.KindMismatch,
+                { Status: HttpStatusCode.BadRequest } => AgentJoinOutcome.CodeWrong,
+                { Status: HttpStatusCode.Conflict } => AgentJoinOutcome.CodeUsed,
+                { Status: HttpStatusCode.Gone } => AgentJoinOutcome.CodeExpired,
+                { Status: HttpStatusCode.TooManyRequests } => AgentJoinOutcome.TooManyAttempts,
                 _ => AgentJoinOutcome.Unreachable,
             }, ex.Message);
         }
@@ -393,6 +431,163 @@ public sealed class AgentSettingsModel(
             _log($"Mavjud o'rnatmaga ulanish: {ex.Message}");
             return new(AgentJoinOutcome.Unreachable, ex.Message);
         }
+    }
+
+    /// <summary>B4 (G3): foydalanuvchi tekshiruv natijasini ko'rib «Ha» dedi — kutayotgan ulanish qo'llanadi.</summary>
+    public async Task<AgentJoinResult> ConfirmJoinAsync(CancellationToken ct = default)
+    {
+        var pending = _pending ?? throw new InvalidOperationException("Tasdiq kutayotgan ulanish yo'q");
+        _pending = null;
+        _log("Ulanish tekshiruvi foydalanuvchi tomonidan tasdiqlandi");
+        return await ApplyJoinAsync(pending, ct);
+    }
+
+    /// <summary>B4 (G3): tekshiruvdan keyin «Yo'q» — hech narsa saqlanmaydi (olingan kalit tashlanadi).</summary>
+    public void CancelJoin()
+    {
+        if (_pending is null)
+            return;
+        _pending = null;
+        _log("Ulanish bekor qilindi (tekshiruvdan keyin) — sozlama o'zgarmadi, olingan server kaliti saqlanmadi");
+    }
+
+    /// <summary>JOIN natijasini saqlaydi (kalit, manzillar, holat); boshqa o'rnatma bo'lsa — G1 qoidasi (kesh, Epoch, outbox qoladi).</summary>
+    private async Task<AgentJoinResult> ApplyJoinAsync(PendingJoin p, CancellationToken ct)
+    {
+        var res = p.Response;
+        var otherInstallation = store.State.InstallationId is { } previous && previous != res.InstallationId;
+        if (otherInstallation)
+        {
+            // Avval kesh (StateChanged'dan oldin — sikl uyg'onganda kesh allaqachon toza).
+            var removed = await store.ClearEmployeesAsync(ct);
+            await store.DiscardUnsentEventsAsync(ct); // v4 outbox (eski o'rnatma xodim Id'lari) — v5 da tanishga ko'chgan, qolgani yuborilmaydi
+            var cursors = await store.BumpCursorEpochsAsync(ct);
+            var unsent = await store.CountUnsentTapsAsync(ct);
+            _log($"Boshqa o'rnatmaga o'tildi: xodim keshi tozalandi ({removed} xodim, yozuv/yuz belgilari bilan); {cursors} terminal kursori " +
+                 $"saqlandi (epoch +1) — oldingi tanishlar qayta o'qilmaydi va qayta yuborilmaydi; {unsent} jo'natilmagan tanish yangi o'rnatmaga yuboriladi");
+        }
+        store.Secrets.SetServerApiKey(res.ApiKey);
+        await store.SaveConfigAsync(c => c.WithServer(p.Local, p.Global), ct);
+        await store.UpdateStateAsync(s =>
+        {
+            s.InstallationId = res.InstallationId;
+            s.TabelBase = res.TabelBase;
+            s.ServerId = p.ServerId; // birinchi muvaffaqiyatli ulanishda eslab qolinadi (yoki tasdiqlangan yangi)
+            s.AgentId = null; // birinchi holat hisobotida server beradi
+            s.EmployeesSyncedAt = null;
+            s.LastSyncAt = null;
+            s.LastStatusReportAt = null;
+            if (otherInstallation)
+                s.ImportConfirmed = false; // yangi o'rnatmada xodim 0 bo'lsa — qaytadan «Davom et»
+        }, ct);
+        var found = p.Local is null ? await DiscoverLocalAsync(p.ServerId, p.LanPort, ct) : null;
+        Current = await SnapshotAsync(ct);
+        _log($"Mavjud o'rnatmaga agent sifatida ulandi (tabel diapazoni {res.TabelBase} dan)");
+        Saved?.Invoke();
+        return new(AgentJoinOutcome.Joined, TabelBase: res.TabelBase, ServerId: p.ServerId, FoundLocalUrl: found, Check: p.Check);
+    }
+
+    /// <summary>
+    /// B4 (G3): yangi kalit bilan o'rnatma xodimlari (faqat faol) ↔ yoqilgan terminallar foydalanuvchilari (parallel). Mos kelmagan:
+    /// tabel o'rnatmada yo'q yoki ism boshqa (<see cref="SameName"/>). Natija logga yoziladi.
+    /// </summary>
+    private async Task<AgentJoinCheck> CheckJoinAsync(string? local, string? global, JoinInstallationResponse res, Guid? serverId, bool switching, CancellationToken ct)
+    {
+        IReadOnlyList<EmployeeDto> remote;
+        using (var connection = new ServerConnection(local, global, res.ApiKey, _clock, serverHttp, new ServerConnectionOptions { KnownServerId = serverId }))
+            remote = await new HttpAgentServer(connection).GetEmployeesAsync(null, ct);
+        var active = remote.Where(e => e.IsActive).ToList();
+        var byTabel = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var e in active)
+            if (TabelKey(e.TabelNo) is { } k)
+                byTabel.TryAdd(k, e.FullName);
+
+        var terminals = store.Config.Terminals.Where(t => t.Enabled).ToList();
+        var reads = await Task.WhenAll(terminals.Select(t => ReadTerminalUsersAsync(t, ct)));
+        var mismatches = new List<AgentJoinMismatch>();
+        var notChecked = new List<AgentJoinUnchecked>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (terminal, users, error) in reads)
+        {
+            if (users is null)
+            {
+                notChecked.Add(new(terminal.Name, error ?? ""));
+                continue;
+            }
+            foreach (var u in users)
+            {
+                if (TabelKey(u.EmployeeNo) is not { } k || !seen.Add(k))
+                    continue;
+                if (!byTabel.TryGetValue(k, out var serverName))
+                    mismatches.Add(new(k, u.Name, null));
+                else if (!SameName(u.Name, serverName))
+                    mismatches.Add(new(k, u.Name, serverName));
+            }
+        }
+        var ordered = mismatches.OrderBy(m => long.TryParse(m.TabelNo, out var n) ? n : long.MaxValue).ThenBy(m => m.TabelNo, StringComparer.Ordinal).ToList();
+        var check = new AgentJoinCheck(res.InstallationId, switching, active.Count, terminals.Count, seen.Count, ordered, notChecked);
+        LogCheck(check);
+        return check;
+    }
+
+    private async Task<(TerminalConfig Terminal, IReadOnlyList<TerminalUser>? Users, string? Error)> ReadTerminalUsersAsync(TerminalConfig terminal, CancellationToken ct)
+    {
+        var password = store.Secrets.GetTerminalPassword(terminal.Key);
+        if (string.IsNullOrEmpty(password))
+            return (terminal, null, "parol saqlanmagan");
+        try
+        {
+            using var client = _terminalClient(terminal.Url, password);
+            return (terminal, await client.ListUsersAsync(ct), null);
+        }
+        catch (Exception ex) when (ex is TerminalException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return (terminal, null, ex.Message);
+        }
+    }
+
+    private void LogCheck(AgentJoinCheck c)
+    {
+        const int Shown = 20;
+        var text = new System.Text.StringBuilder(
+            $"Ulanishdan oldingi tekshiruv (o'rnatma {c.InstallationId}{(c.SwitchingInstallation ? ", boshqa o'rnatmaga o'tish" : "")}): " +
+            $"{c.Employees} faol xodim, {c.Terminals} terminalda {c.TerminalUsers} foydalanuvchi, mos kelmagan {c.Mismatches.Count}");
+        foreach (var m in c.Mismatches.Take(Shown))
+            text.Append(m.ServerName is null
+                ? $"; tabel {m.TabelNo} («{m.TerminalName}») o'rnatmada yo'q"
+                : $"; tabel {m.TabelNo}: terminalda «{m.TerminalName}», o'rnatmada «{m.ServerName}»");
+        if (c.Mismatches.Count > Shown)
+            text.Append($"; … yana {c.Mismatches.Count - Shown}");
+        foreach (var u in c.Unchecked)
+            text.Append($"; terminal «{u.Terminal}» tekshirilmadi: {u.Error}");
+        _log(text.ToString());
+    }
+
+    /// <summary>Tabel kaliti: bo'shliqsiz; raqam bo'lsa boshidagi nollarsiz («007» = «7»).</summary>
+    private static string? TabelKey(string? tabel)
+    {
+        var t = tabel?.Trim();
+        if (string.IsNullOrEmpty(t))
+            return null;
+        return long.TryParse(t, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? n.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : t;
+    }
+
+    /// <summary>
+    /// B4 (G3): ism mosligi — bo'shliq va registr farqsiz; qisqasi uzunining butun so'zli boshi bo'lsa ham mos («Олим» ~ «Олим Каримов»),
+    /// 15+ belgili bosh ham (terminal ismni baytlar bo'yicha qirqadi).
+    /// </summary>
+    public static bool SameName(string terminalName, string serverName)
+    {
+        static string Norm(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+        var (a, b) = (Norm(terminalName), Norm(serverName));
+        if (a == b)
+            return true;
+        var (shorter, longer) = a.Length <= b.Length ? (a, b) : (b, a);
+        if (shorter.Length == 0 || !longer.StartsWith(shorter, StringComparison.Ordinal))
+            return false;
+        return longer[shorter.Length] == ' ' || shorter.Length >= 15;
     }
 
     /// <summary>
@@ -482,7 +677,7 @@ public sealed class AgentSettingsModel(
     /// Eski bitta-terminal oynasi: ro'yxatdagi BIRINCHI terminalni yangilaydi (yo'q bo'lsa «Terminal 1» qo'shadi); rejim —
     /// tasdiq bilan → <see cref="TerminalMode.Button"/>, aks holda <see cref="TerminalMode.Auto"/>. Tafsilot — <see cref="SaveTerminalAsync(TerminalConfig, string?, string?, int?, CancellationToken)"/>.
     /// </summary>
-    /// <param name="initialLookBackDays">§0.3: «Dastlabki import: N kun» (0–90; 0 — faqat hozirdan); null — o'zgarmaydi.</param>
+    /// <param name="initialLookBackDays">§0.3: «Dastlabki import: N kun» (0–30; 0 — faqat hozirdan; agent.json) ; null — o'zgarmaydi.</param>
     public Task<AgentTerminalResult> SaveTerminalAsync(string? url, string? password, bool enabled, bool requireConfirm, CancellationToken ct = default,
         int? initialLookBackDays = null)
     {
@@ -500,13 +695,13 @@ public sealed class AgentSettingsModel(
     /// Bosqich 8: terminalni ro'yxatga qo'shadi/yangilaydi (agent.json) — parol agent.secrets ga (bo'sh — saqlangani qoladi).
     /// Yoqilganda terminalga ulanib seriya olinadi (kalit seriya bo'ladi), rejim (tugma bor/yo'q) terminalga yoziladi. Ro'yxat qoidasi
     /// buzilsa (takror nom/seriya/manzil, nom uzun) — <see cref="AgentTerminalOutcome.ConfigInvalid"/>. Kursorga tegilmaydi — yangi
-    /// terminalda 0: agent sikli birinchi pollda tarixni import qiladi (<see cref="AgentState.InitialLookBackDays"/> kun).
+    /// terminalda 0: agent sikli birinchi pollda tarixni import qiladi (<see cref="AgentConfig.InitialLookBackDays"/> kun).
     /// </summary>
     /// <param name="replaceKey">Tahrirda — eski kalit (manzil/seriya o'zgarsa ham o'sha qator yangilanadi); null — yangi.</param>
     public async Task<AgentTerminalResult> SaveTerminalAsync(TerminalConfig draft, string? password, string? replaceKey = null, int? initialLookBackDays = null,
         CancellationToken ct = default)
     {
-        if (initialLookBackDays is < 0 or > AgentState.MaxInitialLookBackDays)
+        if (initialLookBackDays is < 0 or > AgentConfig.MaxInitialLookBackDays)
             return new(AgentTerminalOutcome.LookBackInvalid);
         var p = await PrepareTerminalAsync(draft.Url, password, replaceKey ?? draft.Key, ct);
         if (p.Outcome != AgentTerminalOutcome.Ok)
@@ -554,25 +749,28 @@ public sealed class AgentSettingsModel(
         var savedTerminal = saved.FindByKey(terminal.Key) ?? saved.Terminals.First(t => t.Url == terminal.Url);
         if (oldKey != savedTerminal.Key)
             await store.RenameCursorAsync(oldKey, savedTerminal.Key, ct);
-        if (initialLookBackDays is { } days && days != store.State.InitialLookBackDays)
-            await store.UpdateStateAsync(s => s.InitialLookBackDays = days, ct);
+        if (initialLookBackDays is { } days && days != store.Config.InitialLookBackDays)
+            await store.SaveConfigAsync(c => c.WithInitialLookBackDays(days), ct);
         Current = await SnapshotAsync(ct);
-        _log($"Terminal sozlamasi saqlandi: {savedTerminal.Name} ({TerminalModes.Code(savedTerminal.Mode)}, {(savedTerminal.Enabled ? "yoqilgan" : "o'chiq")}), dastlabki import {store.State.InitialLookBackDays} kun");
+        _log($"Terminal sozlamasi saqlandi: {savedTerminal.Name} ({TerminalModes.Code(savedTerminal.Mode)}, {(savedTerminal.Enabled ? "yoqilgan" : "o'chiq")}), dastlabki import {store.Config.InitialLookBackDays} kun");
         Saved?.Invoke();
         return new(AgentTerminalOutcome.Ok, info, Terminal: savedTerminal);
     }
 
-    /// <summary>§0.3: «Dastlabki import: N kun» alohida saqlash (ro'yxat oynasida maydon o'zgarganda). 0–90 dan tashqari — false.</summary>
+    /// <summary>
+    /// §0.3 / B4 (G2): «Dastlabki import: N kun» alohida saqlash (oynada maydon o'zgarganda) — agent.json <c>initialLookBackDays</c>.
+    /// 0–30 dan tashqari — false.
+    /// </summary>
     public async Task<bool> SaveInitialLookBackDaysAsync(int days, CancellationToken ct = default)
     {
-        if (days is < 0 or > AgentState.MaxInitialLookBackDays)
+        if (days is < 0 or > AgentConfig.MaxInitialLookBackDays)
             return false;
         if (!store.IsOpen)
             await store.OpenAsync(ct);
-        if (store.State.InitialLookBackDays != days)
+        if (store.Config.InitialLookBackDays != days)
         {
-            await store.UpdateStateAsync(s => s.InitialLookBackDays = days, ct);
-            _log($"Dastlabki import: {days} kun");
+            await store.SaveConfigAsync(c => c.WithInitialLookBackDays(days), ct);
+            _log($"Dastlabki import: {days} kun (agent.json)");
         }
         Current = await SnapshotAsync(ct);
         return true;

@@ -89,6 +89,15 @@ foydalanuvchi qo'shish → yuz).
    Server manzili keyin o'zgarsa (tarmoq manzili yoki domen) — yangi manzilni kiritib **«Manzillarni saqlash»**: yangi manzil
    mavjud kalit bilan tekshiriladi, faqat manzillar yoziladi (kalit, Kompyuter ID, kursorlar o'sha) — yangi ulanish kodi kerak emas.
    Tugma faqat ulangan agentda yoqiq.
+   Kod **«Agent uchun kod»** tugmasi bilan yaratiladi (kod turi yaratuvchidan); kompyuter (desktop) kodi bilan urinilsa server
+   rad etadi (`JOIN_KIND_MISMATCH`), oynada «Bu kod kompyuter uchun yaratilgan…» chiqadi va kod ishlatilmaydi.
+   **Ulanishdan oldingi tekshiruv (B4).** Agentda yoqilgan terminal bo'lsa (va o'sha o'rnatmaga qayta ulanish bo'lmasa) agent yangi
+   o'rnatma xodimlarini (tabel + ism) terminal foydalanuvchilari bilan solishtiradi: o'rnatmada **0 xodim**, terminalda esa
+   foydalanuvchi bor — ulanish **to'xtatiladi**, hech narsa saqlanmaydi (avval xodimlarni kompyuterda kiriting yoki Kompyuter ID ni
+   tekshiring, so'ng yangi kod); tabel yo'q / ism boshqa (bo'shliq-registr farqsiz, qisqa ism butun so'zli bosh bo'lsa mos),
+   javob bermagan terminal yoki boshqa o'rnatmaga o'tish — ro'yxat oynada ko'rsatiladi va ulanish faqat **«Ha»** bilan qo'llanadi
+   («Yo'q» — sozlama o'zgarmaydi, qayta urinish uchun yangi kod). Natija logda: `Ulanishdan oldingi tekshiruv (o'rnatma …): N faol
+   xodim, M terminalda K foydalanuvchi, mos kelmagan …`.
 4. **Terminal** bo'limi: terminal manzili (IP), admin paroli, ☑ «Terminaldan davomat o'qilsin», ☑ «Ekranda Kelish/Ketish»
    (xodim tanlasin). «Tekshirish» — qurilma javobini ko'rsatadi; «Saqlash» — terminal rejimini o'rnatadi va saqlaydi.
    Parol maydoni bo'sh qoldirilsa saqlangan parol o'zgarmaydi.
@@ -168,6 +177,10 @@ ko'rsatadi; `docs/agent.schema.json` bilan bir xil, agent o'zi yozib qo'yadi) va
 - **Terminal soati (`autoClockFix`, standart `false`).** Agent har ulanishda terminal soatini o'qiydi; farq ±2 daqiqadan oshsa log va holatda
   (`clockDriftSec`). `"autoClockFix": true` — agent o'zi terminalga o'z (server bilan sinxron) vaqtini yozadi, kuniga bir marta (log
   «Terminal soati tuzatildi»). Qo'lda: Sozlamalar → Terminal amallari → «Soatni tuzatish» (natija oynada va jurnalda).
+- **Dastlabki import (`initialLookBackDays`, 0–30, standart 30).** Kursori yo'q terminal (yangi terminal yoki `agent.db` yangidan
+  yaratilgan) tarixidan necha kun orqaga o'qiladi; `0` — faqat hozirdan. `agent.json` da bo'lgani uchun baza yo'qolsa ham saqlanadi;
+  o'zgarsa keyingi tick'dan. Oynada — Terminallar → «Dastlabki import: N kun». Eski agentning `agent.db` dagi qiymati birinchi
+  ishga tushishda bir marta shu maydonga ko'chadi (0–30 ga qisilib).
 - **Xato faylda** (noma'lum rejim/maydon, takror seriya/nom/manzil, nom uzun, JSON sintaksisi) — fayl butunlay rad etiladi, agent
   **oxirgi to'g'ri sozlama** bilan ishlaydi; log va trayda qator bilan: `agent.json 12-qator: rejim noma'lum "kirish" (button | auto | in | out)`.
 - **Qayta ishga tushirmasdan.** Fayl kuzatiladi (1 s debounce) — saqlangach sikl darhol yangi sozlama bilan tick qiladi. Agent o'zi
@@ -216,7 +229,7 @@ Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, glob
 `agent.db` — kesh; yo'qolsa yoki agent boshqa kompyuterga ko'chsa, sozlamalar (JOIN + terminal) qayta kiritiladi, qolgani o'zi tiklanadi:
 
 - **Davomat tarixi.** Kursor 0 (yangi baza) bo'lgan birinchi pollda agent terminaldan oxirgi **N kun** voqealarini o'qiydi
-  (Sozlamalar → Terminal → «Dastlabki import: oxirgi necha kun», 0–90, standart 30; `agent.db` `State.InitialLookBackDays`),
+  (Sozlamalar → Terminal → «Dastlabki import: oxirgi necha kun», 0–30, standart 30; `agent.json` `initialLookBackDays`),
   Keldi/Ketdi qarorini tartib bilan chiqaradi va serverga yuboradi. **N = 0** — tarix olinmaydi: kursor terminalning joriy
   oxirgi SerialNo'siga qo'yiladi, davomat faqat hozirdan (log: `Dastlabki import o'tkazib yuborildi: kursor N`). Voqea Id
   deterministik (`hik-event:{DeviceId(seriya)}:{voqea SerialNo}`, DeviceId = `hik-terminal:{seriya}`; eski desktop importi
@@ -229,11 +242,15 @@ Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, glob
   Sozlamalar → Server varag'ida va logda «Bu o'rnatmada xodim yo'q — Kompyuter ID to'g'rimi?»; terminaldan xodim/yuz/voqea
   importi foydalanuvchi **«Davom et»** bosmaguncha boshlanmaydi (`State.ImportConfirmed`; holat hisoboti va buyruqlar
   ishlaydi). Xodimi bor o'rnatma — avvalgidek, tasdiqsiz.
-- **Boshqa Kompyuter ID ga qayta ulanish (§0.1).** JOIN boshqa o'rnatmaga bo'lsa xodim keshi (terminalga yozuv va yuz belgilari
-  bilan) tozalanadi — eski o'rnatma xodimlari «takroriy tabel» bo'lib voqealarni to'xtatmasin; outbox'dagi **jo'natilmagan**
-  voqealar tashlanadi (eski xodim Id'lari yangi serverda 400 bo'lib navbatni tiqib qo'yardi); terminal kursori **saqlanadi**
-  (eski voqealar qayta import qilinmaydi), «Davom et» tasdig'i qaytadan so'raladi. O'sha Kompyuter ID ga qayta ulanish — hech
-  narsa tozalanmaydi. Log: `Boshqa o'rnatmaga ulanish: xodim keshi tozalandi (N xodim…), N jo'natilmagan voqea tashlandi`.
+- **Boshqa Kompyuter ID ga qayta ulanish (§0.1, B4 G1).** Avval ulanishdan oldingi tekshiruv va tasdiq (yuqorida, «O'rnatish» 3-band;
+  oynada ogohlantirish «Boshqa o'rnatmaga o'tish: oldingi tanishlar qayta yuborilmaydi»). Tasdiqlangach: xodim keshi (terminalga
+  yozuv va yuz belgilari bilan) tozalanadi va yangi o'rnatmadan qayta olinadi; terminal kursorlari **saqlanadi** (`Epoch` +1) —
+  oldingi voqealar qayta o'qilmaydi va eski o'rnatmaga yetkazilganlari qayta yuborilmaydi; outbox'dagi **jo'natilmagan** (va
+  «noma'lum tabel») tanishlar **yangi o'rnatmaga** yuboriladi (xom tanish — tabel bo'yicha, qaror serverda); «Davom et» tasdig'i
+  qaytadan so'raladi. O'sha Kompyuter ID ga qayta ulanish — tekshiruvsiz, hech narsa tozalanmaydi. Log: `Boshqa o'rnatmaga o'tildi:
+  xodim keshi tozalandi (N xodim…); M terminal kursori saqlandi (epoch +1) …; K jo'natilmagan tanish yangi o'rnatmaga yuboriladi`.
+- **Server texnik rejimda (503).** Holat yoki tanishlar yo'li 503 (+ `Retry-After`) qaytarsa — tanishlar outbox'da qoladi, keyingi
+  siklda (server qaytgach) yuboriladi; takror yozilmaydi.
 - **Xodimlar.** Serverdan to'liq tortiladi; terminaldagi serverda yo'q tabellar serverga yaratiladi (yuqoridagi import).
 - **Yuzlar.** Har holat oralig'ida (60 s) terminal foydalanuvchilari ro'yxati bilan: terminalda yuzi bor, agent hali yuzini
   yozmagan/tekshirmagan xodim — serverda yuz yo'q bo'lsa terminaldan yuklab serverga qo'yiladi (server mavjud yuz ustiga

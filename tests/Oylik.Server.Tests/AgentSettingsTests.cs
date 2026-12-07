@@ -215,11 +215,14 @@ public sealed class AgentSettingsTests : IAsyncLifetime
     /// qilinmaydi). O'sha Kompyuter ID ga qayta ulanish — hech narsa tozalanmaydi. Xodimsiz o'rnatma — Sozlamalarda ogohlantirish.
     /// </summary>
     [Fact]
-    public async Task Rejoin_to_another_installation_clears_employee_cache_but_keeps_terminal_cursor()
+    public async Task Rejoin_to_another_installation_keeps_cursors_sends_pending_taps_and_reads_from_the_next_serial()
     {
+        // B4 (G1): agent A da, ma'lumot B da — B ga o'tish: kursor 1000 saqlanadi (keyingi o'qish 1001 dan), jo'natilmagan tanish B ga
+        // ketadi, A ga yetkazilgan qayta yuborilmaydi, xodim keshi B dan, Epoch +1; o'tish tasdiq bilan (ogohlantirish).
         var (mainA, installationA) = await _server.RegisterAsync("Zavod A");
         await TestServer.PutEmployeesAsync(mainA, TestServer.Employee("Олим ака") with { TabelNo = "1" });
         var (mainB, installationB) = await _server.RegisterAsync("Zavod B");
+        await TestServer.PutEmployeesAsync(mainB, TestServer.Employee("Олим ака") with { TabelNo = "1" }, TestServer.Employee("Санжар") with { TabelNo = "2" });
         var url = _http.BaseAddress!.ToString();
         var log = new List<string>();
         var model = Model(log);
@@ -227,68 +230,229 @@ public sealed class AgentSettingsTests : IAsyncLifetime
 
         (await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA))).Ok.Should().BeTrue();
         (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false)).Ok.Should().BeTrue();
-        _terminal.Events.Add((7, "1", _server.Clock.GetUtcNow().AddMinutes(-10)));
+        var now = _server.Clock.GetUtcNow();
+        _terminal.Events.Add((999, "1", now.AddHours(-4)));
         using (var bridge = Bridge())
         {
             var tick = await bridge.TickAsync();
             tick.ServerError.Should().BeNull();
             tick.EmployeesWritten.Should().Be(1);
-            tick.EventsSent.Should().Be(1);
+            tick.EventsSent.Should().Be(1, "999 — A ga yetkazildi");
         }
-        (await _store.GetEmployeesAsync()).Should().ContainSingle("A xodimi keshda");
-        (await _store.GetTerminalMarksAsync(FakeHikTerminal.Serial)).Values.Should().ContainSingle(m => m.WrittenSignature != null, "terminalga yozilgan (terminal bo'yicha belgi)");
-        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(7);
-        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeFalse("A da xodim bor");
-        // Outbox'da hali jo'natilmagan voqea (server oflayn paytida yozilgan deylik) — A xodimi Id'si bilan.
-        var olimId = (await _store.GetEmployeesAsync()).Single().Id;
-        var now = _server.Clock.GetUtcNow();
-        await _store.AddTapsAsync([new AgentTap { TerminalSerial = FakeHikTerminal.Serial, SerialNo = 8, OccurredAt = now, EmployeeNo = "1", CreatedAt = now }], FakeHikTerminal.Serial, 8);
+        // 1000 terminaldan o'qilgan, lekin server javob bermay qolgan (outbox'da) — kursor 1000.
+        _terminal.Events.Add((1000, "1", now.AddHours(-3)));
+        await _store.AddTapsAsync([new AgentTap { TerminalSerial = FakeHikTerminal.Serial, SerialNo = 1000, OccurredAt = now.AddHours(-3), EmployeeNo = "1", CreatedAt = now }],
+            FakeHikTerminal.Serial, 1000);
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(1000);
+
+        // O'sha o'rnatmaga qayta ulanish — tekshiruvsiz, hech narsa tozalanmaydi.
+        var same = await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA));
+        same.Outcome.Should().Be(AgentJoinOutcome.Joined);
+        same.Check.Should().BeNull("o'sha o'rnatma");
+        (await _store.GetEmployeesAsync()).Should().ContainSingle();
         (await _store.GetUnsentTapsAsync(10)).Should().ContainSingle();
 
-        // O'sha o'rnatmaga qayta ulanish (yangi kod) — kesh, outbox va kursor tegilmaydi.
-        (await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA))).Ok.Should().BeTrue();
+        // B: avval tekshiruv va tasdiq — hali hech narsa o'zgarmagan.
+        var r = await model.JoinAsync(null, url, installationB.ToString(), await JoinCodeAsync(mainB, installationB));
+        r.Outcome.Should().Be(AgentJoinOutcome.NeedsConfirmation);
+        r.Check.Should().BeEquivalentTo(new AgentJoinCheck(installationB, SwitchingInstallation: true, Employees: 2, Terminals: 1, TerminalUsers: 1, [], []));
+        model.PendingJoinCheck.Should().Be(r.Check);
+        _store.State.InstallationId.Should().Be(installationA, "tasdiqsiz o'tilmaydi");
         (await _store.GetEmployeesAsync()).Should().ContainSingle();
-        (await _store.GetUnsentTapsAsync(10)).Should().ContainSingle("jo'natilmagan tanish qoladi — o'sha o'rnatma");
-        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(8);
-        log.Should().NotContain(l => l.Contains("keshi tozalandi"));
 
-        // Boshqa o'rnatma (B, xodimsiz) — kesh tozalanadi, kursor qoladi.
-        (await model.JoinAsync(null, url, installationB.ToString(), await JoinCodeAsync(mainB, installationB))).Ok.Should().BeTrue();
+        r = await model.ConfirmJoinAsync();
+        r.Ok.Should().BeTrue(r.Error);
         _store.State.InstallationId.Should().Be(installationB);
-        (await _store.GetEmployeesAsync()).Should().BeEmpty("A xodimlari B da «takroriy tabel» bo'lmasin");
-        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty("A tabelli tanish B serveriga ketmaydi (boshqa odam bo'lishi mumkin)");
-        (await _store.CountAcceptedTapsSinceAsync(DateTimeOffset.MinValue)).Should().Be(1, "yetkazilgan tanish (tarix) qoladi");
-        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(8, "eski voqealar qayta import qilinmaydi");
-        _store.State.ImportConfirmed.Should().BeFalse();
-        log.Should().ContainSingle(l => l.Contains("keshi tozalandi") && l.Contains("1 jo'natilmagan tanish tashlandi"));
+        (await _store.GetEmployeesAsync()).Should().BeEmpty("A keshi tozalandi — B dan qayta olinadi");
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(1000, "eski voqealar qayta o'qilmaydi");
+        (await _store.GetCursorRowAsync(FakeHikTerminal.Serial))!.Epoch.Should().Be(1, "o'tish — epoch +1");
+        (await _store.GetUnsentTapsAsync(10)).Should().ContainSingle(t => t.SerialNo == 1000, "jo'natilmagan tanish B ga ketadi");
+        log.Should().ContainSingle(l => l.StartsWith("Boshqa o'rnatmaga o'tildi") && l.Contains("1 jo'natilmagan tanish yangi o'rnatmaga yuboriladi"));
 
-        // B da xodim 0 → sikl xodimlarni tortadi (0), terminal importi kutadi; Sozlamalar ogohlantiradi.
-        _terminal.Users["1"] = ("Олим ака", true);
+        // Keyingi o'qish 1001 dan: 1001 va 1002 yangi, 1000 (outbox) bilan B ga 3 ta; A ga hech narsa qayta ketmaydi.
+        _terminal.Events.Add((1001, "1", now.AddHours(-2)));
+        _terminal.Events.Add((1002, "1", now.AddHours(-1)));
+        _server.Clock.Advance(TimeSpan.FromSeconds(10));
         using (var bridge = Bridge())
         {
             var tick = await bridge.TickAsync();
-            // Qurilmalar o'rnatma bo'yicha (df6dba2): o'sha terminal (DeviceId = hik-terminal:{seriya}) A dan B ga o'tsa v2 status 204, B da o'z qatori.
             tick.ServerError.Should().BeNull();
             tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
-            tick.Import.Should().BeNull("«Davom et» kutilmoqda");
-            var deviceId = AgentAttendance.DeviceId(FakeHikTerminal.Serial);
-            (await (await _server.AdminAsync(mainB)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "terminal qurilmasi B da");
-            (await (await _server.AdminAsync(mainA)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Should().Contain(d => d.Id == deviceId, "A dagi qatori ham qoladi (tarix)");
-
-            // «Davom et» → B ga terminal xodimi import, tanish B da Accepted (A dagi 7 bilan to'qnashmaydi — boshqa o'rnatma).
-            await model.ConfirmImportAsync();
-            _terminal.Events.Add((9, "1", _server.Clock.GetUtcNow().AddMinutes(-1)));
-            _server.Clock.Advance(TimeSpan.FromSeconds(10));
-            tick = await bridge.TickAsync();
-            tick.ServerError.Should().BeNull();
-            tick.Import!.Added.Should().Be(1, "terminaldagi 1-tabel B ga xodim sifatida");
-            tick.EventsSent.Should().Be(1, "B da taps Accepted");
-            (await mainB.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json))!.Events
-                .Should().ContainSingle().Which.DeviceId.Should().Be(deviceId);
-            (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(9);
+            tick.EventsAdded.Should().Be(2, "faqat 1001 va 1002 — kursordan keyingilar");
+            tick.EventsSent.Should().Be(3, "outbox'dagi 1000 + yangi ikkitasi");
         }
-        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeFalse("«Davom et» bosildi");
-        (await mainB.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Should().ContainSingle(e => e.TabelNo == "1", "tasdiqdan keyin import");
+        (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(1002);
+        (await mainB.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json))!.Events
+            .Select(e => e.OccurredAt).Should().BeEquivalentTo([now.AddHours(-3), now.AddHours(-2), now.AddHours(-1)]);
+        (await mainA.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json))!.Events
+            .Should().ContainSingle("A da faqat 999 — qayta yuborilmadi").Which.OccurredAt.Should().Be(now.AddHours(-4));
+    }
+
+    [Fact]
+    public async Task Join_check_stops_when_the_new_installation_has_no_employees()
+    {
+        // B4 (G3, deploy-oldin-holat qoidasi): terminalda foydalanuvchi bor, o'rnatma bo'sh — ulanish to'xtatiladi, hech narsa saqlanmaydi.
+        var (mainA, installationA) = await _server.RegisterAsync("Zavod A");
+        await TestServer.PutEmployeesAsync(mainA, TestServer.Employee("Олим ака") with { TabelNo = "1" });
+        var (mainEmpty, installationEmpty) = await _server.RegisterAsync("Bo'sh");
+        var url = _http.BaseAddress!.ToString();
+        var log = new List<string>();
+        var model = Model(log);
+        await model.LoadAsync();
+        (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false)).Ok.Should().BeTrue();
+        _terminal.Users["1"] = ("Олим ака", true);
+
+        // Yangi agent (agent.db yangidan) terminali bilan bo'sh o'rnatmaga — to'xtaydi.
+        var r = await model.JoinAsync(null, url, installationEmpty.ToString(), await JoinCodeAsync(mainEmpty, installationEmpty));
+        r.Outcome.Should().Be(AgentJoinOutcome.TargetEmpty);
+        r.Check!.Should().Match<AgentJoinCheck>(c => c.Blocked && c.Employees == 0 && c.TerminalUsers == 1 && !c.SwitchingInstallation);
+        _store.State.InstallationId.Should().BeNull("hech narsa saqlanmadi");
+        _store.ServerConfigured.Should().BeFalse();
+        model.PendingJoinCheck.Should().BeNull("bo'sh o'rnatmani tasdiqlab bo'lmaydi");
+        log.Should().Contain(l => l.StartsWith("Ulanishdan oldingi tekshiruv") && l.Contains("0 faol xodim") && l.Contains("1 foydalanuvchi"));
+        log.Should().Contain(l => l.StartsWith("Ulanish to'xtatildi"));
+
+        // A — xodim bor, ism mos: tasdiqsiz ulanadi (birinchi ulanish).
+        var joined = await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA));
+        joined.Outcome.Should().Be(AgentJoinOutcome.Joined, joined.Error);
+        joined.Check!.Mismatches.Should().BeEmpty();
+        var keyA = _store.Secrets.ServerApiKey;
+
+        // A dan bo'sh o'rnatmaga o'tishga urinish ham to'xtaydi — A sozlamasi va kaliti joyida.
+        r = await model.JoinAsync(null, url, installationEmpty.ToString(), await JoinCodeAsync(mainEmpty, installationEmpty));
+        r.Outcome.Should().Be(AgentJoinOutcome.TargetEmpty);
+        r.Check!.SwitchingInstallation.Should().BeTrue();
+        _store.State.InstallationId.Should().Be(installationA);
+        _store.Secrets.ServerApiKey.Should().Be(keyA);
+    }
+
+    [Fact]
+    public async Task Join_check_lists_tabel_and_name_mismatches_and_applies_only_after_confirmation()
+    {
+        // B4 (G3): terminal foydalanuvchilari ↔ yangi o'rnatma (tabel + ism): ism boshqa / tabel yo'q — ro'yxat, ulanish faqat tasdiq bilan.
+        var (mainA, installationA) = await _server.RegisterAsync("Zavod A");
+        await TestServer.PutEmployeesAsync(mainA, TestServer.Employee("Олим ака") with { TabelNo = "1" }, TestServer.Employee("Санжар") with { TabelNo = "2" });
+        var (mainB, installationB) = await _server.RegisterAsync("Zavod B");
+        await TestServer.PutEmployeesAsync(mainB, TestServer.Employee("Олим Каримов") with { TabelNo = "1" }, TestServer.Employee("Ботир") with { TabelNo = "3" });
+        var url = _http.BaseAddress!.ToString();
+        var log = new List<string>();
+        var model = Model(log);
+        await model.LoadAsync();
+        (await model.JoinAsync(null, url, installationA.ToString(), await JoinCodeAsync(mainA, installationA))).Ok.Should().BeTrue();
+        (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false)).Ok.Should().BeTrue();
+        _terminal.Users["1"] = ("Олим ака", true);
+        _terminal.Users["0002"] = ("Санжар", true); // tabel kaliti boshidagi nollarsiz
+
+        var r = await model.JoinAsync(null, url, installationB.ToString(), await JoinCodeAsync(mainB, installationB));
+        r.Outcome.Should().Be(AgentJoinOutcome.NeedsConfirmation);
+        r.Check!.Employees.Should().Be(2);
+        r.Check.TerminalUsers.Should().Be(2);
+        r.Check.Mismatches.Should().Equal(new AgentJoinMismatch("1", "Олим ака", "Олим Каримов"), new AgentJoinMismatch("2", "Санжар", null));
+        log.Should().Contain(l => l.Contains("tabel 1: terminalda «Олим ака», o'rnatmada «Олим Каримов»") && l.Contains("tabel 2 («Санжар») o'rnatmada yo'q"));
+
+        // «Yo'q» — hech narsa o'zgarmaydi, kutayotgan ulanish tashlanadi.
+        model.CancelJoin();
+        model.PendingJoinCheck.Should().BeNull();
+        _store.State.InstallationId.Should().Be(installationA);
+        log.Should().Contain(l => l.StartsWith("Ulanish bekor qilindi"));
+        await FluentActions.Awaiting(() => model.ConfirmJoinAsync()).Should().ThrowAsync<InvalidOperationException>();
+
+        // Yangi kod bilan qayta — «Ha» → B.
+        r = await model.JoinAsync(null, url, installationB.ToString(), await JoinCodeAsync(mainB, installationB));
+        r.Outcome.Should().Be(AgentJoinOutcome.NeedsConfirmation);
+        r = await model.ConfirmJoinAsync();
+        r.Ok.Should().BeTrue(r.Error);
+        r.Check!.Mismatches.Should().HaveCount(2);
+        _store.State.InstallationId.Should().Be(installationB);
+        log.Should().Contain("Ulanish tekshiruvi foydalanuvchi tomonidan tasdiqlandi");
+    }
+
+    [Fact]
+    public async Task Join_with_a_desktop_code_reports_kind_mismatch_and_keeps_the_code()
+    {
+        // B4 (G4): kod turi yaratuvchidan — desktop kodi bilan agent ulanmaydi (400 JOIN_KIND_MISMATCH), kod ishlatilmaydi.
+        var (main, installationId) = await _server.RegisterAsync();
+        var res = await (await _server.AdminAsync(main)).PostAsJsonAsync(Api.Routes.JoinCodes(installationId), new CreateJoinCodeRequest(ClientKind.Desktop), Api.Json);
+        res.EnsureSuccessStatusCode();
+        var code = (await res.Content.ReadFromJsonAsync<JoinCodeResponse>(Api.Json))!.Code;
+        var log = new List<string>();
+        var model = Model(log);
+
+        var r = await model.JoinAsync(null, _http.BaseAddress!.ToString(), installationId.ToString(), code);
+        r.Outcome.Should().Be(AgentJoinOutcome.KindMismatch);
+        r.Error.Should().Contain("kompyuter uchun");
+        _store.ServerConfigured.Should().BeFalse();
+        log.Should().ContainSingle(l => l.StartsWith("Ulanish kodi agent uchun emas"));
+        var desktop = await new ServerClient(_http.BaseAddress!.ToString(), null, _server.CreateClient()).JoinAsync(installationId, code, "Desktop 2");
+        desktop.ApiKey.Should().NotBeNullOrEmpty("kod ishlatilmagan — kompyuter oladi");
+    }
+
+    /// <summary>Server texnik rejimi (oy-exe 4b) o'rniga: taps / status yo'llari 503 + Retry-After, qolgani — haqiqiy server.</summary>
+    private sealed class MaintenanceHandler : DelegatingHandler
+    {
+        public bool TapsDown { get; set; }
+        public bool StatusDown { get; set; }
+        public int Refused { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if ((TapsDown && path == Oylik.Contracts.V2.ApiV2.Routes.TerminalTaps) || (StatusDown && path == Oylik.Contracts.V2.ApiV2.Routes.TerminalStatus))
+            {
+                Refused++;
+                var down = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = JsonContent.Create(new { status = 503, code = "MAINTENANCE", title = "Server texnik rejimda" }),
+                };
+                down.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(120));
+                return Task.FromResult(down);
+            }
+            return base.SendAsync(request, ct);
+        }
+    }
+
+    [Fact]
+    public async Task Maintenance_503_keeps_taps_in_the_outbox_until_the_server_is_back()
+    {
+        var (main, installationId) = await _server.RegisterAsync();
+        await TestServer.PutEmployeesAsync(main, TestServer.Employee("Олим ака") with { TabelNo = "1" });
+        var model = Model();
+        (await model.JoinAsync(null, _http.BaseAddress!.ToString(), installationId.ToString(), await JoinCodeAsync(main, installationId))).Ok.Should().BeTrue();
+        (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false)).Ok.Should().BeTrue();
+        var maintenance = new MaintenanceHandler { TapsDown = true, StatusDown = true };
+        var http = _server.CreateDefaultClient(maintenance);
+        using var bridge = new AgentBridge(_store, _server.Clock, serverHttp: _ => http,
+            terminalFactory: TerminalClient, discover: (_, _, _) => Task.FromResult<string?>(null),
+            realtime: new RealtimeChannel(_ => _server.Server.CreateHandler(), Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling));
+        var now = _server.Clock.GetUtcNow();
+        _terminal.Events.Add((1, "1", now.AddHours(-2)));
+        _terminal.Events.Add((2, "1", now.AddHours(-1)));
+
+        // 1) Holat ham, tanishlar ham 503 — terminaldan o'qildi, outbox'da qoladi.
+        var tick = await bridge.TickAsync();
+        tick.EventsAdded.Should().Be(2);
+        tick.EventsSent.Should().Be(0);
+        tick.ServerError.Should().Contain("texnik rejim");
+        (await _store.GetUnsentTapsAsync(10)).Should().HaveCount(2);
+
+        // 2) Holat o'tdi, tanishlar hali 503 — yana outbox'da.
+        maintenance.StatusDown = false;
+        _server.Clock.Advance(TimeSpan.FromSeconds(10));
+        tick = await bridge.TickAsync();
+        tick.EventsSent.Should().Be(0);
+        tick.ServerError.Should().Contain("texnik rejim");
+        (await _store.GetUnsentTapsAsync(10)).Should().HaveCount(2);
+        maintenance.Refused.Should().BeGreaterThanOrEqualTo(2, "holat va tanishlar yo'li rad etildi");
+
+        // 3) Server qaytdi — keyingi siklda ikkalasi ham ketadi, takror yo'q.
+        maintenance.TapsDown = false;
+        _server.Clock.Advance(TimeSpan.FromSeconds(10));
+        tick = await bridge.TickAsync();
+        tick.ServerError.Should().BeNull();
+        tick.EventsAdded.Should().Be(0);
+        tick.EventsSent.Should().Be(2);
+        (await _store.GetUnsentTapsAsync(10)).Should().BeEmpty();
+        (await main.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=10", Api.Json))!.Events.Should().HaveCount(2);
     }
 
     [Fact]

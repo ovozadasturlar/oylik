@@ -19,6 +19,13 @@ public static class AgentConfigSchema
     "$schema": {
       "type": "string"
     },
+    "initialLookBackDays": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 30,
+      "default": 30,
+      "description": "Kursori yo'q terminal (yangi terminal yoki agent.db yangidan yaratilgan) uchun terminal tarixidan necha kun orqaga o'qiladi. 0 — faqat hozirdan (eski voqealar olinmaydi)."
+    },
     "autoClockFix": {
       "type": "boolean",
       "default": false,
@@ -112,6 +119,7 @@ public static class AgentConfigSchema
         "global": "https://oylik.example.uz"
       },
       "autoClockFix": false,
+      "initialLookBackDays": 30,
       "terminals": [
         {
           "serial": "DS-K1T343MX20230001",

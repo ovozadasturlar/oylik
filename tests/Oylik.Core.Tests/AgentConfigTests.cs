@@ -32,6 +32,24 @@ public sealed class AgentConfigTests : IDisposable
     private static string Text(params string[] lines) => string.Join("\n", lines);
 
     [Fact]
+    public void Initial_look_back_days_is_an_integer_from_0_to_30()
+    {
+        // B4 (G2): agent.json initialLookBackDays — ixtiyoriy (standart 30), butun son 0–30; xato qator raqami bilan.
+        AgentConfigParser.Parse("{ }").Config!.InitialLookBackDays.Should().Be(30, "standart");
+        AgentConfigParser.Parse("{ \"initialLookBackDays\": 0 }").Config!.InitialLookBackDays.Should().Be(0);
+        AgentConfigParser.Parse("{\n  \"initialLookBackDays\": 31\n}").Errors.Should().ContainSingle().Which.ToString()
+            .Should().Be("agent.json 2-qator: \"initialLookBackDays\" 0–30 oralig'ida bo'lishi kerak (31)");
+        AgentConfigParser.Parse("{ \"initialLookBackDays\": -1 }").Errors.Should().ContainSingle();
+        AgentConfigParser.Parse("{ \"initialLookBackDays\": 7.5 }").Errors.Should().ContainSingle().Which.ToString()
+            .Should().Be("agent.json 1-qator: \"initialLookBackDays\" butun son bo'lishi kerak (0–30)");
+        AgentConfigParser.Parse("{ \"initialLookBackDays\": \"7\" }").Errors.Should().ContainSingle();
+        AgentConfig.Empty.WithInitialLookBackDays(40).Validate().Should().ContainSingle("UI yo'li ham tekshiradi");
+        var text = System.Text.Encoding.UTF8.GetString(AgentConfigWriter.Serialize(AgentConfig.Empty.WithInitialLookBackDays(5), _ => false));
+        text.Should().Contain("\"initialLookBackDays\": 5");
+        AgentConfigParser.Parse(text).Config!.InitialLookBackDays.Should().Be(5, "yozib-o'qish bir xil");
+    }
+
+    [Fact]
     public void Parses_terminals_with_defaults_and_normalizes_urls()
     {
         var load = AgentConfigParser.Parse(Text(
