@@ -15,7 +15,7 @@ using Oylik.Legacy.Export;
 namespace Oylik.Server.Tests.V2;
 
 /// <summary>
-/// R2 (PG17 mashqi): <c>admin period-diff</c> — import qilingan oyning HOZIRGI qatorlari (GET period bilan bir xil) eksport fayli bilan:
+/// R2 (PG17 mashqi; M1/M2/M4 — oylik tekshiruvidan): <c>admin period-diff</c> — import qilingan oyning HOZIRGI qatorlari (GET period bilan bir xil) eksport fayli bilan:
 /// ochiq oyga voqea qo'shilsa faqat o'sha jadvalli tabel chiqadi (kod 0), ism chiqmaydi; kunbay qator o'zgarsa yoki qator yo'qolsa —
 /// kod 3; texnik rejimda ham ishlaydi; argument/fayl xatolari.
 /// </summary>
@@ -50,9 +50,9 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
 
     /// <summary>
     /// Eski desktop: oktabr (ochiq — server soati 12-oktabr): tabel 1 jadvalli (sutkalik smena, bitta navbat), tabel 2 kunbay 20 kun,
-    /// tabel 3 kunbay bo'sh qator. Eksport → import → eksport fayli diskda.
+    /// tabel 3 kunbay bo'sh qator; <paramref name="closeOctober"/> — oktabr yopilgan (noyabr ochiq). Eksport → import → eksport fayli diskda.
     /// </summary>
-    private async Task<World> SeedAsync()
+    private async Task<World> SeedAsync(bool closeOctober = false)
     {
         var (_, installation, apiKey, password) = await Server.RegisterV2Async();
         var (admin, _) = await Server.LoginV2Async(apiKey, "admin", password);
@@ -72,6 +72,8 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
             await service.AddManualEventAsync(g, AttendanceEventType.In, new DateTimeOffset(2026, 10, 1, 8, 10, 0, Uz), "test");
             await service.AddManualEventAsync(g, AttendanceEventType.Out, new DateTimeOffset(2026, 10, 2, 8, 0, 0, Uz), "test");
             await service.SetDaysWorkedAsync(oct, oct.FindLine(o.Id)!, 20);
+            if (closeOctober)
+                await service.ClosePeriodAsync(oct);
         }
         SqliteConnection.ClearAllPools();
         var export = await LegacyExporter.ExportAsync(paths.Database, Server.Clock);
@@ -123,12 +125,14 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
         return ids;
     }
 
-    private async Task VoidAsync(params Guid[] ids)
+    private Task VoidAsync(params Guid[] ids) => SetVoidedAsync(true, ids);
+
+    private async Task SetVoidedAsync(bool voided, params Guid[] ids)
     {
         using var scope = Server.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
         foreach (var e in await db.Events.Where(e => ids.Contains(e.Id)).ToListAsync())
-            (e.IsVoided, e.VoidedAt, e.VoidReason, e.Seq) = (true, Server.Clock.GetUtcNow(), "test", await Endpoints.NextSeqAsync(db));
+            (e.IsVoided, e.VoidedAt, e.VoidReason, e.Seq) = (voided, voided ? Server.Clock.GetUtcNow() : (DateTimeOffset?)null, voided ? "test" : null, await Endpoints.NextSeqAsync(db));
         await db.SaveChangesAsync();
     }
 
@@ -152,7 +156,7 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
         var (code, output) = await DiffAsync(w);
         code.Should().Be(AdminCli.Ok, output);
         output.Should().Contain("Farq yo'q").And.Contain("fayl 3 qator, server 3 qator").And.Contain("Kunbay qatorda farq: yo'q")
-            .And.Contain("Yaqin takror (≤2 daq): 0").And.NotContain("TO'XTASH");
+            .And.Contain("Yaqin takror (≤2 daq): 0").And.Contain("Yaqin, turi boshqa (≤2 daq): 0").And.NotContain("TO'XTASH");
 
         var before = await LineAsync(w, w.Guard);
         before.WorkedMinutes.Should().Be(1430, "faylda — bitta navbat (10 daqiqa kech)");
@@ -164,7 +168,9 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
         (await StoredMinutesAsync(w.Guard)).Should().Be(1430, "bazadagi qator eskirgan — period-diff ham GET kabi qayta hisoblashi kerak");
         (code, output) = await DiffAsync(w);
         code.Should().Be(AdminCli.Ok, "faqat jadvalli qator — kutilgan farq: " + output);
-        Rows(output).Should().Equal($"  tabel 1 · Jadval · fayl {Money(before.Total)} / 1430 daq → server {Money(after.Total)} / 2870 daq · farq +{Money(after.Total - before.Total)}");
+        Rows(output).Should().ContainSingle().Which.Should().Be(
+            $"  tabel 1 · Jadval · fayl {Money(before.Total)} / 1430 daq → server {Money(after.Total)} / 2870 daq · farq +{Money(after.Total - before.Total)}"
+            + " · tushuntirish: faylda yo'q 2, bekor holati farqli 0", "M1: farq faylda yo'q ikki voqeadan");
         output.Should().Contain($"Jami farq (server − fayl): +{Money(after.Total - before.Total)} so'm").And.Contain("Kunbay qatorda farq: yo'q")
             .And.NotContain("TO'XTASH").And.NotContain("Sinov", "ism chiqmaydi (server qiymati — GET period bilan bir xil)");
         (await StoredMinutesAsync(w.Guard)).Should().Be(1430, "period-diff faqat o'qiydi");
@@ -229,11 +235,78 @@ public abstract class PeriodDiffScenarios : IAsyncLifetime
         output.Should().Contain("Yaqin takror (≤2 daq): 3 — tabel 1 (1), 2 (2)" + Environment.NewLine)
             .And.Contain("manbasi farqli (qurilma ↔ qo'lda/boshqa qurilma): 1").And.Contain("Kunbay qatorda farq: yo'q")
             .And.Contain("TO'XTASH").And.NotContain("Sinov", "ism chiqmaydi");
+        // M4: turi boshqa (toggle terminal) — 09:00 In / 09:01 Out va 09:01 Out / 09:02 In; faqat ma'lumot
+        output.Should().Contain("Yaqin, turi boshqa (≤2 daq): 2 — tabel 2 (2)" + Environment.NewLine);
 
         await VoidAsync([.. dups]);
         (code, output) = await DiffAsync(w);
-        code.Should().Be(AdminCli.Ok, "bekor qilinganlar hisoblanmaydi: " + output);
-        output.Should().Contain("Yaqin takror (≤2 daq): 0" + Environment.NewLine).And.NotContain("manbasi farqli");
+        code.Should().Be(AdminCli.Ok, "bekor qilinganlar hisoblanmaydi, turi boshqa — to'xtatmaydi: " + output);
+        output.Should().Contain("Yaqin takror (≤2 daq): 0" + Environment.NewLine).And.NotContain("manbasi farqli")
+            .And.Contain("Yaqin, turi boshqa (≤2 daq): 1 — tabel 2 (1)" + Environment.NewLine);
+    }
+
+    /// <summary>
+    /// M1: Jadval qatori farqi shu xodimning oydagi voqealari bilan tushuntiriladi. Fayldagi kirish serverda bekor qilingan (bekor holati
+    /// farqli) → tushuntirilgan, kod 0; faylda yo'q, lekin bekor qilingan voqea K ga kirmaydi. Voqeasiz farq (jadval sikli surilgan —
+    /// sozlama/import) → kod 3.
+    /// </summary>
+    protected async Task Schedule_row_difference_is_explained_by_events_otherwise_stops()
+    {
+        var w = await SeedAsync();
+        Guid fileIn;
+        using (var scope = Server.Services.CreateScope())
+            fileIn = await scope.ServiceProvider.GetRequiredService<ServerDb>().Events
+                .Where(e => e.EmployeeId == w.Guard && e.Type == AttendanceType.In).Select(e => e.Id).SingleAsync();
+        await VoidAsync(fileIn);
+        await VoidAsync([.. await AddEventsAsync(w, (w.Guard, AttendanceType.In, At(3, 8, 0), null))]);
+        var (code, output) = await DiffAsync(w);
+        code.Should().Be(AdminCli.Ok, output);
+        Rows(output).Should().ContainSingle().Which.Should().StartWith("  tabel 1 · Jadval · fayl ")
+            .And.EndWith(" · tushuntirish: faylda yo'q 0, bekor holati farqli 1");
+        output.Should().NotContain("Jadval farqi voqeasiz").And.NotContain("TO'XTASH");
+
+        await SetVoidedAsync(false, fileIn);
+        (code, output) = await DiffAsync(w);
+        (code, output.Contains("Farq yo'q")).Should().Be((AdminCli.Ok, true), output);
+
+        using (var scope = Server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+            (await db.ScheduleAssignments.SingleAsync(a => a.EmployeeId == w.Guard)).CycleAnchor = new DateOnly(2026, 10, 2);
+            await db.SaveChangesAsync();
+        }
+        (code, output) = await DiffAsync(w);
+        code.Should().Be(PeriodDiff.Stop, output);
+        Rows(output).Should().ContainSingle().Which.Should().StartWith("  tabel 1 · Jadval · fayl ")
+            .And.EndWith(" · tushuntirish: faylda yo'q 0, bekor holati farqli 0 — voqeadan emas");
+        output.Should().Contain("Jadval farqi voqeasiz (import/sozlama): 1 qator").And.Contain("Kunbay qatorda farq: yo'q").And.Contain("TO'XTASH");
+    }
+
+    /// <summary>
+    /// M2: yopiq oyda yaqin takror — haqiqiy tarix (telefon v1, eski qo'lda kiritilgan; A10 dan o'tmagan), faqat ma'lumot. Lekin yopiq oy
+    /// AYNAN mos bo'lishi shart (R2): qator farqi — voqea bilan «tushuntirilgan» bo'lsa ham (K &gt; 0) — kod 3.
+    /// </summary>
+    protected async Task Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops()
+    {
+        var w = await SeedAsync(closeOctober: true);
+        await AddEventsAsync(w, (w.Guard, AttendanceType.In, At(1, 8, 11), Guid.NewGuid()));
+        var (code, output) = await DiffAsync(w);
+        code.Should().Be(AdminCli.Ok, output);
+        output.Should().Contain("(yopiq)").And.Contain("Farq yo'q")
+            .And.Contain("Yaqin takror (≤2 daq): 1 — tabel 1 (1) (yopiq oy — ma'lumot)" + Environment.NewLine).And.NotContain("TO'XTASH");
+
+        // Import xatosi kabi: muzlatilgan qator fayldagidan farq qiladi (08:11 voqeasi uni «tushuntirgandek» — K = 1)
+        using (var scope = Server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+            (await db.Lines.SingleAsync(l => l.PeriodId == w.Period && l.EmployeeId == w.Guard)).BasePay += 1_000;
+            await db.SaveChangesAsync();
+        }
+        (code, output) = await DiffAsync(w);
+        code.Should().Be(PeriodDiff.Stop, output);
+        Rows(output).Should().ContainSingle().Which.Should().StartWith("  tabel 1 · Jadval · fayl ")
+            .And.EndWith("· farq +1 000 · tushuntirish: faylda yo'q 1, bekor holati farqli 0");
+        output.Should().Contain("Yopiq oyda farq: 1 qator").And.NotContain("Jadval farqi voqeasiz").And.Contain("TO'XTASH");
     }
 
     protected async Task Bad_arguments_and_files_are_reported_without_touching_anything()
@@ -263,6 +336,8 @@ public sealed class PeriodDiffTests : PeriodDiffScenarios
 
     [Fact] public Task Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop_() => Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop();
     [Fact] public Task Near_duplicate_live_events_are_listed_by_tabel_and_stop_() => Near_duplicate_live_events_are_listed_by_tabel_and_stop();
+    [Fact] public Task Schedule_row_difference_is_explained_by_events_otherwise_stops_() => Schedule_row_difference_is_explained_by_events_otherwise_stops();
+    [Fact] public Task Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops_() => Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops();
     [Fact] public Task Bad_arguments_and_files_are_reported_without_touching_anything_() => Bad_arguments_and_files_are_reported_without_touching_anything();
 }
 
@@ -291,5 +366,7 @@ public sealed class PeriodDiffPostgresTests : PeriodDiffScenarios
 
     [PostgresFact] public Task Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop_() => Only_changed_rows_are_listed_by_tabel_and_daily_or_missing_rows_stop();
     [PostgresFact] public Task Near_duplicate_live_events_are_listed_by_tabel_and_stop_() => Near_duplicate_live_events_are_listed_by_tabel_and_stop();
+    [PostgresFact] public Task Schedule_row_difference_is_explained_by_events_otherwise_stops_() => Schedule_row_difference_is_explained_by_events_otherwise_stops();
+    [PostgresFact] public Task Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops_() => Closed_month_near_duplicates_are_information_only_but_any_row_difference_stops();
     [PostgresFact] public Task Bad_arguments_and_files_are_reported_without_touching_anything_() => Bad_arguments_and_files_are_reported_without_touching_anything();
 }

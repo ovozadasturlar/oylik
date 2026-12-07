@@ -19,17 +19,23 @@ namespace Oylik.Server;
 /// <item>Faqat farqli qatorlar: <c>tabel N · Jadval|Kunbay · fayl … → server … · farq</c>; oxirida jami farq va «kunbay qatorda farq».
 /// ISM CHIQMAYDI (tabel yo'q bo'lsa — xodim Id'si).</item>
 /// <item>Faqat o'qiydi (texnik rejimda ham ishlaydi). Fayl konteynerga <c>docker cp</c> bilan beriladi.</item>
+/// <item>M1: farqli Jadval qatori (va faqat serverda bor Jadval qatori) shu xodimning oydagi voqealari bilan tushuntiriladi —
+/// <c>tushuntirish: faylda yo'q K, bekor holati farqli V</c> (K — tirik, Id'si faylda yo'q; V — Id faylda bor, bekor holati boshqa).
+/// K + V = 0 — farq voqeadan emas (import/sozlama).</item>
 /// <item>H1: oydagi tirik voqealar orasida «yaqin takror» (bir xodim, bir tur, ≤ 2 daqiqa, boshqa Id) — soni va tabellar
-/// (<c>Yaqin takror (≤2 daq): N — tabel 5 (2), 12 (1)</c>), manbasi farqli juftlar soni.</item>
-/// <item>Kod: kunbay qatorda farq (rejimi o'zgargan yoki faqat serverda bor kunbay qator ham), faylda bor, serverda yo'q qator yoki yaqin
-/// takror → <see cref="Stop"/> (to'xtash); aks holda 0. Fayl/argument xatosi — <see cref="AdminCli.Failed"/>/<see cref="AdminCli.Usage"/>.</item>
+/// (<c>Yaqin takror (≤2 daq): N — tabel 5 (2), 12 (1)</c>), manbasi farqli juftlar soni. M2: yopiq oyda — faqat ma'lumot
+/// («(yopiq oy — ma'lumot)»: telefon v1 va eski qo'lda kiritilganlar A10 dan o'tmagan, haqiqiy tarix). M4: «Yaqin, turi boshqa» (toggle
+/// terminal — bitta tap In va Out) — faqat ma'lumot.</item>
+/// <item>Kod: kunbay qatorda farq (rejimi o'zgargan yoki faqat serverda bor kunbay qator ham), faylda bor, serverda yo'q qator, voqeasiz
+/// Jadval farqi, yopiq oyda HAR QANDAY farq (R2: yopiq oylar aynan mos; tushuntirish tashxis uchun chiqadi) yoki ochiq oyda yaqin takror →
+/// <see cref="Stop"/> (to'xtash); aks holda 0. Fayl/argument xatosi — <see cref="AdminCli.Failed"/>/<see cref="AdminCli.Usage"/>.</item>
 /// </list>
 /// </summary>
 public static class PeriodDiff
 {
     public const string Usage = "period-diff --installation <id> --year <yyyy> --month <m> --against <eksport.json>";
 
-    /// <summary>To'xtash: kunbay qatorda farq, faylda bor, serverda yo'q qator yoki yaqin takror voqea.</summary>
+    /// <summary>To'xtash: kunbay qatorda farq, faylda bor, serverda yo'q qator, voqeasiz Jadval farqi, yopiq oyda farq yoki ochiq oyda yaqin takror.</summary>
     public const int Stop = 3;
 
     public sealed record Request(Guid Installation, int Year, int Month, string Against);
@@ -74,13 +80,26 @@ public static class PeriodDiff
 
     private sealed record Row(Guid EmployeeId, int Tabel, bool Schedule, long Total, int WorkedMinutes, decimal Days, long DailyRate);
 
+    /// <summary>Eksport faylidagi oy: qatorlar va voqealar (Id → bekor qilinganmi; hamma oylar).</summary>
+    private sealed record FileMonth(List<Row> Rows, Dictionary<Guid, bool> Events);
+
+    /// <summary>Serverdagi voqea (oy oynasi ± <see cref="NearMinutes"/>, bekor qilinganlar ham).</summary>
+    private sealed record Event(Guid Id, Guid EmployeeId, AttendanceType Type, DateTimeOffset At, Guid? DeviceId, bool IsVoided);
+
+    private sealed record Pair(Guid EmployeeId, bool OtherSource);
+
+    /// <summary>Yaqin voqealar oralig'i: bir xodim, shuncha daqiqa ichida, boshqa Id.</summary>
+    public const int NearMinutes = 2;
+
+    private static readonly TimeSpan Near = TimeSpan.FromMinutes(NearMinutes);
+
     public static async Task<int> RunAsync(Request request, ServerDb db, TimeProvider clock, TimeZoneInfo zone, TextWriter output)
     {
         var month = new Domain.MonthKey(request.Year, request.Month);
         var label = $"{month.Year}-{month.Month:00}";
 
         // ---------- Fayl ----------
-        List<Row> file;
+        FileMonth file;
         try
         {
             file = await ReadFileAsync(request.Against, month);
@@ -90,7 +109,7 @@ public static class PeriodDiff
             output.WriteLine($"Fayl o'qilmadi ({request.Against}): {ex.Message}");
             return AdminCli.Failed;
         }
-        if (file.Count == 0)
+        if (file.Rows.Count == 0)
         {
             output.WriteLine($"Faylda {label} oyi (yoki uning qatorlari) yo'q — solishtirib bo'lmaydi.");
             return AdminCli.Failed;
@@ -118,15 +137,32 @@ public static class PeriodDiff
         var server = (period?.Lines ?? []).Select(l => new Row(l.EmployeeId, ws.EmployeeOf(l).TabelNo, l.IsSchedule, l.Total,
                 l.WorkedMinutes, l.DaysWorked, l.DailyRate))
             .ToDictionary(r => r.EmployeeId);
+        var closed = period?.IsClosed == true;
+        var (start, end) = MonthBounds(month, ws.Zone);
+        var events = await EventsAsync(db, request.Installation, start - Near, end + Near);
+        var explanations = Explanations(events, file.Events, start, end);
 
         // ---------- Solishtirish ----------
-        output.WriteLine($"Oy {label} · o'rnatma {request.Installation} · fayl {file.Count} qator, server {server.Count} qator"
-                         + (period is null ? " (serverda bu oy yo'q)" : period.IsClosed ? " (yopiq)" : " (ochiq)"));
+        output.WriteLine($"Oy {label} · o'rnatma {request.Installation} · fayl {file.Rows.Count} qator, server {server.Count} qator"
+                         + (period is null ? " (serverda bu oy yo'q)" : closed ? " (yopiq)" : " (ochiq)"));
         var rows = new List<string>();
         long difference = 0;
         bool dailyDiffers = false;
         var missing = 0;
-        foreach (var f in file.OrderBy(r => r.Tabel).ThenBy(r => r.EmployeeId))
+        var unexplained = 0;
+
+        // M1: Jadval farqi shu xodimning oydagi voqealari bilan tushuntiriladi — tirik, Id'si faylda yo'q (K) yoki bekor holati farqli (V).
+        // K + V = 0 — farq voqeadan emas (import/sozlama) → to'xtash.
+        string Explain(Guid employee)
+        {
+            var (k, v) = explanations.GetValueOrDefault(employee);
+            if (k + v > 0)
+                return $" · tushuntirish: faylda yo'q {k}, bekor holati farqli {v}";
+            unexplained++;
+            return " · tushuntirish: faylda yo'q 0, bekor holati farqli 0 — voqeadan emas";
+        }
+
+        foreach (var f in file.Rows.OrderBy(r => r.Tabel).ThenBy(r => r.EmployeeId))
         {
             if (!server.Remove(f.EmployeeId, out var s))
             {
@@ -140,13 +176,14 @@ public static class PeriodDiff
             dailyDiffers |= !f.Schedule || !s.Schedule;
             difference += s.Total - f.Total;
             var kind = f.Schedule == s.Schedule ? Kind(f) : $"{Kind(f)}→{Kind(s)}";
-            rows.Add($"{Tabel(s)} · {kind} · fayl {Value(f)} → server {Value(s)} · farq {Signed(s.Total - f.Total)}");
+            rows.Add($"{Tabel(s)} · {kind} · fayl {Value(f)} → server {Value(s)} · farq {Signed(s.Total - f.Total)}"
+                     + (f.Schedule && s.Schedule ? Explain(s.EmployeeId) : ""));
         }
         foreach (var s in server.Values.OrderBy(r => r.Tabel).ThenBy(r => r.EmployeeId))
         {
             dailyDiffers |= !s.Schedule;
             difference += s.Total;
-            rows.Add($"{Tabel(s)} · {Kind(s)} · faylda yo'q → server {Value(s)} · farq {Signed(s.Total)}");
+            rows.Add($"{Tabel(s)} · {Kind(s)} · faylda yo'q → server {Value(s)} · farq {Signed(s.Total)}" + (s.Schedule ? Explain(s.EmployeeId) : ""));
         }
 
         foreach (var row in rows)
@@ -156,68 +193,91 @@ public static class PeriodDiff
         output.WriteLine($"Kunbay qatorda farq: {(dailyDiffers ? "bor" : "yo'q")}");
         if (missing > 0)
             output.WriteLine($"Faylda bor, serverda yo'q: {missing} qator");
+        if (unexplained > 0)
+            output.WriteLine($"Jadval farqi voqeasiz (import/sozlama): {unexplained} qator");
+        // R2 1-qoida: yopiq oy AYNAN mos — o'tkazish kuni import va period-diff orasida oy yopilmaydi, eksportdagi yopiq oy serverda ham
+        // yopiq va muzlatilgan; farq faqat import xatosi (tushuntirish K, V tashxis uchun chiqadi, lekin to'xtatadi)
+        var closedDiffs = closed ? rows.Count : 0;
+        if (closedDiffs > 0)
+            output.WriteLine($"Yopiq oyda farq: {closedDiffs} qator");
 
-        // ---------- H1: yaqin takror voqealar (eski desktopdagi qo'lda/terminal voqeasi A'dagisidan boshqa Id bilan) ----------
+        // ---------- H1: yaqin voqealar (eski desktopdagi qo'lda/terminal voqeasi A'dagisidan boshqa Id bilan) ----------
         var tabelOf = ws.Staff.ToDictionary(e => e.Id, e => e.TabelNo);
-        var duplicates = await NearDuplicatesAsync(db, request.Installation, month, ws.Zone);
-        var byEmployee = duplicates.GroupBy(d => d.EmployeeId)
-            .Select(g => (Tabel: tabelOf.GetValueOrDefault(g.Key), Employee: g.Key, Count: g.Count()))
-            .OrderBy(x => x.Tabel).ThenBy(x => x.Employee)
-            .Select(x => x.Tabel > 0 ? $"{x.Tabel} ({x.Count})" : $"xodim {x.Employee} ({x.Count})");
+        var duplicates = NearPairs(events, start, end, sameType: true);
         output.WriteLine($"Yaqin takror (≤{NearMinutes} daq): {duplicates.Count}"
-                         + (duplicates.Count > 0 ? " — tabel " + string.Join(", ", byEmployee) : ""));
+                         + (duplicates.Count > 0 ? " — tabel " + ByTabel(duplicates, tabelOf) + (closed ? " (yopiq oy — ma'lumot)" : "") : ""));
         if (duplicates.Count(d => d.OtherSource) is > 0 and var otherSource)
             output.WriteLine($"  shundan manbasi farqli (qurilma ↔ qo'lda/boshqa qurilma): {otherSource}");
+        // M4: toggle terminal — bitta tap In va Out; faqat ma'lumot
+        var otherType = NearPairs(events, start, end, sameType: false);
+        output.WriteLine($"Yaqin, turi boshqa (≤{NearMinutes} daq): {otherType.Count}"
+                         + (otherType.Count > 0 ? " — tabel " + ByTabel(otherType, tabelOf) : ""));
 
-        if (dailyDiffers || missing > 0 || duplicates.Count > 0)
+        // M2: yopiq oyda yaqin takror — haqiqiy tarix (telefon v1, eski qo'lda kiritilgan — A10 dan o'tmagan), faqat ma'lumot
+        if (dailyDiffers || missing > 0 || unexplained > 0 || closedDiffs > 0 || (duplicates.Count > 0 && !closed))
         {
-            output.WriteLine("TO'XTASH: kunbay qatorda farq, yo'qolgan qator yoki yaqin takror voqea — import natijasini tekshirmasdan davom etmang.");
+            output.WriteLine("TO'XTASH: kunbay qatorda farq, yo'qolgan qator, voqeasiz Jadval farqi, yopiq oyda farq yoki ochiq oyda yaqin takror — import natijasini tekshirmasdan davom etmang.");
             return Stop;
         }
         return AdminCli.Ok;
     }
 
-    /// <summary>Yaqin takror oralig'i: bir xodim, bir tur, shuncha daqiqa ichida, boshqa Id.</summary>
-    public const int NearMinutes = 2;
-
-    private sealed record Duplicate(Guid EmployeeId, bool OtherSource);
-
-    /// <summary>
-    /// H1: oydagi (mahalliy zona chegaralari) tirik voqealar orasida «yaqin takror» juftlari — bir xodim, bir tur, ≤ <see cref="NearMinutes"/>
-    /// daqiqa, boshqa Id. Har xodim/tur bo'yicha vaqt tartibida qo'shni juftlar (3 ta ketma-ket — 2 juft); bekor qilinganlar hisoblanmaydi.
-    /// Chegaradagi juft (biri oy ichida) ham hisoblanadi. merge faqat aniq (xodim, tur, tick) bo'yicha birlashtiradi, import-legacy — Id bo'yicha.
-    /// </summary>
-    private static async Task<List<Duplicate>> NearDuplicatesAsync(ServerDb db, Guid installation, Domain.MonthKey month, TimeZoneInfo zone)
+    /// <summary>Oy chegaralari (mahalliy zona yarim tuni, UTC — Npgsql timestamptz).</summary>
+    private static (DateTimeOffset Start, DateTimeOffset End) MonthBounds(Domain.MonthKey month, TimeZoneInfo zone)
     {
-        var near = TimeSpan.FromMinutes(NearMinutes);
         DateTimeOffset Midnight(DateOnly day)
         {
             var local = day.ToDateTime(TimeOnly.MinValue);
             return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
         }
-        var (start, end) = (Midnight(month.FirstDay), Midnight(month.Next().FirstDay));
-        var (from, to) = (start - near, end + near);
-        var events = await db.Events.AsNoTracking()
-            .Where(e => e.InstallationId == installation && !e.IsVoided && e.OccurredAtUtc >= from && e.OccurredAtUtc < to)
-            .Select(e => new { e.Id, e.EmployeeId, e.Type, e.OccurredAtUtc, e.DeviceId })
+        return (Midnight(month.FirstDay), Midnight(month.Next().FirstDay));
+    }
+
+    private static async Task<List<Event>> EventsAsync(ServerDb db, Guid installation, DateTimeOffset from, DateTimeOffset to) =>
+        await db.Events.AsNoTracking()
+            .Where(e => e.InstallationId == installation && e.OccurredAtUtc >= from && e.OccurredAtUtc < to)
+            .Select(e => new Event(e.Id, e.EmployeeId, e.Type, e.OccurredAtUtc, e.DeviceId, e.IsVoided))
             .ToListAsync();
-        var result = new List<Duplicate>();
-        foreach (var group in events.GroupBy(e => (e.EmployeeId, e.Type)))
+
+    /// <summary>M1: xodim bo'yicha oy ichidagi voqealar — K: tirik, Id'si faylda yo'q; V: Id faylda bor, bekor holati farqli.</summary>
+    private static Dictionary<Guid, (int Missing, int Voided)> Explanations(List<Event> events, Dictionary<Guid, bool> file, DateTimeOffset start, DateTimeOffset end) =>
+        events.Where(e => e.At >= start && e.At < end)
+            .GroupBy(e => e.EmployeeId)
+            .ToDictionary(g => g.Key, g => (
+                g.Count(e => !e.IsVoided && !file.ContainsKey(e.Id)),
+                g.Count(e => file.TryGetValue(e.Id, out var voided) && voided != e.IsVoided)));
+
+    /// <summary>
+    /// Yaqin juftlar tirik voqealar orasida (bekor qilinganlar hisoblanmaydi), ≤ <see cref="NearMinutes"/> daqiqa, boshqa Id, vaqt tartibida
+    /// qo'shni (3 ta ketma-ket — 2 juft); chegaradagi juft (biri oy ichida) ham. <paramref name="sameType"/>: H1 — bir xodim, bir tur (merge
+    /// faqat aniq (xodim, tur, tick) bo'yicha birlashtiradi, import-legacy — Id bo'yicha); aks holda M4 — bir xodim, turi boshqa.
+    /// </summary>
+    private static List<Pair> NearPairs(List<Event> events, DateTimeOffset start, DateTimeOffset end, bool sameType)
+    {
+        bool InMonth(Event e) => e.At >= start && e.At < end;
+        var result = new List<Pair>();
+        foreach (var timeline in events.Where(e => !e.IsVoided).GroupBy(e => (e.EmployeeId, Type: sameType ? e.Type : default(AttendanceType))))
         {
-            var ordered = group.OrderBy(e => e.OccurredAtUtc).ThenBy(e => e.Id).ToList();
+            var ordered = timeline.OrderBy(e => e.At).ThenBy(e => e.Id).ToList();
             for (var i = 1; i < ordered.Count; i++)
             {
                 var (a, b) = (ordered[i - 1], ordered[i]);
-                if (b.OccurredAtUtc - a.OccurredAtUtc <= near && (a.OccurredAtUtc >= start && a.OccurredAtUtc < end || b.OccurredAtUtc >= start && b.OccurredAtUtc < end))
-                    result.Add(new Duplicate(group.Key.EmployeeId, a.DeviceId != b.DeviceId));
+                if ((a.Type == b.Type) == sameType && b.At - a.At <= Near && (InMonth(a) || InMonth(b)))
+                    result.Add(new Pair(a.EmployeeId, a.DeviceId != b.DeviceId));
             }
         }
         return result;
     }
 
+    private static string ByTabel(List<Pair> pairs, Dictionary<Guid, int> tabelOf) =>
+        string.Join(", ", pairs.GroupBy(d => d.EmployeeId)
+            .Select(g => (Tabel: tabelOf.GetValueOrDefault(g.Key), Employee: g.Key, Count: g.Count()))
+            .OrderBy(x => x.Tabel).ThenBy(x => x.Employee)
+            .Select(x => x.Tabel > 0 ? $"{x.Tabel} ({x.Count})" : $"xodim {x.Employee} ({x.Count})"));
+
     private sealed class BadFile(string message) : Exception(message);
 
-    private static async Task<List<Row>> ReadFileAsync(string path, Domain.MonthKey month)
+    private static async Task<FileMonth> ReadFileAsync(string path, Domain.MonthKey month)
     {
         LegacyExportDto? dto;
         await using (var stream = File.OpenRead(path))
@@ -230,12 +290,15 @@ public static class PeriodDiff
         List<T> Table<T>(string name) => dto.Tables.TryGetValue(name, out var json)
             ? json.Deserialize<List<T>>(Api.Json) ?? []
             : throw new BadFile($"jadval yo'q: {name}");
+        var events = new Dictionary<Guid, bool>();
+        foreach (var e in Table<Domain.AttendanceEvent>("AttendanceEvents"))
+            events[e.Id] = e.IsVoided;
         var tabel = Table<Domain.Employee>("Employees").ToDictionary(e => e.Id, e => e.TabelNo);
         if (Table<Domain.PayrollPeriod>("Periods").FirstOrDefault(p => p.Year == month.Year && p.Month == month.Month) is not { } period)
-            return [];
-        return Table<Domain.PayrollLine>("Lines").Where(l => l.PeriodId == period.Id)
+            return new FileMonth([], events);
+        return new FileMonth(Table<Domain.PayrollLine>("Lines").Where(l => l.PeriodId == period.Id)
             .Select(l => new Row(l.EmployeeId, tabel.GetValueOrDefault(l.EmployeeId), l.IsSchedule, l.Total, l.WorkedMinutes, l.DaysWorked, l.DailyRate))
-            .ToList();
+            .ToList(), events);
     }
 
     private static bool Same(Row f, Row s) =>
