@@ -518,7 +518,8 @@ public static class Endpoints
     /// Batch, Id bo'yicha idempotent. Telefon: DeviceId tokendan olinadi. Desktop: DeviceId = null (qo'lda). Agent: voqeadagi
     /// DeviceId (terminal) — Devices'da terminal qatori avtomatik (<see cref="TerminalDevices"/>).
     /// </summary>
-    private static async Task<IResult> PostEvents(List<AttendanceEventDto> items, HttpContext http, ServerDb db, TimeProvider clock, WriteGate gate, SyncNotifier sync)
+    private static async Task<IResult> PostEvents(List<AttendanceEventDto> items, HttpContext http, ServerDb db, TimeProvider clock, WriteGate gate, SyncNotifier sync,
+        IOptions<ServerOptions> options)
     {
         var caller = Caller.Get(http);
         if (items.Count > Api.MaxEventsPageSize)
@@ -556,6 +557,7 @@ public static class Endpoints
                 : ([], false);
             var accepted = new List<Guid>();
             var duplicate = new List<Guid>();
+            var added = new List<AttendanceEvent>();
             long lastSeq = 0;
             foreach (var dto in items)
             {
@@ -565,7 +567,7 @@ public static class Endpoints
                     continue;
                 }
                 lastSeq = await NextSeqAsync(db);
-                db.Events.Add(new AttendanceEvent
+                var row = new AttendanceEvent
                 {
                     Seq = lastSeq,
                     Id = dto.Id,
@@ -577,9 +579,13 @@ public static class Endpoints
                         ? dto.DeviceId is { } terminal && terminals.Contains(terminal) ? terminal : null
                         : caller.DeviceId,
                     ReceivedAt = now,
-                });
+                };
+                db.Events.Add(row);
+                added.Add(row);
                 accepted.Add(dto.Id);
             }
+            if (caller.IsDevice && added.Count > 0)
+                await AuditPhoneAsync(db, caller, http, options.Value, now, added.Select(e => (e, "Added", (string?)null)).ToList());
             await db.SaveChangesAsync();
             if (devicesChanged)
                 sync.Nudge(caller.InstallationId, SyncTopic.Devices); // desktop voqeadan oldin qurilma nomini oladi
@@ -596,8 +602,13 @@ public static class Endpoints
         return Results.Ok(response);
     }
 
-    /// <summary>Bekor qilish: voqea o'chirilmaydi; yangi Seq oladi — boshqalar kursor orqali ko'radi. Takror chaqirish zararsiz.</summary>
-    private static async Task<IResult> VoidEvent(Guid id, VoidEventRequest req, HttpContext http, ServerDb db, TimeProvider clock, WriteGate gate, SyncNotifier sync)
+    /// <summary>
+    /// Bekor qilish: voqea o'chirilmaydi; yangi Seq oladi — boshqalar kursor orqali ko'radi. Takror chaqirish zararsiz.
+    /// B4 (1j): telefon faqat O'ZI yozgan voqeani bekor qiladi — boshqa qurilma/terminal/qo'lda yozilgani 403 (APK 4xx ni doimiy deb
+    /// biladi: VoidPending tashlanadi, qayta urinmaydi). Telefon bekor qilishi auditga yoziladi.
+    /// </summary>
+    private static async Task<IResult> VoidEvent(Guid id, VoidEventRequest req, HttpContext http, ServerDb db, TimeProvider clock, WriteGate gate, SyncNotifier sync,
+        IOptions<ServerOptions> options)
     {
         var caller = Caller.Get(http);
         if (string.IsNullOrWhiteSpace(req.Reason) || req.Reason.Trim().Length > MaxReasonLength)
@@ -611,12 +622,16 @@ public static class Endpoints
             e = await db.Events.FirstOrDefaultAsync(x => x.Id == id && x.InstallationId == caller.InstallationId);
             if (e is null)
                 return Problem(StatusCodes.Status404NotFound, "Voqea topilmadi.");
+            if (caller.IsDevice && e.DeviceId != caller.DeviceId)
+                return Problem(StatusCodes.Status403Forbidden, "Telefon faqat o'zi yozgan voqeani bekor qila oladi.");
             if (!e.IsVoided)
             {
                 e.IsVoided = true;
                 e.VoidedAt = clock.GetUtcNow();
                 e.VoidReason = req.Reason.Trim();
                 e.Seq = await NextSeqAsync(db);
+                if (caller.IsDevice)
+                    await AuditPhoneAsync(db, caller, http, options.Value, e.VoidedAt.Value, [(e, "Voided", e.VoidReason)]);
                 await db.SaveChangesAsync();
                 sync.Nudge(caller.InstallationId, SyncTopic.Events, e.Seq);
                 voided = true;
@@ -631,6 +646,46 @@ public static class Endpoints
             await V2.PayrollWorkspace.RefreshAfterIngestAsync(http.RequestServices, caller.InstallationId); // B4 (2a)
         return Results.Ok(dto);
     }
+
+    /// <summary>
+    /// B4 (1j): telefon yozuvi auditga (TZ 5.9) — desktopdagi qo'lda voqea bilan bir xil ko'rinishda (<c>AttendanceEvent</c>,
+    /// Added/Voided, «Ism — Keldi dd.MM.yyyy HH:mm»); qayerdan — telefon nomi (Machine) va IP, hisob yo'q (UserLogin «telefon»).
+    /// </summary>
+    private static async Task AuditPhoneAsync(ServerDb db, Caller caller, HttpContext http, ServerOptions options, DateTimeOffset at,
+        IReadOnlyList<(AttendanceEvent Event, string Field, string? Comment)> items)
+    {
+        var deviceId = caller.DeviceId!.Value;
+        var phone = await db.Devices.AsNoTracking().Where(d => d.InstallationId == caller.InstallationId && d.Id == deviceId)
+            .Select(d => d.Name).FirstOrDefaultAsync();
+        var employeeIds = items.Select(i => i.Event.EmployeeId).Distinct().ToList();
+        var names = await db.Employees.AsNoTracking().Where(e => e.InstallationId == caller.InstallationId && employeeIds.Contains(e.EmployeeId))
+            .ToDictionaryAsync(e => e.EmployeeId, e => e.FullName);
+        var zone = V2.PayrollWorkspace.ResolveZone(options.TimeZone);
+        foreach (var (e, field, comment) in items)
+        {
+            var local = TimeZoneInfo.ConvertTime(e.OccurredAt, zone);
+            var text = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{names.GetValueOrDefault(e.EmployeeId)} — {(e.Type == AttendanceType.In ? "Keldi" : "Ketdi")} {local:dd.MM.yyyy HH:mm}").TrimStart(' ', '—');
+            db.AuditLog.Add(new AuditRecord
+            {
+                InstallationId = caller.InstallationId,
+                At = at,
+                UserLogin = PhoneAuditLogin,
+                Machine = phone,
+                IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+                Entity = Oylik.Core.Domain.AttendanceEngine.EntityName,
+                EntityId = e.Id,
+                EmployeeId = e.EmployeeId,
+                Field = field,
+                OldValue = field == "Voided" ? text : null,
+                NewValue = field == "Voided" ? null : text,
+                Comment = comment,
+            });
+        }
+    }
+
+    /// <summary>Telefon audit yozuvlaridagi «kim» — telefonda hisob yo'q (agent — «agent», eski desktop — «desktop-v1» kabi).</summary>
+    public const string PhoneAuditLogin = "telefon";
 
     private static async Task<IResult> GetEvents(long? sinceSeq, int? limit, HttpContext http, ServerDb db)
     {
