@@ -121,15 +121,18 @@ o'z kalitlari bilan ishlashda davom etadi.
    ko'pi bilan 15 daqiqa; ekranda qolgan daqiqa) — kutish yoki Admin parol o'rnatadi / server konsolida `admin reset-password`.
    Server yangilangach oldin ochilgan sessiyalar yaroqsiz: har desktop bir marta qayta kirishni so'raydi (xato emas).
 9. **Boshqa desktoplar:** birinchi kompyuterda Sozlamalar → «Ulanish kodi» → turi **Kompyuter** → har kompyuterda yangi `Oylik.exe`
-   → «Mavjud o'rnatmaga ulanish» → o'z hisobi bilan kirish (masalan asosiy PC — Rahbar yoki ko'rish roli). Boshqa o'rnatmaga ulangan
-   yoki almashtirilgan kompyuterlarning eski kalitlari: Sozlamalar → «Kompyuterlar» → «Bekor qilish». Hamma kompyuterda bir xil versiya.
+   → «Mavjud o'rnatmaga ulanish» → o'z hisobi bilan kirish (masalan asosiy PC — Rahbar yoki ko'rish roli). Hamma kompyuterda bir xil
+   versiya. Eski kalitlarni alohida bekor qilish shart emas: §1.5 `merge-installation` A ning HAMMA kalitlari va sessiyalarini o'zi
+   bekor qiladi (asosiy PC'ning eski A desktop kaliti ham). Tekshiruv: `admin list` — A qatorida `kalitlar: desktop 0, agent 0,
+   bekor qilingan N`. Ko'rinmasa — to'xtash, `oy` ga. (Bitta kalitni bekor qilish — o'g'irlangan/almashtirilgan PC — UI keyingi relizda.)
 10. **Agent:** yangi `Oylik.Agent.exe` eskisining o'rniga; `agent.json` (terminallar: eshik nomi, manzil, rejim) tekshiriladi.
     - Agent haqiqiy o'rnatmada bo'lsa — qayta ulash shart emas, `sc start OylikAgent` (yoki tray).
     - Boshqa o'rnatmada bo'lsa (§1.5 dagi A): birinchi kompyuterda Sozlamalar → «Ulanish kodi» → turi **Agent** → agent tray
       «Sozlamalar…» → «Ulanish» kod bilan → agent **tabel ↔ ism tekshiruvi** natijasini ko'rsatadi (mos kelmaganlar bo'lsa —
       to'xtash, foydalanuvchi qarori) → tasdiq. Kursor saqlanadi: eski tanishlar qayta yuborilmaydi, to'xtash paytidagilari keladi;
       yuzlar qayta tekshiriladi. Kod tekshiruvdan oldin ishlatiladi: «Yo'q» bosilsa yoki to'xtatilsa — serverda ishlatilmagan agent
-      kaliti qoladi (Sozlamalar → «Kompyuterlar» → «Bekor qilish»), qayta urinish — yangi kod bilan.
+      kaliti qoladi (hech kimda emas, `admin list` da `agent` soniga qo'shiladi; bekor qilish UI'si keyingi relizda), qayta urinish —
+      yangi kod bilan.
     Tekshiruv: tray «ulandi», desktopda terminallar holati.
 11. **Texnik xizmat tugadi:** `admin maintenance off` → telefon va agent navbatidagi tanishlar yetib keladi. Terminalda tanish →
     desktoplarda 2–10 s ichida; o'tkazish paytidagi tanishlar Davomat'da manba (eshik) nomi bilan.
