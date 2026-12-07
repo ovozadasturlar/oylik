@@ -171,6 +171,7 @@ public abstract class MergeInstallationScenarios : IAsyncLifetime
             .And.Contain("tabel 3: ism mos: ha · voqea 1 (2026-10-12: 1)")
             .And.Contain("tabel 8: ism mos: — · voqea 0 — B da yo'q (ko'chadigan narsasi yo'q, o'tkaziladi)")
             .And.Contain("Voqealar: ko'chadi 2, B da takror (A da qoladi) 1, sanadan oldin (A da qoladi) 1")
+            .And.Contain("Yaqin takror (≤2 daq): 0" + Environment.NewLine)
             .And.Contain("Yuzlar: ko'chadi 1")
             .And.Contain("Telefonlar: 1 (token o'sha — qayta juftlash shart emas), alias: 3")
             .And.Contain("Terminal tanishlari (dedup): ko'chadi 1")
@@ -306,6 +307,111 @@ public abstract class MergeInstallationScenarios : IAsyncLifetime
         code.Should().Be(AdminCli.Usage);
     }
 
+    /// <summary>B va A: tabel 1–3, ismlar bir xil; <paramref name="sameIds"/> — A xodimlari B Id'lari bilan (bir manbadan ro'yxatdan o'tgan).</summary>
+    private async Task<(Guid A, Guid B, HttpClient ADesktop, HttpClient BDesktop, Dictionary<string, Guid> AIds, Dictionary<string, Guid> BIds)> TwoAsync(bool sameIds = false)
+    {
+        var (bDesktop, b, _, _) = await Server.RegisterV2Async("Haqiqiy korxona");
+        var (aDesktop, a, _, _) = await Server.RegisterV2Async("Ikkinchi korxona");
+        var bEmployees = Enumerable.Range(1, 3).Select(i => TestServer.Employee(Names[i - 1]) with { TabelNo = $"{i}" }).ToArray();
+        var aEmployees = bEmployees.Select(e => sameIds ? e : TestServer.Employee(e.FullName) with { TabelNo = e.TabelNo }).ToArray();
+        await TestServer.PutEmployeesAsync(bDesktop, bEmployees);
+        await TestServer.PutEmployeesAsync(aDesktop, aEmployees);
+        return (a, b, aDesktop, bDesktop, aEmployees.ToDictionary(e => e.TabelNo!, e => e.Id), bEmployees.ToDictionary(e => e.TabelNo!, e => e.Id));
+    }
+
+    private static async Task PostEventsAsync(HttpClient client, params AttendanceEventDto[] events) =>
+        (await client.PostAsJsonAsync(Api.Routes.Events, events, Api.Json)).EnsureSuccessStatusCode();
+
+    private Task<(int Code, string Output)> MergeAsync(Guid a, Guid b, params string[] extra) =>
+        CliAsync(["merge-installation", "--from", a.ToString(), "--to", b.ToString(), .. extra]);
+
+    /// <summary>dry-run → texnik rejim → haqiqiy (--expect) → texnik rejim o'chadi.</summary>
+    private async Task<string> MergeForRealAsync(Guid a, Guid b)
+    {
+        var (code, dry) = await MergeAsync(a, b, "--dry-run");
+        code.Should().Be(AdminCli.Ok, dry);
+        (await CliAsync("maintenance", "on")).Code.Should().Be(AdminCli.Ok);
+        Server.Clock.Advance(TimeSpan.FromMinutes(10));
+        (code, var output) = await MergeAsync(a, b, "--expect", FingerprintOf(dry));
+        code.Should().Be(AdminCli.Ok, output);
+        (await CliAsync("maintenance", "off")).Code.Should().Be(AdminCli.Ok);
+        return output;
+    }
+
+    /// <summary>
+    /// M1: A va B da xodim Id'si bir xil (X) — X → X taxallus yaratilmaydi: telefon xodimlar ro'yxatida X bitta va faol (aks holda
+    /// «taxallus» nofaol nusxasi telefonda xodimni nofaol qilardi).
+    /// </summary>
+    protected async Task Same_employee_id_in_both_installations_gets_no_self_alias()
+    {
+        var (a, b, aDesktop, _, aIds, bIds) = await TwoAsync(sameIds: true);
+        aIds.Should().BeEquivalentTo(bIds);
+        var (phone, _) = await Server.PairAsync(aDesktop, a);
+        await PostEventsAsync(phone, new AttendanceEventDto(Guid.NewGuid(), aIds["1"], AttendanceType.In, At(12, 8), null));
+
+        (await MergeAsync(a, b, "--dry-run")).Output.Should().Contain("alias: 0");
+        var output = await MergeForRealAsync(a, b);
+
+        output.Should().Contain("alias 0");
+        (await DbAsync(db => db.EmployeeAliases.CountAsync())).Should().Be(0);
+        (await DbAsync(db => db.Events.AsNoTracking().SingleAsync(e => e.InstallationId == b))).EmployeeId.Should().Be(bIds["1"]);
+        var list = (await phone.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!;
+        list.Select(e => e.Id).Should().OnlyHaveUniqueItems("xodim telefonga bir marta");
+        list.Where(e => bIds.Values.Contains(e.Id)).Should().HaveCount(3).And.OnlyContain(e => e.IsActive);
+    }
+
+    /// <summary>M2: B dagi o'sha vaqtdagi voqea bekor qilingan — takror emas: A ning tirik voqeasi B ga ko'chadi (A da qolib ketmaydi).</summary>
+    protected async Task Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves()
+    {
+        var (a, b, aDesktop, bDesktop, aIds, bIds) = await TwoAsync();
+        var voided = new AttendanceEventDto(Guid.NewGuid(), bIds["1"], AttendanceType.In, At(12, 8), null);
+        await PostEventsAsync(bDesktop, voided);
+        await DbAsync(db => db.Events.Where(e => e.Id == voided.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(e => e.IsVoided, true).SetProperty(e => e.VoidedAt, Server.Clock.GetUtcNow()).SetProperty(e => e.VoidReason, "xato")));
+        var live = new AttendanceEventDto(Guid.NewGuid(), aIds["1"], AttendanceType.In, At(12, 8), null);
+        await PostEventsAsync(aDesktop, live);
+
+        var (code, dry) = await MergeAsync(a, b, "--dry-run");
+        code.Should().Be(AdminCli.Ok, dry);
+        dry.Should().Contain("tabel 1: ism mos: ha · voqea 1 (2026-10-12: 1)").And.NotContain("takror 1")
+            .And.Contain("Voqealar: ko'chadi 1, B da takror (A da qoladi) 0");
+
+        await MergeForRealAsync(a, b);
+        (await DbAsync(db => db.Events.AnyAsync(e => e.InstallationId == a))).Should().BeFalse("tirik voqea A da qolib ketmadi");
+        var bEvents = await DbAsync(db => db.Events.AsNoTracking().Where(e => e.InstallationId == b).ToListAsync());
+        bEvents.Select(e => (e.Id, e.EmployeeId, e.IsVoided)).Should().BeEquivalentTo([(voided.Id, bIds["1"], true), (live.Id, bIds["1"], false)]);
+    }
+
+    /// <summary>
+    /// H1(a): ko'chadigan A voqeasi B xodimining shu turdagi TIRIK voqeasiga ≤ 2 daqiqa yaqin (aniq vaqt emas) — «yaqin takror», tabel
+    /// bo'yicha soni (ismsiz); to'xtatmaydi, iz o'zgarmaydi.
+    /// </summary>
+    protected async Task Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping()
+    {
+        var (a, b, aDesktop, bDesktop, aIds, bIds) = await TwoAsync();
+        var voidedNear = new AttendanceEventDto(Guid.NewGuid(), bIds["2"], AttendanceType.In, At(12, 8, 4), null);
+        await PostEventsAsync(bDesktop,
+            new AttendanceEventDto(Guid.NewGuid(), bIds["1"], AttendanceType.In, At(12, 8), null),
+            new AttendanceEventDto(Guid.NewGuid(), bIds["2"], AttendanceType.In, At(12, 8), null),
+            voidedNear,
+            new AttendanceEventDto(Guid.NewGuid(), bIds["3"], AttendanceType.In, At(12, 8), null));
+        await DbAsync(db => db.Events.Where(e => e.Id == voidedNear.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.IsVoided, true)));
+        await PostEventsAsync(aDesktop,
+            new AttendanceEventDto(Guid.NewGuid(), aIds["1"], AttendanceType.In, At(12, 8, 1), null),   // 1 daqiqa — yaqin takror
+            new AttendanceEventDto(Guid.NewGuid(), aIds["1"], AttendanceType.Out, At(12, 18), null),    // uzoq
+            new AttendanceEventDto(Guid.NewGuid(), aIds["2"], AttendanceType.In, At(12, 8, 3), null),   // 3 daqiqa; 08:04 dagisi bekor qilingan
+            new AttendanceEventDto(Guid.NewGuid(), aIds["3"], AttendanceType.Out, At(12, 8, 1), null)); // boshqa tur
+
+        var (code, dry) = await MergeAsync(a, b, "--dry-run");
+
+        code.Should().Be(AdminCli.Ok, "yaqin takror to'xtatmaydi — operator tahlil qiladi");
+        ShouldHaveNoNames(dry);
+        dry.Should().Contain("Voqealar: ko'chadi 4, B da takror (A da qoladi) 0").And.Contain("Yaqin takror (≤2 daq): 1 — tabel 1 (1)" + Environment.NewLine)
+            .And.Contain("Tayyor.");
+        FingerprintOf(dry).Should().MatchRegex("^4-\\d+-4$", "iz o'sha: A voqealari soni, max Seq, B voqealari soni");
+        (await MergeForRealAsync(a, b)).Should().Contain("Yaqin takror (≤2 daq): 1 — tabel 1 (1)", "haqiqiy hisobotda ham");
+    }
+
     private static async Task ShouldBe503Async(Task<HttpResponseMessage> request) =>
         (await request).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
 }
@@ -321,6 +427,9 @@ public sealed class MergeInstallationTests : MergeInstallationScenarios
     [Fact] public Task Real_merge_moves_everything_phone_keeps_working_and_agent_rejoins_without_duplicates_() => Real_merge_moves_everything_phone_keeps_working_and_agent_rejoins_without_duplicates();
     [Fact] public Task Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed_() => Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed();
     [Fact] public Task Real_merge_needs_expect_matching_fingerprint_and_maintenance_() => Real_merge_needs_expect_matching_fingerprint_and_maintenance();
+    [Fact] public Task Same_employee_id_in_both_installations_gets_no_self_alias_() => Same_employee_id_in_both_installations_gets_no_self_alias();
+    [Fact] public Task Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves_() => Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves();
+    [Fact] public Task Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping_() => Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping();
 }
 
 /// <summary>Xuddi shu ssenariylar PostgreSQL'da (UPDATE … RETURNING, ExecuteUpdate, timestamptz) — faqat <c>OYLIK_TEST_PG</c> bilan.</summary>
@@ -350,4 +459,7 @@ public sealed class MergeInstallationPostgresTests : MergeInstallationScenarios
     [PostgresFact] public Task Real_merge_moves_everything_phone_keeps_working_and_agent_rejoins_without_duplicates_() => Real_merge_moves_everything_phone_keeps_working_and_agent_rejoins_without_duplicates();
     [PostgresFact] public Task Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed_() => Name_mismatch_and_missing_tabel_stop_the_merge_unless_allowed();
     [PostgresFact] public Task Real_merge_needs_expect_matching_fingerprint_and_maintenance_() => Real_merge_needs_expect_matching_fingerprint_and_maintenance();
+    [PostgresFact] public Task Same_employee_id_in_both_installations_gets_no_self_alias_() => Same_employee_id_in_both_installations_gets_no_self_alias();
+    [PostgresFact] public Task Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves_() => Voided_b_event_at_the_same_time_is_no_duplicate_and_the_live_a_event_moves();
+    [PostgresFact] public Task Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping_() => Near_duplicates_within_two_minutes_are_reported_by_tabel_without_stopping();
 }

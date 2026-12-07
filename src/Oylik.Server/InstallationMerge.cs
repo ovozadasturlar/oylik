@@ -9,8 +9,9 @@ namespace Oylik.Server;
 /// qo'shish (TZ §6.2, docs/otkazish-b.md §1.5). Xodimlar TABEL bo'yicha moslanadi; avval <c>--dry-run</c> hisobot va «iz», keyin
 /// haqiqiy — o'sha buyruq <c>--expect &lt;iz&gt;</c> bilan, texnik xizmat rejimida, BITTA tranzaksiyada:
 /// <list type="bullet">
-/// <item>A ning <c>--events-since</c> dan keyingi voqealari B ga (B xodimiga, yangi Seq bilan, DeviceId saqlanadi); B da bor takror
-/// (xodim, tur, vaqt bir xil) o'tkaziladi va A da qoladi; oldingilari A da qoladi;</item>
+/// <item>A ning <c>--events-since</c> dan keyingi voqealari B ga (B xodimiga, yangi Seq bilan, DeviceId saqlanadi); B da bor TIRIK takror
+/// (xodim, tur, vaqt bir xil; bekor qilingani hisob emas) o'tkaziladi va A da qoladi; oldingilari A da qoladi. B dagi tirik voqeaga
+/// ≤ 2 daqiqa yaqin (aniq vaqt emas) ko'chadiganlar — «yaqin takror» (hisobotda tabel bo'yicha soni; to'xtatmaydi);</item>
 /// <item>terminal tanishlari (dedup) B ga — agent B ga kursor saqlab ulanganda takror yubormaydi;</item>
 /// <item>yuzlar (B xodimida yuz bo'lmasa), terminal qurilmalari, Terminals va holatlar B ga; telefonlar (Devices) B ga TOKEN BILAN —
 /// qayta juftlashsiz ishlaydi; A xodim Id'lari uchun <see cref="EmployeeAlias"/>; B xodimlari telefonga qayta beriladi (UpdatedAt);</item>
@@ -87,6 +88,7 @@ public static class InstallationMerge
         public List<EmployeeSnapshot> InB { get; } = [];
         public SortedDictionary<DateOnly, int> Days { get; } = [];
         public int Duplicates { get; set; }
+        public int NearDuplicates { get; set; }
         public int Faces { get; set; }
         public int FacesKept { get; set; }
         public bool Needed { get; set; }
@@ -104,6 +106,7 @@ public static class InstallationMerge
         public List<string> Blockers { get; } = [];
         public List<(AttendanceEvent Event, Guid Target)> Move { get; } = [];
         public List<(AttendanceEvent Event, Guid Existing)> Duplicates { get; } = [];
+        public int NearDuplicates { get; set; }
         public int BeforeSince { get; set; }
         public List<(EmployeeFace Face, Guid Target)> Faces { get; } = [];
         public int FacesKept { get; set; }
@@ -196,15 +199,17 @@ public static class InstallationMerge
         if (orphan > 0)
             plan.Blockers.Add($"A da xodim nusxasi yo'q voqealar: {orphan}");
 
-        // Voqealar: B dagi takror — (xodim, tur, vaqt) bir xil
+        // Voqealar: B dagi takror — (xodim, tur, vaqt) bir xil TIRIK voqea (M2: bekor qilingani takror emas — A ning tirik voqeasi ko'chadi)
         var targets = target.Values.Distinct().ToList();
         var bExisting = targets.Count == 0
             ? []
-            : await db.Events.AsNoTracking().Where(e => e.InstallationId == o.To && targets.Contains(e.EmployeeId))
+            : await db.Events.AsNoTracking().Where(e => e.InstallationId == o.To && !e.IsVoided && targets.Contains(e.EmployeeId))
                 .Select(e => new { e.Id, e.EmployeeId, e.Type, e.OccurredAtUtc }).ToListAsync();
         var existing = new Dictionary<(Guid, Contracts.AttendanceType, long), Guid>();
         foreach (var e in bExisting)
             existing.TryAdd((e.EmployeeId, e.Type, e.OccurredAtUtc.UtcTicks), e.Id);
+        var live = bExisting.GroupBy(e => (e.EmployeeId, e.Type))
+            .ToDictionary(g => g.Key, g => g.Select(e => e.OccurredAtUtc.UtcTicks).Order().ToList());
         var rowOf = new Dictionary<Guid, Row>();
         foreach (var row in plan.Rows)
             foreach (var a in row.FromA)
@@ -221,6 +226,11 @@ public static class InstallationMerge
                 continue;
             }
             plan.Move.Add((e, to));
+            if (NearLive(live, to, e.Type, e.OccurredAtUtc.UtcTicks))
+            {
+                plan.NearDuplicates++;
+                row.NearDuplicates++;
+            }
             var day = Domain.AttendanceRules.LocalDate(e.OccurredAtUtc, zone);
             row.Days[day] = row.Days.GetValueOrDefault(day) + 1;
         }
@@ -277,12 +287,28 @@ public static class InstallationMerge
                 plan.Taps.Add(t);
         }
 
-        // Taxalluslar — faqat moslangan tabellar
+        // Taxalluslar — faqat moslangan tabellar. M1: A va B da xodim Id'si bir xil (X → X) — taxallus kerak emas (telefon B xodimini o'zi
+        // taniydi), aksincha GET employees X ni ikki marta (faol va «taxallus» nofaol) berib, telefonda xodim nofaol qolardi.
         var aliased = (await db.EmployeeAliases.AsNoTracking().Where(a => a.InstallationId == o.To).Select(a => a.AliasId).ToListAsync()).ToHashSet();
-        plan.Aliases.AddRange(target.Where(t => !aliased.Contains(t.Key)).Select(t => (t.Key, t.Value)));
+        plan.Aliases.AddRange(target.Where(t => t.Key != t.Value && !aliased.Contains(t.Key)).Select(t => (t.Key, t.Value)));
 
         plan.Keys.AddRange(await db.ApiKeys.AsNoTracking().Where(k => k.InstallationId == o.From && k.RevokedAt == null).ToListAsync());
         return plan;
+    }
+
+    /// <summary>
+    /// H1(a): B xodimining shu turdagi TIRIK voqeasi ≤ <see cref="Domain.AttendanceRules.DuplicateTapWindow"/> yaqinda bor (aniq vaqt —
+    /// takror, bu yerga kelmaydi). Masalan telefon va terminal bir tanishni ikki o'rnatmaga yozgan — ko'chgach ikki «keldi».
+    /// </summary>
+    private static bool NearLive(Dictionary<(Guid, Contracts.AttendanceType), List<long>> live, Guid employee, Contracts.AttendanceType type, long ticks)
+    {
+        if (!live.TryGetValue((employee, type), out var sorted))
+            return false;
+        var i = sorted.BinarySearch(ticks);
+        if (i < 0)
+            i = ~i;
+        var window = Domain.AttendanceRules.DuplicateTapWindow.Ticks;
+        return (i < sorted.Count && sorted[i] - ticks <= window) || (i > 0 && ticks - sorted[i - 1] <= window);
     }
 
     // ---------- Hisobot ----------
@@ -321,6 +347,10 @@ public static class InstallationMerge
         if (plan.Untabeled > 0)
             output.WriteLine($"  tabelsiz A xodimlari: {plan.Untabeled} (ko'chadigan narsasi bor: {plan.UntabeledNeeded})");
         output.WriteLine($"Voqealar: ko'chadi {plan.Move.Count}, B da takror (A da qoladi) {plan.Duplicates.Count}, sanadan oldin (A da qoladi) {plan.BeforeSince}");
+        var near = $"Yaqin takror (≤{Domain.AttendanceRules.DuplicateTapWindow.TotalMinutes:0} daq): {plan.NearDuplicates}";
+        if (plan.NearDuplicates > 0)
+            near += " — tabel " + string.Join(", ", plan.Rows.Where(r => r.NearDuplicates > 0).Select(r => $"{r.Tabel} ({r.NearDuplicates})"));
+        output.WriteLine(near);
         output.WriteLine($"Yuzlar: ko'chadi {plan.Faces.Count}, B da bor (o'tkaziladi) {plan.FacesKept}");
         output.WriteLine($"Qurilmalar: terminal {plan.TerminalDevices.Count + plan.TerminalDevicesInB} (B da yangi {plan.TerminalDevices.Count}), " +
                          $"terminallar ro'yxati {plan.Terminals.Count}, holat {plan.Statuses.Count}");
