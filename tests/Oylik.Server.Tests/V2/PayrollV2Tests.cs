@@ -148,9 +148,9 @@ public abstract class PayrollV2Scenarios : IAsyncLifetime
         var conflict = await ProblemAsync(stale, HttpStatusCode.Conflict, ProblemCodes.RowConflict);
         conflict.Current!.Value.Deserialize<LineUpdateResponse>(Api.Json)!.Line.MonthlySalary.Should().Be(8_000_000);
 
-        // Qayta import (bor xodimlar) — yangilash, yaratish yo'q
+        // Qayta import (bor xodimlar) — qator yangilanadi, yaratish yo'q; karta o'zgarmaydi (B4 2d)
         var again = await ImportAsync(2026, 10, new ImportRowDto("олим ака (тест)", 9_000_000, 300_000, 20));
-        again.Should().Match<ImportResponse>(x => x.EmployeesCreated == 0 && x.EmployeesUpdated == 1 && x.LinesWritten == 1);
+        again.Should().Match<ImportResponse>(x => x.EmployeesCreated == 0 && x.EmployeesUpdated == 0 && x.LinesWritten == 1);
         (await PageAsync(period.Id)).Lines.Single(l => l.EmployeeId == olim.EmployeeId).Total.Should().Be(6_000_000);
     }
 

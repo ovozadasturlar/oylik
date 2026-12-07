@@ -415,7 +415,7 @@ public static class PayrollEndpoints
 
     /// <summary>
     /// Fayl desktopda o'qiladi; bu yerga tuzilma. Xodim ism bo'yicha (katta-kichik harf, bo'shliqlar farqsiz) topiladi — yo'q bo'lsa
-    /// yaratiladi (tabel: raqamli bo'lsa va bo'sh bo'lsa — o'sha, aks holda keyingisi), bor bo'lsa karta oklad/stavkasi yangilanadi.
+    /// yaratiladi (tabel: raqamli bo'lsa va bo'sh bo'lsa — o'sha, aks holda keyingisi); bor xodimning kartasi oy importida o'zgarmaydi (B4 2d).
     /// Oy yo'q bo'lsa yaratiladi (R5 tekshiruvi bilan); yopiq — 409 PERIOD_CLOSED. Qator: oklad, stavka, kun; avans — oyning 1-kuni.
     /// TZ 5.7 «faqat xodimlar» (<see cref="ImportRequest.EmployeesOnly"/>): karta (yangi xodim, oklad/stavka, tarmoq) — oy, qator, avans yozilmaydi.
     /// </summary>
@@ -437,9 +437,11 @@ public static class PayrollEndpoints
             }
             period?.EnsureOpen();
 
-            var byName = new Dictionary<string, Domain.Employee>(Domain.NameComparer.Instance);
-            foreach (var e in ws.Staff)
-                byName.TryAdd(e.FullName, e);
+            // B4 (2d, TZ 5.7): ism bo'yicha moslash. Bazada bir nechta shu ismli xodim — faollardan bittasi bo'lsa o'sha, aks holda
+            // noaniq; fayldagi takror ism ham noaniq — bunday qatorlar o'tkaziladi (desktop ko'rib chiqishda «takror ism» deb ko'rsatadi).
+            var byName = ws.Staff.GroupBy(e => e.FullName, Domain.NameComparer.Instance)
+                .ToDictionary(g => g.Key, g => g.ToList(), Domain.NameComparer.Instance);
+            var inFile = new HashSet<string>(Domain.NameComparer.Instance);
             var usedTabels = ws.Staff.Select(e => e.TabelNo).ToHashSet();
             int created = 0, updated = 0, written = 0, skipped = 0;
             var warnings = new List<string>();
@@ -456,14 +458,36 @@ public static class PayrollEndpoints
                     continue;
                 }
 
-                if (byName.TryGetValue(name, out var employee))
+                if (!inFile.Add(name))
                 {
-                    var before = (employee.MonthlySalary, employee.DailyRate);
-                    engine.SetEmployeeSalary(employee, row.MonthlySalary);
-                    if (row.DailyRate != employee.DailyRate)
-                        engine.SetEmployeeDailyRate(employee, row.DailyRate);
-                    if (before != (employee.MonthlySalary, employee.DailyRate))
-                        updated++;
+                    skipped++;
+                    warnings.Add($"{i + 1}-qator: «{name}» faylda takror — o'tkazildi.");
+                    continue;
+                }
+                var matches = byName.GetValueOrDefault(name) ?? [];
+                if (matches.Count > 1 && matches.Count(e => e.IsActive) == 1)
+                    matches = [matches.Single(e => e.IsActive)];
+                if (matches.Count > 1)
+                {
+                    skipped++;
+                    warnings.Add($"{i + 1}-qator: «{name}» ismli xodim {matches.Count} ta — qaysi biri noaniq, o'tkazildi.");
+                    continue;
+                }
+
+                // B4 (2d): oy importi mavjud xodim KARTASINI o'zgartirmaydi (eski oy fayli joriy oklad/stavkani buzmasin) —
+                // oklad/stavka faqat shu oy qatoriga; kartani faqat «faqat xodimlar» rejimi yangilaydi.
+                var cardEditable = req.EmployeesOnly || matches.Count == 0;
+                if (matches.SingleOrDefault() is { } employee)
+                {
+                    if (req.EmployeesOnly)
+                    {
+                        var before = (employee.MonthlySalary, employee.DailyRate);
+                        engine.SetEmployeeSalary(employee, row.MonthlySalary);
+                        if (row.DailyRate != employee.DailyRate)
+                            engine.SetEmployeeDailyRate(employee, row.DailyRate);
+                        if (before != (employee.MonthlySalary, employee.DailyRate))
+                            updated++;
+                    }
                 }
                 else
                 {
@@ -472,14 +496,18 @@ public static class PayrollEndpoints
                                        && t > 0 && !usedTabels.Contains(t) ? t : Math.Max(ws.NextTabelNo(), usedTabels.DefaultIfEmpty(0).Max() + 1);
                     usedTabels.Add(employee.TabelNo);
                     ws.AddEmployee(employee);
-                    byName[employee.FullName] = employee;
                     created++;
                 }
 
                 if (!string.IsNullOrWhiteSpace(row.BranchName))
                 {
                     if (ws.Branches.FirstOrDefault(b => Domain.NameComparer.Instance.Equals(b.Name, row.BranchName.Trim())) is { } branch)
-                        engine.SetEmployeeBranch(employee, branch, ws.Periods, b => ws.FindBranch(b)?.Name);
+                    {
+                        if (cardEditable)
+                            engine.SetEmployeeBranch(employee, branch, ws.Periods, b => ws.FindBranch(b)?.Name);
+                        else if (employee.BranchId != branch.Id)
+                            warnings.Add($"{i + 1}-qator: «{branch.Name}» tarmog'i kartaga yozilmadi — oy importi kartani o'zgartirmaydi.");
+                    }
                     else
                         warnings.Add($"{i + 1}-qator: «{row.BranchName.Trim()}» tarmog'i topilmadi — tarmoqsiz.");
                 }

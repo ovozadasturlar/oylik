@@ -30,7 +30,7 @@
             <RadioButton GroupName="mode" Content="{r:T ModePeriod}" IsChecked="{Binding AsPeriod}" />
             <ComboBox ItemsSource="{Binding MonthOptions}" SelectedItem="{Binding SelectedMonth}" IsEnabled="{Binding AsPeriod}" MinWidth="150" />
           </StackPanel>
-          <TextBlock Text="{r:T ImportLinkNoteV2}" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock x:Name="LinkNote" Text="{Binding LinkNote}" Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
       </Grid>
     </Border>
@@ -45,7 +45,7 @@
       </StackPanel>
     </StackPanel>
 
-    <Grid ColumnDefinitions="*,14,2*" IsVisible="{Binding HasPreview}">
+    <Grid ColumnDefinitions="*,14,3*" IsVisible="{Binding HasPreview}">
       <Border Classes="warn">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="{r:T ImportWarnings}" FontWeight="Bold" Foreground="{DynamicResource WarnTitle}" Margin="0,0,0,8" />
@@ -64,12 +64,13 @@
         <DataGrid ItemsSource="{Binding Rows}" IsReadOnly="True" AutoGenerateColumns="False"
                   GridLinesVisibility="All" HeadersVisibility="Column" RowHeight="32">
           <DataGrid.Columns>
-            <DataGridTextColumn Header="{r:T ColRow}" Binding="{Binding RowNumber}" Width="90" x:DataType="d:ImportRow" />
-            <DataGridTextColumn Header="{x:Static r:Strings.ColName}" Binding="{Binding FullName}" Width="*" x:DataType="d:ImportRow" />
-            <DataGridTextColumn Header="{x:Static r:Strings.ColSalary}" Binding="{Binding MonthlySalary, StringFormat={}{0:N0}}" Width="110" x:DataType="d:ImportRow" />
-            <DataGridTextColumn Header="{x:Static r:Strings.ColDaily}" Binding="{Binding DailyRate, StringFormat={}{0:N0}}" Width="100" x:DataType="d:ImportRow" />
-            <DataGridTextColumn Header="{x:Static r:Strings.ColDays}" Binding="{Binding DaysWorked}" Width="60" x:DataType="d:ImportRow" />
-            <DataGridTextColumn Header="{x:Static r:Strings.ColAdvance}" Binding="{Binding Advance, StringFormat={}{0:N0}}" Width="100" x:DataType="d:ImportRow" />
+            <DataGridTextColumn Header="{r:T ColRow}" Binding="{Binding Row.RowNumber}" Width="90" x:DataType="v2:ImportPreviewRow" />
+            <DataGridTextColumn Header="{x:Static r:Strings.ColName}" Binding="{Binding Row.FullName}" Width="*" x:DataType="v2:ImportPreviewRow" />
+            <DataGridTextColumn Header="{r:T ColStatus}" Binding="{Binding MatchText}" Width="100" x:DataType="v2:ImportPreviewRow" />
+            <DataGridTextColumn Header="{x:Static r:Strings.ColSalary}" Binding="{Binding Row.MonthlySalary, StringFormat={}{0:N0}}" Width="110" x:DataType="v2:ImportPreviewRow" />
+            <DataGridTextColumn Header="{x:Static r:Strings.ColDaily}" Binding="{Binding Row.DailyRate, StringFormat={}{0:N0}}" Width="100" x:DataType="v2:ImportPreviewRow" />
+            <DataGridTextColumn Header="{x:Static r:Strings.ColDays}" Binding="{Binding Row.DaysWorked}" Width="60" x:DataType="v2:ImportPreviewRow" />
+            <DataGridTextColumn Header="{x:Static r:Strings.ColAdvance}" Binding="{Binding Row.Advance, StringFormat={}{0:N0}}" Width="100" x:DataType="v2:ImportPreviewRow" />
           </DataGrid.Columns>
         </DataGrid>
       </Border>

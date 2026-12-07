@@ -12,6 +12,28 @@ using PeriodStatus = Oylik.Contracts.V2.PeriodStatus;
 
 namespace Oylik.Desktop.V2;
 
+/// <summary>B4 (2d): ko'rib chiqishda ism bo'yicha moslash — server qoidasi bilan bir xil (PayrollEndpoints.Import).</summary>
+public enum ImportMatch
+{
+    New,
+    Linked,
+    LinkedInactive,
+    /// <summary>Faylda takror yoki bazada bir nechta shu ismli (faollardan bittasi emas) — server o'tkazadi.</summary>
+    Duplicate,
+}
+
+/// <summary>Ko'rib chiqish jadvalining qatori: fayl qatori + moslash holati.</summary>
+public sealed record ImportPreviewRow(ImportRow Row, ImportMatch Match)
+{
+    public string MatchText => Match switch
+    {
+        ImportMatch.New => Strings.ImportMatchNew,
+        ImportMatch.Linked => Strings.ImportMatchLinked,
+        ImportMatch.LinkedInactive => Strings.ImportMatchLinkedInactive,
+        _ => Strings.ImportMatchDuplicate,
+    };
+}
+
 /// <summary>Import oyi tanlovi (ComboBox) — joriy tilda.</summary>
 public sealed record ImportMonthOption(MonthKey Key)
 {
@@ -21,7 +43,8 @@ public sealed record ImportMonthOption(MonthKey Key)
 /// <summary>
 /// B2.6 / TZ 5.7: Excel fayl desktopda o'qiladi (<see cref="ExcelImporter"/>), ko'rib chiqiladi (ogohlantirishlar, «yangi / bog'lanadi»),
 /// so'ng <c>POST /import</c>. Rejimlar: «faqat xodimlar» (<see cref="ImportRequest.EmployeesOnly"/>) yoki «oy sifatida». Bir xil ismli
-/// xodim — server ism bo'yicha o'zi bog'laydi (alohida tanlov yo'q). Yopiq oy va R5 (boshqa ochiq oy) — yuborishdan oldin ham tekshiriladi.
+/// xodim — server ism bo'yicha o'zi bog'laydi (alohida tanlov yo'q); ko'rib chiqishda har qatorning holati (yangi / mavjud / takror).
+/// Oy importi mavjud xodim kartasini o'zgartirmaydi (B4 2d). Yopiq oy va R5 (boshqa ochiq oy) — yuborishdan oldin ham tekshiriladi.
 /// </summary>
 public sealed partial class V2ImportViewModel : DialogViewModel
 {
@@ -29,7 +52,7 @@ public sealed partial class V2ImportViewModel : DialogViewModel
     private readonly Func<IDialogs?> _dialogs;
     private readonly MonthKey? _start;
     private int _daysInMonth = 30;
-    private HashSet<string> _names = new(NameComparer.Instance);
+    private Dictionary<string, List<EmployeeV2Dto>> _staff = new(NameComparer.Instance);
     private List<PeriodDto> _periods = [];
 
     public V2ImportViewModel(IOylikApi api, Func<IDialogs?> dialogs, MonthKey? start)
@@ -40,18 +63,21 @@ public sealed partial class V2ImportViewModel : DialogViewModel
     }
 
     public ObservableCollection<ImportMonthOption> MonthOptions { get; } = [];
-    public ObservableCollection<ImportRow> Rows { get; } = [];
+    public ObservableCollection<ImportPreviewRow> Rows { get; } = [];
     public ObservableCollection<string> Messages { get; } = [];
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreview), nameof(ImportButtonText))] private ImportPreview? _preview;
     [ObservableProperty] private string _fileName = "";
     [ObservableProperty] private string _summary = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ImportButtonText))] private bool _asPeriod = true;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ImportButtonText), nameof(LinkNote))] private bool _asPeriod = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ImportButtonText))] private ImportMonthOption? _selectedMonth;
     [ObservableProperty] private string? _error;
     [ObservableProperty] private bool _isBusy;
 
     public bool HasPreview => Preview is not null;
+
+    /// <summary>Bog'lanish izohi — rejimga qarab (oy importi kartani o'zgartirmaydi).</summary>
+    public string LinkNote => AsPeriod ? Strings.ImportLinkNotePeriod : Strings.ImportLinkNoteEmployees;
 
     /// <summary>Import bo'lgan oy (oy sifatida) — Oylik ekrani shu oyni ochadi; faqat xodimlar — null.</summary>
     public MonthKey? ImportedPeriod { get; private set; }
@@ -69,11 +95,12 @@ public sealed partial class V2ImportViewModel : DialogViewModel
         try
         {
             var settings = _api.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
-            var employees = _api.GetAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees);
+            var employees = _api.GetAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true"); // server nofaolga ham bog'laydi
             var periods = _api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods);
             await Task.WhenAll(settings, employees, periods);
             _daysInMonth = settings.Result.DaysInMonth;
-            _names = employees.Result.Select(e => e.FullName).ToHashSet(NameComparer.Instance);
+            _staff = employees.Result.GroupBy(e => e.FullName.Trim(), NameComparer.Instance)
+                .ToDictionary(g => g.Key, g => g.ToList(), NameComparer.Instance);
             _periods = periods.Result;
             Error = null;
         }
@@ -119,13 +146,20 @@ public sealed partial class V2ImportViewModel : DialogViewModel
             Preview = preview;
             FileName = $"{Path.GetFileName(path)} · {preview.SheetName}";
             Rows.Clear();
-            foreach (var row in preview.Rows)
-                Rows.Add(row);
-
-            var existing = preview.Rows.Count(r => _names.Contains(r.FullName));
-            Summary = Strings.ImportSummary(preview.Rows.Count, preview.Rows.Count - existing, existing, preview.SkippedEmpty);
-
             Messages.Clear();
+            var inFile = new HashSet<string>(NameComparer.Instance);
+            foreach (var row in preview.Rows)
+            {
+                var match = Match(row.FullName, inFile, out var count);
+                Rows.Add(new ImportPreviewRow(row, match));
+                if (match == ImportMatch.Duplicate)
+                    Messages.Add(count > 1 ? Strings.ImportAmbiguousName(row.FullName, count) : Strings.ImportDuplicateInFile(row.FullName));
+            }
+
+            var existing = Rows.Count(r => r.Match is ImportMatch.Linked or ImportMatch.LinkedInactive);
+            var duplicates = Rows.Count(r => r.Match == ImportMatch.Duplicate);
+            Summary = Strings.ImportSummary(preview.Rows.Count, preview.Rows.Count - existing - duplicates, existing, duplicates, preview.SkippedEmpty);
+
             foreach (var e in preview.Errors)
                 Messages.Add(Strings.ImportError(e));
             var warnings = preview.Warnings.ToList();
@@ -143,6 +177,23 @@ public sealed partial class V2ImportViewModel : DialogViewModel
             Summary = "";
             Error = Strings.ReadFileFailed(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Server qoidasi: faylda ikkinchi marta uchragan ism — takror; bazada bir nechta shu ismli — faollardan bittasi bo'lsa o'sha,
+    /// aks holda takror (noaniq, <paramref name="count"/> — nechta). <paramref name="inFile"/> — shu paytgacha uchragan ismlar.
+    /// </summary>
+    private ImportMatch Match(string name, HashSet<string> inFile, out int count)
+    {
+        count = 0;
+        if (!inFile.Add(name.Trim()))
+            return ImportMatch.Duplicate;
+        if (!_staff.TryGetValue(name.Trim(), out var matches))
+            return ImportMatch.New;
+        if (matches.Count > 1 && matches.Count(e => e.IsActive) == 1)
+            matches = [matches.Single(e => e.IsActive)];
+        count = matches.Count;
+        return count > 1 ? ImportMatch.Duplicate : matches[0].IsActive ? ImportMatch.Linked : ImportMatch.LinkedInactive;
     }
 
     [RelayCommand]

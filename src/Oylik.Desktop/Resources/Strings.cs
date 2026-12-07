@@ -208,9 +208,24 @@ public static partial class Strings
     public static string ImportButton(string? month, int count) => month is null
         ? F($"Import — {count} xodim", $"Импорт — сотрудников: {count}")
         : F($"Import — {month}, {count} xodim", $"Импорт — {month}, сотрудников: {count}");
-    public static string ImportSummary(int found, int created, int existing, int skipped) => F(
-        $"Topildi: {found} · Yangi: {created} · Mavjudga mos: {existing} · O'tkazildi (ism bo'sh): {skipped}",
-        $"Найдено: {found} · Новых: {created} · Совпадают с существующими: {existing} · Пропущено (пустое имя): {skipped}");
+    public static string ImportSummary(int found, int created, int existing, int duplicates, int skipped) => duplicates > 0
+        ? F($"Topildi: {found} · Yangi: {created} · Mavjudga mos: {existing} · Takror ism (o'tkaziladi): {duplicates} · O'tkazildi (ism bo'sh): {skipped}",
+            $"Найдено: {found} · Новых: {created} · Совпадают с существующими: {existing} · Повтор имени (пропуск): {duplicates} · Пропущено (пустое имя): {skipped}")
+        : F($"Topildi: {found} · Yangi: {created} · Mavjudga mos: {existing} · O'tkazildi (ism bo'sh): {skipped}",
+            $"Найдено: {found} · Новых: {created} · Совпадают с существующими: {existing} · Пропущено (пустое имя): {skipped}");
+
+    // B4 (2d): ko'rib chiqishda ism bo'yicha moslash (server bilan bir xil qoida)
+    // Holat ustuni tor (qisqa so'z); takror qator o'tkazilishi — ogohlantirishlar va xulosada
+    public static string ImportMatchNew => L("Yangi", "Новый");
+    public static string ImportMatchLinked => L("Mavjud", "Есть");
+    public static string ImportMatchLinkedInactive => L("Nofaol", "Неактивен");
+    public static string ImportMatchDuplicate => L("Takror", "Повтор");
+    public static string ImportDuplicateInFile(string name) => F(
+        $"{name} — faylda takror ism: keyingi qatori o'tkaziladi",
+        $"{name} — имя повторяется в файле: следующая строка будет пропущена");
+    public static string ImportAmbiguousName(string name, int count) => F(
+        $"{name} — shu ismli {count} ta xodim bor: qaysi biri noaniq, o'tkaziladi (Xodimlar bo'limida ismlarni farqlang)",
+        $"{name} — сотрудников с таким именем: {count}, неясно, к кому относится — пропуск (различите имена в разделе «Сотрудники»)");
     public static string ImportBothEmpty(int count) => F(
         $"{count} xodim — Оклад va Сумма bo'sh → 0 (keyin to'ldiriladi)",
         $"Сотрудников: {count} — Оклад и Сумма пустые → 0 (заполните позже)");
@@ -240,9 +255,13 @@ public static partial class Strings
     public static string ExcelScheduleCommentV2(Contracts.V2.ExportRowDto row) => F(
         $"Soatbay: ishlangan {HoursMinutes(row.WorkedMinutes)}, stavka {NumberText.Money(row.HourlyRate ?? 0)} so'm/soat",
         $"Почасово: отработано {HoursMinutes(row.WorkedMinutes)}, ставка {NumberText.Money(row.HourlyRate ?? 0)} сум/час");
-    public static string ImportLinkNoteV2 => L(
-        "Bir xil ismli xodim (harf katta-kichikligi va bo'shliqlar farqsiz) mavjudiga bog'lanadi — kartasidagi oklad va stavka yangilanadi.",
-        "Сотрудник с таким же именем (без учёта регистра и пробелов) связывается с существующим — оклад и ставка в карточке обновляются.");
+    /// <summary>B4 (2d): «oy sifatida» — mavjud xodim kartasi o'zgarmaydi; «faqat xodimlar» — karta yangilanadi.</summary>
+    public static string ImportLinkNotePeriod => L(
+        "Bir xil ismli xodim (harf katta-kichikligi va bo'shliqlar farqsiz) mavjudiga bog'lanadi. Uning kartasi o'zgarmaydi — oklad va stavka faqat shu oy qatoriga yoziladi.",
+        "Сотрудник с таким же именем (без учёта регистра и пробелов) связывается с существующим. Его карточка не меняется — оклад и ставка записываются только в строку этого месяца.");
+    public static string ImportLinkNoteEmployees => L(
+        "Bir xil ismli xodim (harf katta-kichikligi va bo'shliqlar farqsiz) mavjudiga bog'lanadi — kartasidagi oklad va stavka fayldagiga yangilanadi.",
+        "Сотрудник с таким же именем (без учёта регистра и пробелов) связывается с существующим — оклад и ставка в карточке обновляются из файла.");
     public static string ImportDoneV2(Contracts.V2.ImportResponse r)
     {
         var text = F(

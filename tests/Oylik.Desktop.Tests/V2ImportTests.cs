@@ -96,7 +96,7 @@ public sealed class V2ImportTests : IAsyncLifetime
             await vm.ChooseFileCommand.ExecuteAsync(null);
             vm.HasPreview.Should().BeTrue();
             vm.Rows.Should().HaveCount(legacy.Rows.Count);
-            vm.Summary.Should().Be(Strings.ImportSummary(legacy.Rows.Count, legacy.Rows.Count - 1, 1, legacy.SkippedEmpty), "«Сардор» — bog'lanadi");
+            vm.Summary.Should().Be(Strings.ImportSummary(legacy.Rows.Count, legacy.Rows.Count - 1, 1, 0, legacy.SkippedEmpty), "«Сардор» — bog'lanadi");
             vm.ImportButtonText.Should().Be(Strings.ImportButton(Strings.Month(new MonthKey(2026, 10)), legacy.Rows.Count));
             await vm.ImportAsync();
             vm.Error.Should().BeNull();
@@ -108,6 +108,66 @@ public sealed class V2ImportTests : IAsyncLifetime
         _dialogs.Messages.Should().Contain(Strings.ImportDoneV2(seen.Result!));
         page.Key.Should().Be(new MonthKey(2026, 10));
         page.Rows.Should().HaveCount(legacy.Rows.Count);
+    }
+
+    /// <summary>
+    /// B4 (2d, TZ 5.7): ko'rib chiqishda har qatorning holati — yangi / mavjud / mavjud (nofaol) / takror (faylda yoki bazada noaniq);
+    /// oy importi mavjud xodim kartasini o'zgartirmaydi, takror qatorlar server tomonidan o'tkaziladi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Preview_shows_name_matching_and_month_import_keeps_existing_cards()
+    {
+        var legacy = ClientExcel.ExcelImporter.Read(Sample(), 30);
+        string[] taken = ["Сардор", "Тимур (бух)", "Олим ака (тест)"]; // bazada bor bo'ladigan ismlar
+        var first = legacy.Rows.First(r => !taken.Contains(r.FullName));
+        var last = legacy.Rows.Last(r => !taken.Contains(r.FullName));
+        var file = Path.Combine(Path.GetTempPath(), $"oylik-import-{Guid.NewGuid():N}.xlsx");
+        using (var book = new ClosedXML.Excel.XLWorkbook(Sample()))
+        {
+            book.Worksheet(legacy.SheetName).Cell(last.RowNumber, 3).Value = first.FullName.ToUpperInvariant(); // faylda takror
+            book.SaveAs(file);
+        }
+        try
+        {
+            var sardor = await _admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Сардор", MonthlySalary: 9_000_000));
+            var timur = await _admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Тимур (бух)"));
+            await _admin.PatchAsync<EmployeeV2Dto>(ApiV2.Routes.Employee(timur.Id), new UpdateEmployeeRequest(IsActive: false, RowVersion: timur.RowVersion));
+            foreach (var _ in new[] { 1, 2 })
+                await _admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Олим ака (тест)"));
+
+            var vm = await DialogAsync(new MonthKey(2026, 10));
+            vm.LinkNote.Should().Be(Strings.ImportLinkNotePeriod);
+            vm.AsPeriod = false;
+            vm.LinkNote.Should().Be(Strings.ImportLinkNoteEmployees);
+            vm.AsPeriod = true;
+            vm.ReadFile(file);
+
+            var match = vm.Rows.ToDictionary(r => r.Row.RowNumber, r => r.Match);
+            vm.Rows.Single(r => r.Row.FullName == "Сардор").Match.Should().Be(ImportMatch.Linked);
+            vm.Rows.Single(r => r.Row.FullName == "Тимур (бух)").Match.Should().Be(ImportMatch.LinkedInactive);
+            vm.Rows.Single(r => r.Row.FullName == "Олим ака (тест)").Match.Should().Be(ImportMatch.Duplicate, "bazada ikkita faol");
+            match[first.RowNumber].Should().Be(ImportMatch.New);
+            match[last.RowNumber].Should().Be(ImportMatch.Duplicate, "faylda ikkinchi marta");
+            vm.Rows.Single(r => r.Row.RowNumber == last.RowNumber).MatchText.Should().Be(Strings.ImportMatchDuplicate);
+            vm.Rows.Count(r => r.Match == ImportMatch.New).Should().Be(legacy.Rows.Count - 4);
+            vm.Summary.Should().Be(Strings.ImportSummary(legacy.Rows.Count, legacy.Rows.Count - 4, 2, 2, legacy.SkippedEmpty));
+            vm.Messages.Should().Contain(Strings.ImportAmbiguousName("Олим ака (тест)", 2))
+                .And.Contain(Strings.ImportDuplicateInFile(first.FullName.ToUpperInvariant()));
+
+            await vm.ImportAsync();
+            vm.Error.Should().BeNull();
+            vm.Result.Should().Match<ImportResponse>(r => r.EmployeesCreated == legacy.Rows.Count - 4 && r.EmployeesUpdated == 0
+                && r.LinesWritten == legacy.Rows.Count - 2 && r.Skipped == 2, "takror qatorlar — server ham o'tkazadi");
+            var cards = await _admin.GetAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true");
+            cards.Single(e => e.Id == sardor.Id).MonthlySalary.Should().Be(9_000_000, "oy importi kartani o'zgartirmaydi");
+            var period = (await _admin.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Single();
+            var page = await _admin.GetAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id));
+            page.Lines.Single(l => l.EmployeeId == sardor.Id).MonthlySalary.Should().Be(legacy.Rows.Single(r => r.FullName == "Сардор").MonthlySalary);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [AvaloniaFact]
@@ -205,10 +265,15 @@ public sealed class V2ImportLayoutTests : IDisposable
     public async Task Preview_texts_fit(string lang)
     {
         Strings.SetLanguage(UiLanguages.Parse(lang));
-        var vm = new V2ImportViewModel(new NoServer(), () => null, new MonthKey(2026, 9));
+        var vm = new V2ImportViewModel(new FakeServer(), () => null, new MonthKey(2026, 9));
         await vm.LoadAsync();
         vm.ReadFile(V2ImportTests.Sample());
         vm.HasPreview.Should().BeTrue();
+        vm.Rows.Select(r => r.Match).Distinct().Should().HaveCount(Enum.GetValues<ImportMatch>().Length, "har holat matni ko'rinadi (B4 2d)");
+        // Har holatli qator ekranda (virtualizatsiya) — birinchi qatorlar shu holatlarda
+        var shown = vm.Rows.GroupBy(r => r.Match).Select(g => g.First()).ToList();
+        foreach (var row in shown)
+            vm.Rows.Move(vm.Rows.IndexOf(row), 0);
         vm.SelectedMonth = vm.MonthOptions.Single(m => m.Key == new MonthKey(2026, 9)); // eng uzun oy nomi
 
         _window = new V2ImportWindow { DataContext = vm };
@@ -236,17 +301,34 @@ public sealed class V2ImportLayoutTests : IDisposable
         checkedBlocks.Should().BeGreaterThan(8);
     }
 
-    /// <summary>Server yo'q — standart qiymatlar (30 kun, xodim yo'q).</summary>
-    private sealed class NoServer : IOylikApi
+    /// <summary>Soxta server: 30 kun, oy yo'q; xodimlar — har moslash holati bo'lsin (mavjud, nofaol, bazada ikki faol — takror).</summary>
+    private sealed class FakeServer : IOylikApi
     {
+        private static EmployeeV2Dto Employee(string name, bool active) =>
+            new(Guid.NewGuid(), name, null, null, active, null, CalcMode.Daily, 0, 0, null, null, false, false, DateTimeOffset.UnixEpoch, "v");
+
         public UserSession? Session => null;
-        public ApiState State => ApiState.Unavailable;
+        public ApiState State => ApiState.Online;
         public event Action? SessionExpired { add { } remove { } }
         public event Action<ApiState>? StateChanged { add { } remove { } }
         public event Action<Contracts.SyncNudge>? Nudged { add { } remove { } }
         public event Action<Client.Connection.RealtimeState>? RealtimeChanged { add { } remove { } }
 
-        public Task<T> GetAsync<T>(string path, CancellationToken ct = default) => throw new ServerUnavailableException("yo'q");
+        public Task<T> GetAsync<T>(string path, CancellationToken ct = default)
+        {
+            object result = path switch
+            {
+                ApiV2.Routes.Settings => new SettingsDto("Demo", 30, 8, true, new SettingsPolicyDto(10, OvertimeMode.None), "v"),
+                ApiV2.Routes.Periods => new List<PeriodDto>(),
+                _ when path.StartsWith(ApiV2.Routes.Employees, StringComparison.Ordinal) => new List<EmployeeV2Dto>
+                {
+                    Employee("Сардор", true), Employee("Тимур (бух)", false), Employee("Олим ака (тест)", true), Employee("Олим ака (тест)", true),
+                },
+                _ => throw new InvalidOperationException(path),
+            };
+            return Task.FromResult((T)result);
+        }
+
         public Task<Contracts.HealthResponse> CheckAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task<UserSession> LoginAsync(string login, string password, CancellationToken ct = default) => throw new NotSupportedException();
         public Task LogoutAsync(CancellationToken ct = default) => Task.CompletedTask;
