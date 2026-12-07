@@ -140,3 +140,9 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
   `Expected` — fayldan); voqea boshqa o'rnatmaga tegishli, yetim yoki manbasi (DeviceId) yo'qolgan bo'lsa → `409 IMPORT_MISMATCH`, rollback.
 - **Tiklash** faqat server operatoridan (server konsoli/CLI, audit bilan); ro'yxat kaliti faqat YANGI o'rnatma yaratadi.
   `POST /api/installations` — urinishlar cheklangan (429). Hisob qulfi: ketma-ket noto'g'ri parol → `429 ACCOUNT_LOCKED`.
+- **Texnik xizmat rejimi** (`admin maintenance on|off`, bayroq bazada): `/api` ostidagi GET/HEAD/OPTIONS bo'lmagan har so'rov
+  → `503 MAINTENANCE` + `Retry-After` (autentifikatsiyadan oldin — telefon/agent 401/4xx olmaydi, navbatida saqlaydi). Istisnolar:
+  login/logout, JOIN, import-legacy, `admin/keys` (+revoke), `users`/`sessions`, `join-codes` (o'tkazish yo'riqnomasi §4–§10).
+- **O'rnatmalarni birlashtirish** (`admin merge-installation`): A dagi telefonlar B ga ko'chadi (token o'sha); telefon hali A xodim
+  Id'larini yuboradi — B da taxallus (alias) jadvali: v1 `POST events` A Id'ni B xodimiga almashtiradi, v1 `GET employees` taxallus
+  Id'larni `IsActive=false` bilan beradi; B xodimlari qayta yuboriladi (telefon ro'yxati yangilanadi).

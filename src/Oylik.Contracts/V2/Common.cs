@@ -120,6 +120,8 @@ public static class ProblemCodes
     public const string ImportMismatch = "IMPORT_MISMATCH";
     /// <summary>400 (POST /api/installations/join): kod boshqa tur uchun yaratilgan (agent kodi kompyuterda yoki aksincha); kod ishlatilmaydi.</summary>
     public const string JoinKindMismatch = "JOIN_KIND_MISMATCH";
+    /// <summary>503 (+ Retry-After): server texnik xizmat rejimida (`admin maintenance on`) — yozuv qabul qilinmaydi, keyinroq qayta urinish; o'qish ishlaydi.</summary>
+    public const string Maintenance = "MAINTENANCE";
 }
 
 /// <summary>Xato tanasi (RFC 7807 + <c>code</c>). <paramref name="Current"/> — 409 ROW_CONFLICT da joriy yozuv (JSON).</summary>
