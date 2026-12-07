@@ -432,7 +432,7 @@ public sealed class V2PayrollTests : IAsyncLifetime
         lossy.LoseNext = path => path.EndsWith("/advances", StringComparison.Ordinal);
         adv.NewAmountText = "500000";
         await adv.AddAsync();
-        adv.Error.Should().NotBeNull("javob kelmadi");
+        adv.Error.Should().Be(Strings.SaveResultUnknown, "javob kelmadi — xom tarmoq xatosi emas");
         await adv.AddAsync(); // qayta urinish
         adv.Error.Should().BeNull();
         (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(500_000, "server bir marta yozdi");
@@ -456,6 +456,29 @@ public sealed class V2PayrollTests : IAsyncLifetime
         adv.Error.Should().BeNull();
         IdOf(5).Should().NotBe(IdOf(4));
         (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(1_050_000);
+    }
+
+    /// <summary>B4 (3a): oy tashqarisidagi sana serverga yuborilmaydi (server matni emas — Strings); kalendar oy bilan cheklangan.</summary>
+    [AvaloniaFact]
+    public async Task Advance_date_outside_the_month_is_refused_before_sending()
+    {
+        var lossy = new LostResponseApi(await ApiAsync("admin", _password, "pc-dates"));
+        var vm = new PayrollPageViewModel(lossy, UserRole.Admin, () => _dialogs, today: () => new DateOnly(2026, 10, 12));
+        await vm.LoadAsync();
+        var adv = new V2AdvancesViewModel(lossy, vm.Period!, Row(vm, "Сардор"), vm.CanEditOpen, vm.ShortInputEnabled, new DateOnly(2026, 10, 12),
+            () => vm.LoadAsync(), _dialogs);
+        (adv.MonthStart, adv.MonthEnd).Should().Be((new DateTime(2026, 10, 1), new DateTime(2026, 10, 31)));
+
+        adv.NewDate = new DateTime(2026, 11, 2);
+        adv.NewAmountText = "100000";
+        await adv.AddAsync();
+        adv.Error.Should().Be(Strings.AdvanceDateOutsideMonth(Strings.Month(new Core.Domain.MonthKey(2026, 10))));
+        lossy.Posts.Should().BeEmpty();
+
+        adv.NewDate = new DateTime(2026, 10, 31);
+        await adv.AddAsync();
+        adv.Error.Should().BeNull();
+        (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(100_000);
     }
 
     [AvaloniaFact]

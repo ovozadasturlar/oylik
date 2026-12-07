@@ -26,7 +26,7 @@
         <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="10">
           <StackPanel Grid.Column="0" Spacing="4">
             <TextBlock Text="{r:T AdvDate}" Classes="muted" FontWeight="SemiBold" />
-            <CalendarDatePicker SelectedDate="{Binding NewDate}" Width="140" Height="38" />
+            <CalendarDatePicker SelectedDate="{Binding NewDate}" DisplayDateStart="{Binding MonthStart}" DisplayDateEnd="{Binding MonthEnd}" Width="140" Height="38" />
           </StackPanel>
           <StackPanel Grid.Column="1" Spacing="4">
             <TextBlock Text="{r:T AdvAmount}" Classes="muted" FontWeight="SemiBold" />
@@ -40,7 +40,7 @@
                      VerticalAlignment="Bottom" Margin="0,0,0,10" MinWidth="90" />
           <StackPanel Grid.Column="3" Spacing="4">
             <TextBlock Text="{r:T AdvNote}" Classes="muted" FontWeight="SemiBold" />
-            <TextBox Text="{Binding NewNote}" Height="38" Watermark="{r:T Optional}">
+            <TextBox Text="{Binding NewNote}" Height="38" Watermark="{r:T Optional}" MaxLength="{x:Static v2:V2AdvancesViewModel.MaxNoteLength}">
               <TextBox.KeyBindings>
                 <KeyBinding Gesture="Enter" Command="{Binding AddCommand}" />
               </TextBox.KeyBindings>

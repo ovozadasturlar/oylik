@@ -388,6 +388,13 @@ public static partial class Strings
     /// <summary>B4 (3a): 409 ID_CONFLICT — avvalgi urinish (javobi kelmagan) boshqa qiymatlar bilan saqlangan.</summary>
     public static string IdConflict => L("Bu yozuv avvalgi urinishda boshqa qiymatlar bilan saqlangan — ro'yxat yangilandi. Kerak bo'lsa qaytadan kiriting.",
         "Запись уже сохранена при предыдущей попытке с другими значениями — список обновлён. При необходимости введите снова.");
+    /// <summary>B4 (3a): javob kelmadi — natija noma'lum; qayta bosish o'sha Id bilan (server ikki marta yozmaydi).</summary>
+    public static string SaveResultUnknown => L("Server bilan aloqa uzildi — saqlangani noma'lum. Aloqa tiklangach qayta bosing: ikki marta yozilmaydi.",
+        "Связь с сервером прервалась — неизвестно, сохранено ли. После восстановления связи нажмите ещё раз: дважды не запишется.");
+    public static string ImportResultUnknown => L(
+        "Server bilan aloqa uzildi — import natijasi noma'lum. Aloqa tiklangach qayta bosing (ikki marta bajarilmaydi) yoki Oylik ekranini yangilab tekshiring.",
+        "Связь с сервером прервалась — результат импорта неизвестен. После восстановления связи нажмите ещё раз (дважды не выполнится) или обновите экран зарплаты и проверьте.");
+    public static string AdvanceDateOutsideMonth(string month) => F($"Avans sanasi {month} ichida bo'lsin.", $"Дата аванса — в пределах месяца: {month}.");
     public static string ImportIdConflict => L("Bu fayl avvalgi urinishda boshqa sozlama bilan import qilingan — natijani Oylik ekranida tekshiring.",
         "Этот файл уже импортирован при предыдущей попытке с другими настройками — проверьте результат на экране зарплаты.");
 

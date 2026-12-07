@@ -186,6 +186,7 @@ public sealed class V2ImportTests : IAsyncLifetime
         lossy.LoseNext = path => path == ApiV2.Routes.Import;
         await vm.ImportAsync();
         vm.Result.Should().BeNull("javob kelmadi");
+        vm.Error.Should().Be(Strings.ImportResultUnknown);
         await vm.ImportAsync(); // qayta bosish
         vm.Error.Should().BeNull();
         vm.Result!.EmployeesCreated.Should().Be(vm.Rows.Count, "avvalgi (birinchi) natija — qayta bajarilganda 0 bo'lardi");

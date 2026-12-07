@@ -235,7 +235,8 @@ public sealed partial class V2ImportViewModel : DialogViewModel
         }
         catch (ServerUnavailableException)
         {
-            return; // qayta bosish — o'sha RequestId: bajarilgan bo'lsa server avvalgi natijani qaytaradi
+            Error = Strings.ImportResultUnknown; // qayta bosish — o'sha RequestId: bajarilgan bo'lsa server avvalgi natijani qaytaradi
+            return;
         }
         catch (ApiException ex) when (ex.Code == ProblemCodes.IdConflict)
         {

@@ -33,6 +33,9 @@ public sealed partial class V2AdvancesViewModel : DialogViewModel
     private readonly Func<Task> _changed;
     private readonly IDialogs? _dialogs;
 
+    /// <summary>Server avans izohi chegarasi (PayrollEndpoints.AddAdvance).</summary>
+    public const int MaxNoteLength = 200;
+
     /// <summary>B4 (3a): qo'shish so'rovining Id'si — oyna ochilganda; qayta urinishda o'sha, saqlangach (yoki ID_CONFLICT) yangisi.</summary>
     private Guid _requestId = Guid.NewGuid();
 
@@ -49,11 +52,17 @@ public sealed partial class V2AdvancesViewModel : DialogViewModel
         var key = new MonthKey(period.Year, period.Month);
         Title = Strings.AdvancesTitle(row.Name, Strings.Month(key));
         NewDate = (today.Year == key.Year && today.Month == key.Month ? today : key.FirstDay).ToDateTime(TimeOnly.MinValue);
+        MonthStart = key.FirstDay.ToDateTime(TimeOnly.MinValue);
+        MonthEnd = key.FirstDay.AddMonths(1).AddDays(-1).ToDateTime(TimeOnly.MinValue);
         RefreshSummary();
     }
 
     public string Title { get; }
     public bool IsOpen { get; }
+
+    /// <summary>Sana tanlash chegarasi — avans sanasi oy ichida (server ham tekshiradi, B4 2e).</summary>
+    public DateTime MonthStart { get; }
+    public DateTime MonthEnd { get; }
     public ObservableCollection<V2AdvanceItem> Items { get; } = [];
 
     [ObservableProperty] private DateTime? _newDate;
@@ -100,12 +109,23 @@ public sealed partial class V2AdvancesViewModel : DialogViewModel
             Error = Strings.InvalidNumber;
             return;
         }
-        var date = NewDate is { } picked ? DateOnly.FromDateTime(picked) : new MonthKey(_period.Year, _period.Month).FirstDay;
+        var month = new MonthKey(_period.Year, _period.Month);
+        var date = NewDate is { } picked ? DateOnly.FromDateTime(picked) : month.FirstDay;
+        if (new MonthKey(date.Year, date.Month) != month)
+        {
+            Error = Strings.AdvanceDateOutsideMonth(Strings.Month(month));
+            return;
+        }
         var note = string.IsNullOrWhiteSpace(NewNote) ? null : NewNote.Trim();
         try
         {
             await _api.PostAsync<AdvanceDto>(ApiV2.Routes.PeriodAdvances(_period.Id),
                 new CreateAdvanceRequest(_row.EmployeeId, date, amount, note, _requestId));
+        }
+        catch (ServerUnavailableException)
+        {
+            Error = Strings.SaveResultUnknown; // xom tarmoq xatosi emas; qayta bosish — o'sha Id
+            return;
         }
         catch (ApiException ex) when (ex.Code == ProblemCodes.IdConflict)
         {
