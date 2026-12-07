@@ -31,6 +31,8 @@ builder.Services.AddSignalR().AddJsonProtocol(o =>
 });
 builder.Services.AddSingleton<SyncNotifier>();
 builder.Services.AddSingleton<HubConnections>(); // B4 (4b-A): bekor qilingan kalit ulanishlarini uzish
+builder.Services.AddSingleton<MaintenanceMode>(); // B4 (4b-B): texnik xizmat rejimi (bayroq keshi) + CLI bekor qilgan kalitlar
+builder.Services.AddHostedService<MaintenanceWatcher>();
 
 // Baza: prod — PostgreSQL (default), testlar — SQLite (Oylik:Database=sqlite). Ulanish satri: ConnectionStrings:Oylik.
 var provider = ServerDb.ParseProvider(builder.Configuration["Oylik:Database"]);
@@ -123,6 +125,7 @@ using (var scope = app.Services.CreateScope())
     var info = app.Services.GetRequiredService<ServerInfo>();
     await info.LoadAsync(db);
     app.Logger.LogInformation("Baza: {Provider} · Server ID: {ServerId}", provider, info.ServerId);
+    await app.Services.GetRequiredService<MaintenanceMode>().RefreshAsync(CancellationToken.None); // bayroq va bekor qilingan kalitlar kursori
 }
 
 app.Logger.LogInformation("Ishonchli proksilar (X-Forwarded-For): {Proxies}",
@@ -139,6 +142,7 @@ else if (registrationKey.Length < ServerOptions.MinRegistrationKeyLength)
 app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseMiddleware<MaintenanceGate>(); // B4 (4b-B): autentifikatsiya, limit va tana o'qilishidan OLDIN — yozuvga 503 + Retry-After
 app.UseRateLimiter();
 app.UseMiddleware<RequestBodyLimit>(); // B4 (1f, 1f-2): tana limiti o'qishdan oldin (anonim 64 KB, sukut 2 MB, katta yo'llar — BodyLimits)
 app.UseSyncHubAuth();

@@ -25,6 +25,7 @@ public static class AdminCli
           list                                              o'rnatmalar: Id, nom, xodim/voqea/oy soni, kalitlar
           reset-password --installation <id>                admin paroli (yo'q bo'lsa yaratiladi), admin sessiyalari yopiladi
           join-code --installation <id> --kind desktop|agent  bir martalik ulanish kodi (10 daqiqa)
+          maintenance [on|off]                              texnik xizmat rejimi (argumentsiz — holat)
         """;
 
     public static async Task<int> RunAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output)
@@ -37,6 +38,7 @@ public static class AdminCli
                 "list" => await ListAsync(db, output),
                 "reset-password" => await ResetPasswordAsync(Options(args), db, clock, output),
                 "join-code" => await JoinCodeAsync(Options(args), db, clock, output),
+                "maintenance" => await MaintenanceAsync(args, db, clock, output),
                 _ => Fail(output, Help, Usage),
             };
         }
@@ -171,6 +173,32 @@ public static class AdminCli
         output.WriteLine($"Kompyuter ID: {installation.Id}");
         output.WriteLine($"Ulanish kodi ({(kind == ClientKind.Agent ? "agent" : "kompyuter")} uchun): {code}");
         output.WriteLine($"Amal qiladi: {expiresAt:yyyy-MM-dd HH:mm} UTC gacha, bir martalik.");
+        return Ok;
+    }
+
+    /// <summary>
+    /// B4 (4b-B): <c>admin maintenance [on|off]</c> — bayroq bazada, ishlab turgan server uni bir necha soniyada o'qiydi (qayta ishga
+    /// tushirish shart emas). Holat o'zgarsa — har o'rnatma auditiga.
+    /// </summary>
+    private static async Task<int> MaintenanceAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output)
+    {
+        var action = args.Length > 2 ? args[2] : null;
+        if (args.Length > 3 || action is not (null or "on" or "off"))
+            throw new UsageException("maintenance [on|off]");
+        if (action is not null)
+        {
+            var changed = await MaintenanceMode.SetAsync(db, action == "on", clock.GetUtcNow(), Machine);
+            if (!changed)
+                output.WriteLine($"O'zgarmadi — rejim allaqachon {(action == "on" ? "yoqiq" : "o'chiq")}.");
+        }
+        var since = await MaintenanceMode.ReadAsync(db);
+        output.WriteLine(since is { } at
+            ? $"Texnik xizmat rejimi: YOQIQ ({at:yyyy-MM-dd HH:mm} UTC dan). Telefon, agent va desktop yozuvlari — 503 (Retry-After {MaintenanceMode.RetryAfterSeconds} s)."
+            : "Texnik xizmat rejimi: o'chiq.");
+        if (since is not null)
+            output.WriteLine("O'tadi: o'qish (GET), " + string.Join(", ", MaintenanceMode.Allowed.Select(a => a.Name)) + ".");
+        if (action is not null)
+            output.WriteLine("Server o'zgarishni bir necha soniyada o'qiydi (qayta ishga tushirish shart emas).");
         return Ok;
     }
 }

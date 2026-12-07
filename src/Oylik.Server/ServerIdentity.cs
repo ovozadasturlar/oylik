@@ -12,6 +12,12 @@ public sealed class ServerIdentity
 
     public int Id { get; set; } = SingletonId;
     public Guid ServerId { get; set; }
+
+    /// <summary>
+    /// B4 (4b-B): texnik xizmat rejimi yoqilgan payt; null — o'chiq. Faqat server operatori (<c>admin maintenance on|off</c>) yozadi;
+    /// server uni <see cref="MaintenanceMode"/> orqali bir necha soniyada o'qiydi (konteyner qayta ishga tushmaydi).
+    /// </summary>
+    public DateTimeOffset? MaintenanceSince { get; set; }
 }
 
 /// <summary>Anonim /api/health uchun: server ID (bazadan, ishga tushishda o'qiladi) va LAN porti (`Server:LanPort`).</summary>

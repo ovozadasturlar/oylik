@@ -892,6 +892,9 @@ namespace Oylik.Server.Migrations
                     b.Property<int>("Id")
                         .HasColumnType("integer");
 
+                    b.Property<long?>("MaintenanceSince")
+                        .HasColumnType("bigint");
+
                     b.Property<Guid>("ServerId")
                         .HasColumnType("uuid");
 
