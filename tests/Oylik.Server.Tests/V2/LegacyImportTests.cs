@@ -172,6 +172,16 @@ public abstract class LegacyImportScenarios : IAsyncLifetime
         (await admin.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Should().BeEmpty();
         (await admin.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Should().BeEmpty();
 
+        // B4 (2e): chegaradan katta summa (qator stavkasi > MaxMoney) — 400, hech narsa yozilmaydi
+        tables = export.Tables.ToDictionary();
+        var lines = System.Text.Json.Nodes.JsonNode.Parse(tables["Lines"].GetRawText())!.AsArray();
+        lines[0]!["dailyRate"] = ApiV2.MaxMoney + 1;
+        tables["Lines"] = System.Text.Json.JsonSerializer.SerializeToElement(lines);
+        var huge = await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export with { Tables = tables }, Api.Json);
+        huge.StatusCode.Should().Be(HttpStatusCode.BadRequest, await huge.Content.ReadAsStringAsync());
+        (await huge.Content.ReadFromJsonAsync<ProblemDto>(Api.Json))!.Title.Should().Contain("Lines").And.Contain("chegaradan");
+        (await admin.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Should().BeEmpty();
+
         // To'g'risi keyin o'tadi
         (await admin.PostAsJsonAsync(ApiV2.Routes.ImportLegacy, export, Api.Json)).StatusCode.Should().Be(HttpStatusCode.OK);
     }

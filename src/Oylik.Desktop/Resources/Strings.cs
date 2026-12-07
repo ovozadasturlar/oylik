@@ -947,7 +947,9 @@ public static partial class Strings
             DomainError.PreviousPeriodOpen => F($"Avval oldingi oyni yoping — {MonthArg(0)}.", $"Сначала закройте предыдущий месяц — {MonthArg(0)}."),
             DomainError.NextPeriodClosed => F($"{MonthArg(0)} yopilgan — avval uni qayta oching.", $"{MonthArg(0)} закрыт — сначала откройте его заново."),
             DomainError.InvalidDaysWorked => InvalidDays + ".",
-            DomainError.InvalidAmount => L("Summa noto'g'ri — 0 dan katta bo'lishi kerak.", "Неверная сумма — должна быть больше 0."),
+            DomainError.InvalidAmount => F( // B4 (2e): server chegarasi ApiV2.MaxMoney
+                $"Summa noto'g'ri: 0 dan {Core.Domain.NumberText.Money(Contracts.V2.ApiV2.MaxMoney)} so'mgacha (avans — 0 dan katta).",
+                $"Неверная сумма: от 0 до {Core.Domain.NumberText.Money(Contracts.V2.ApiV2.MaxMoney)} сум (аванс — больше 0)."),
             DomainError.LineNotEmpty => LineNotEmpty,
             DomainError.CarryOverReadOnly => L(
                 "O'tgan oydan qarz yozuvini o'chirib bo'lmaydi — manba oyni qayta oching.",

@@ -119,7 +119,7 @@ public sealed class PayrollLine
     public bool IsSchedule => PayMode == PayMode.Schedule;
 
     /// <summary>R2 (Daily) yoki H9 (Schedule: BasePay + OvertimePay).</summary>
-    public long Total => IsSchedule ? BasePay + OvertimePay : PayrollMath.Total(DaysWorked, DailyRate);
+    public long Total => IsSchedule ? checked(BasePay + OvertimePay) : PayrollMath.Total(DaysWorked, DailyRate);
 
     /// <summary>H6: Schedule qatori uchun ko'rsatiladigan soatlik stavka.</summary>
     public decimal HourlyRate => PlannedMinutes > 0 ? (decimal)MonthlySalary / PlannedMinutes * 60 : 0;
@@ -128,7 +128,7 @@ public sealed class PayrollLine
     public long AdvanceTotal => Advances.Sum(a => a.Amount);
 
     /// <summary>R4: manfiy bo'lishi mumkin (qarz).</summary>
-    public long Remainder => Total - AdvanceTotal;
+    public long Remainder => checked(Total - AdvanceTotal);
 
     public bool HasCarryOverDebt => Advances.Any(a => a.Kind == AdvanceKind.CarryOverDebt);
 }

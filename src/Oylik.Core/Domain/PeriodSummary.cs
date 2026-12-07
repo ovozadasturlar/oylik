@@ -11,9 +11,9 @@ public sealed record PeriodSummary(int EmployeeCount, decimal DaysWorked, long T
         {
             count++;
             days += line.DaysWorked;
-            total += line.Total;
-            advances += line.AdvanceTotal;
+            total = checked(total + line.Total); // B4 (2e): oshib ketsa OverflowException (jim aylanmaydi)
+            advances = checked(advances + line.AdvanceTotal);
         }
-        return new(count, days, total, advances, total - advances);
+        return new(count, days, total, advances, checked(total - advances));
     }
 }

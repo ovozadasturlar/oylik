@@ -75,6 +75,10 @@ public static class PayrollEndpoints
         {
             return Problem(ex);
         }
+        catch (OverflowException)
+        {
+            return V2Limits.Overflow(); // B4 (2e): 500 emas; javob saqlashdan oldin hisoblangan (CheckSums)
+        }
         finally
         {
             lease?.Dispose();
@@ -134,6 +138,9 @@ public static class PayrollEndpoints
         period.Lines.OrderBy(l => ws.EmployeeOf(l).FullName, Domain.NameComparer.Instance);
 
     private static IResult PeriodNotFound() => V2Results.NotFound("Oy topilmadi.");
+
+    /// <summary>B4 (2e): oy hisobi (Jami, qoldiq, xulosa) saqlashdan OLDIN — oshib ketsa OverflowException, hech narsa yozilmaydi.</summary>
+    private static void CheckSums(Domain.PayrollPeriod period) => _ = Domain.PeriodSummary.Of(period.Lines);
 
     // ---------- Oylar ----------
 
@@ -244,6 +251,8 @@ public static class PayrollEndpoints
             if (req.Note is { Length: > MaxNoteLength })
                 return V2Results.Validation($"Izoh {MaxNoteLength} belgidan oshmasin.");
 
+            V2Limits.Money(req.MonthlySalary, "Oklad");
+            V2Limits.Money(req.DailyRate, "Kunlik stavka");
             var engine = ws.NewEngine();
             var employee = ws.EmployeeOf(line);
             if (req.DaysWorked is { } days)
@@ -266,6 +275,7 @@ public static class PayrollEndpoints
                     return V2Results.Validation("Tarmoq topilmadi.");
                 engine.SetEmployeeBranch(employee, branch, ws.Periods, b => ws.FindBranch(b)?.Name);
             }
+            CheckSums(period);
             await ws.SaveAsync(engine, caller, period.Id);
             sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
             return Results.Ok(new LineUpdateResponse(LineDto(ws, period, line), SummaryOf(ws, period)));
@@ -358,8 +368,12 @@ public static class PayrollEndpoints
                 return V2Results.NotFound("Qator topilmadi.");
             if (req.Note is { Length: > 200 })
                 return V2Results.Validation("Izoh 200 belgidan oshmasin.");
+            V2Limits.Money(req.Amount, "Avans");
+            if (new Domain.MonthKey(req.Date.Year, req.Date.Month) != period.Key)
+                return V2Results.Validation($"Avans sanasi {period.Key.DisplayName} ichida bo'lsin."); // B4 (2e)
             var engine = ws.NewEngine();
             var advance = engine.AddAdvance(period, line, req.Date, req.Amount, req.Note);
+            CheckSums(period);
             await ws.SaveAsync(engine, caller, period.Id);
             sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
             return Results.Ok(ToDto(advance, line.EmployeeId));
@@ -450,7 +464,7 @@ public static class PayrollEndpoints
             {
                 var row = req.Rows[i];
                 var name = row.FullName?.Trim() ?? "";
-                if (name.Length == 0 || row.MonthlySalary < 0 || row.DailyRate < 0 || row.Advance < 0
+                if (name.Length == 0 || !V2Limits.IsMoney(row.MonthlySalary) || !V2Limits.IsMoney(row.DailyRate) || !V2Limits.IsMoney(row.Advance)
                     || !Domain.PayrollMath.IsValidDaysWorked(row.DaysWorked))
                 {
                     skipped++;
@@ -530,6 +544,8 @@ public static class PayrollEndpoints
                 written++;
             }
 
+            if (period is not null)
+                CheckSums(period);
             await ws.SaveAsync(engine, caller, period?.Id);
             if (period is not null)
                 sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);

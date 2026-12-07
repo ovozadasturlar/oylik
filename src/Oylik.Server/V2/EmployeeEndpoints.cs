@@ -65,6 +65,10 @@ public static class EmployeeEndpoints
         {
             return PayrollEndpoints.Problem(ex);
         }
+        catch (OverflowException)
+        {
+            return V2Limits.Overflow(); // B4 (2e)
+        }
     }
 
     /// <summary>Saqlash + turtkilar: xodim/jadval o'zgarsa ochiq oylar (H10) ham yangilanadi.</summary>
@@ -151,6 +155,8 @@ public static class EmployeeEndpoints
                 return V2Results.Validation("Izoh 100 belgidan oshmasin.");
             if (req.BranchId is { } b && b != Guid.Empty && ws.FindBranch(b) is null)
                 return V2Results.Validation("Tarmoq topilmadi.");
+            V2Limits.Money(req.MonthlySalary, "Oklad");
+            V2Limits.Money(req.DailyRate, "Kunlik stavka");
             var (tabel, error) = await TabelAsync(ws, caller, req.TabelNo);
             if (error is not null)
                 return V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.Validation, error);
@@ -178,6 +184,8 @@ public static class EmployeeEndpoints
                 return V2Results.Conflict(await DtoAsync(ws, employee));
             if (req.FullName is not null && !ValidName(req.FullName))
                 return V2Results.Validation("Ism noto'g'ri (1–100 belgi).");
+            V2Limits.Money(req.MonthlySalary, "Oklad");
+            V2Limits.Money(req.DailyRate, "Kunlik stavka");
             if (req.Note is { Length: > MaxNameLength })
                 return V2Results.Validation("Izoh 100 belgidan oshmasin.");
             if (req.BranchId is { } b && b != Guid.Empty && ws.FindBranch(b) is null)
@@ -579,7 +587,8 @@ public static class EmployeeEndpoints
             if (req.DaysInMonth is < 1 or > 31 || req.HoursPerDay is < 1 or > 24)
                 return V2Results.Validation("Kunlar 1–31, soatlar 1–24.");
             if (req.Policy is { } p && (p.GraceMinutes is < 0 or > Domain.ScheduleCalculator.MaxGraceMinutes || !Enum.IsDefined(p.OvertimeMode)
-                                        || p.OvertimeCoefficient is < 0 || p.OvertimeHourlyRate is < 0))
+                                        || p.OvertimeCoefficient is { } k && !V2Limits.IsCoefficient(k)
+                                        || p.OvertimeHourlyRate is { } h && !V2Limits.IsMoney(h)))
                 return V2Results.Validation("Siyosat noto'g'ri.");
             if (req.Policy is { } h12 && (h12.GreenPercent ?? row.GreenPercent) is var green && (h12.YellowPercent ?? row.YellowPercent) is var yellow
                 && (green is < 1 or > 100 || yellow < 0 || yellow >= green))

@@ -235,6 +235,21 @@ public sealed class V2PayrollTests : IAsyncLifetime
         (await ServerLineAsync("Олим ака")).DaysWorked.Should().Be(10);
     }
 
+    /// <summary>B4 (2e): server chegarasidan katta stavka — 400, qiymat qaytadi, sabab UI tilida (chegara bilan).</summary>
+    [AvaloniaFact]
+    public async Task Rate_above_the_server_limit_is_reverted_with_the_limit_shown()
+    {
+        var vm = await PageAsync();
+        var row = Row(vm, "Олим ака");
+        row.DailyText = (ApiV2.MaxMoney + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await vm.WhenSavedAsync();
+
+        vm.Error.Should().Contain(Strings.Domain(new Core.Domain.DomainException(Core.Domain.DomainError.InvalidAmount, "")))
+            .And.Contain(Core.Domain.NumberText.Money(ApiV2.MaxMoney));
+        Row(vm, "Олим ака").Line.DailyRate.Should().Be(230_769, "qiymat qaytdi");
+        (await ServerLineAsync("Олим ака")).DailyRate.Should().Be(230_769);
+    }
+
     [AvaloniaFact]
     public async Task Invalid_input_is_rejected_without_a_request()
     {

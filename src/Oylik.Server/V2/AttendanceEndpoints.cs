@@ -41,6 +41,10 @@ public static class AttendanceEndpoints
         {
             return PayrollEndpoints.Problem(ex);
         }
+        catch (OverflowException)
+        {
+            return V2Limits.Overflow(); // B4 (2e)
+        }
     }
 
     // ---------- Voqea DTO (manba nomi bilan) ----------

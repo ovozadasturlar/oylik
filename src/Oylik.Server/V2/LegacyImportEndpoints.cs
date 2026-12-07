@@ -189,6 +189,8 @@ public static class LegacyImportEndpoints
         var branches = Table<Domain.Branch>(dto, "Branches");
         var schedules = Table<Domain.WorkSchedule>(dto, "Schedules");
         var employees = Table<Domain.Employee>(dto, "Employees");
+        foreach (var e in employees)
+            RequireLimits("Employees", e.Id, e.MonthlySalary, e.DailyRate);
         var branchIds = branches.Select(b => b.Id).ToHashSet();
         var scheduleIds = schedules.Select(s => s.Id).ToHashSet();
 
@@ -243,6 +245,10 @@ public static class LegacyImportEndpoints
         var periods = Table<Domain.PayrollPeriod>(dto, "Periods");
         var lines = Table<Domain.PayrollLine>(dto, "Lines");
         var advances = Table<Domain.Advance>(dto, "Advances");
+        foreach (var l in lines)
+            RequireLimits("Lines", l.Id, l.MonthlySalary, l.DailyRate, l.BasePay, l.OvertimePay, days: l.DaysWorked);
+        foreach (var a in advances)
+            RequireLimits("Advances", a.Id, a.Amount);
         var periodIds = periods.Select(p => p.Id).ToHashSet();
         var lineIds = lines.Select(l => l.Id).ToHashSet();
         foreach (var p in periods)
@@ -368,5 +374,12 @@ public static class LegacyImportEndpoints
         }).ToList();
         var counts = dto.Tables.Keys.Select(name => new TableCountDto(name, Rows(dto, name))).ToList();
         return (new ImportLegacyResponse(counts, sums, warnings), staffIds.ToList());
+    }
+
+    /// <summary>B4 (2e): API bilan bir xil chegaralar (pul 0..MaxMoney, kun 0..MaxDaysWorked) — hech narsa yozilmasdan rad etiladi.</summary>
+    private static void RequireLimits(string table, Guid id, long a, long b = 0, long c = 0, long d = 0, decimal days = 0)
+    {
+        if (!V2Limits.IsMoney(a) || !V2Limits.IsMoney(b) || !V2Limits.IsMoney(c) || !V2Limits.IsMoney(d) || days is < 0 or > ApiV2.MaxDaysWorked)
+            throw new BadData($"{table}: qiymat chegaradan tashqari ({id}).");
     }
 }

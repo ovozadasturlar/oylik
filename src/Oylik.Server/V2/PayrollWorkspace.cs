@@ -285,7 +285,7 @@ public sealed class PayrollWorkspace
                 ws.RecalculateOpenSchedules();
                 await ws.Db.SaveChangesAsync();
             }
-            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or OverflowException) // voqea baribir qabul qilingan
             {
                 services.GetRequiredService<ILoggerFactory>().CreateLogger("Oylik.Payroll")
                     .LogError(ex, "Voqeadan keyin jadvalli qatorlarni qayta hisoblash bajarilmadi: o'rnatma {InstallationId}", installationId);
