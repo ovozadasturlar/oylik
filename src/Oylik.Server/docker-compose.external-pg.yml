@@ -1,7 +1,9 @@
 # Ixtiyoriy override: o'z `db` servisi o'rniga MAVJUD tashqi PostgreSQL (alohida `oylik` bazasi + user — docs/server-postgres.md).
 #   docker compose -f src/Oylik.Server/docker-compose.yml -f src/Oylik.Server/docker-compose.external-pg.yml up -d --build
-# (`db` servisi bu rejimda o'chiq — profil orqali; OYLIK_DB_PASSWORD kerak emas.)
-# .env:  OYLIK_DB_CONNECTION=Host=...;Port=5432;Database=oylik;Username=oylik;Password=...
+# (`db` servisi bu rejimda o'chiq — profil orqali.)
+# .env:  OYLIK_DB_CONNECTION=Host=...;Port=5432;Database=oylik;Username=oylik   — parolsiz;
+#        OYLIK_DB_PASSWORD=<tashqi PG'dagi oylik roli paroli>                    — asosiy compose uni PGPASSWORD qilib beradi (3h:
+#        parolda «;» bo'lsa satr buzilmasin). Eski satrdagi Password=... ham ishlaydi (satr PGPASSWORD'dan ustun).
 #   - PG host'da port ochgan bo'lsa: Host=host.docker.internal
 #   - PG boshqa compose'ning docker network'ida bo'lsa: Host=<pg konteyner/servis nomi> va pastdagi networks bloklarini oching
 #     (network nomi: docker inspect <pg-konteyner> --format "{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}")

@@ -7,3 +7,4 @@ docs
 src/Oylik.Desktop
 src/Oylik.Mobile
 **/.env
+src/Oylik.Server/data

@@ -1,0 +1,136 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Oylik.Server.Tests;
+
+/// <summary>
+/// 3h: server tasviri va compose ustidan arxitektura testi — tasvirlar aniq tegda (PG major 16), root'siz, curl'siz healthcheck,
+/// ulanish satrida parol yo'q (PGPASSWORD). Haqiqiy tekshiruv (build + up + health) — docs/server-postgres.md §1.
+/// </summary>
+public sealed partial class DockerfileTests
+{
+    private static string SourceFile([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
+
+    private static string ServerDir()
+    {
+        var dir = new DirectoryInfo(Path.GetDirectoryName(SourceFile())!);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Oylik.sln")))
+            dir = dir.Parent;
+        dir.Should().NotBeNull();
+        return Path.Combine(dir!.FullName, "src", "Oylik.Server");
+    }
+
+    private static string Read(string file) => File.ReadAllText(Path.Combine(ServerDir(), file)).Replace("\r\n", "\n");
+
+    /// <summary>Dockerfile ko'rsatmalari: izoh qatorlari tashlanadi, «\» bilan davom etgan qatorlar qo'shiladi.</summary>
+    private static List<string> Instructions()
+    {
+        var result = new List<string>();
+        var current = "";
+        foreach (var raw in Read("Dockerfile").Split('\n'))
+        {
+            var line = raw.TrimEnd();
+            if (line.TrimStart().StartsWith('#') || (line.Length == 0 && current.Length == 0))
+                continue;
+            if (line.EndsWith('\\'))
+            {
+                current += line[..^1] + " ";
+                continue;
+            }
+            current += line;
+            if (current.Trim().Length > 0)
+                result.Add(current.Trim());
+            current = "";
+        }
+        return result;
+    }
+
+    /// <summary>Oxirgi bosqich (yakuniy tasvir) ko'rsatmalari — oxirgi FROM dan keyin.</summary>
+    private static List<string> FinalStage()
+    {
+        var all = Instructions();
+        return all.Skip(all.FindLastIndex(i => i.StartsWith("FROM ", StringComparison.Ordinal))).ToList();
+    }
+
+    [GeneratedRegex(@"^mcr\.microsoft\.com/dotnet/(sdk|aspnet):\d+\.\d+\.\d+-[a-z]+(@sha256:[0-9a-f]{64})?$")]
+    private static partial Regex PinnedDotnetImage();
+
+    [GeneratedRegex(@"^\s*image:\s*postgres:(?<tag>\S+)\s*$", RegexOptions.Multiline)]
+    private static partial Regex PostgresImage();
+
+    [GeneratedRegex(@"^(?<major>\d+)\.\d+-alpine(\d+\.\d+)?$")]
+    private static partial Regex PinnedPostgresTag();
+
+    [GeneratedRegex(@"^\s*ConnectionStrings__Oylik:.*$", RegexOptions.Multiline)]
+    private static partial Regex ConnectionStringLine();
+
+    [Fact]
+    public void Dotnet_base_images_are_pinned_to_an_exact_patch_and_distro()
+    {
+        var images = Instructions().Where(i => i.StartsWith("FROM ", StringComparison.Ordinal)).Select(i => i.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1]).ToList();
+        images.Should().HaveCount(2, "build (sdk) + yakuniy (aspnet)");
+        images.Should().OnlyContain(i => PinnedDotnetImage().IsMatch(i), "suzuvchi teg (10.0) yo'q — masalan sdk:10.0.404-noble, aspnet:10.0.15-noble");
+        images[^1].Should().StartWith("mcr.microsoft.com/dotnet/aspnet:");
+    }
+
+    [Fact]
+    public void Postgres_is_pinned_to_a_minor_version_and_stays_on_major_16()
+    {
+        var tag = PostgresImage().Match(Read("docker-compose.yml")).Groups["tag"].Value;
+        var pinned = PinnedPostgresTag().Match(tag);
+        pinned.Success.Should().BeTrue($"postgres:{tag} — aniq minor bo'lsin (masalan 16.16-alpine)");
+        pinned.Groups["major"].Value.Should().Be("16",
+            "mavjud oylik-pgdata jildi boshqa major bilan ochilmaydi — 17 ga o'tish faqat dump → restore (docs/server-postgres.md §7)");
+    }
+
+    [Fact]
+    public void Server_image_runs_as_a_non_root_user_on_a_high_port()
+    {
+        var final = FinalStage();
+        var user = final.LastOrDefault(i => i.StartsWith("USER ", StringComparison.Ordinal));
+        user.Should().NotBeNull("yakuniy bosqichda USER bo'lsin");
+        var who = user!["USER ".Length..].Trim();
+        who.Should().BeOneOf(["$APP_UID", "${APP_UID}"], "aspnet tasviridagi app foydalanuvchisi (1654)");
+        final.Skip(final.IndexOf(user) + 1).Should().NotContain(i => i.StartsWith("RUN ", StringComparison.Ordinal), "USER dan keyin root talab qiladigan qadam yo'q");
+
+        var ports = final.Single(i => i.StartsWith("ENV ASPNETCORE_HTTP_PORTS=", StringComparison.Ordinal))["ENV ASPNETCORE_HTTP_PORTS=".Length..]
+            .Split([';', ','], StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+        ports.Should().NotBeEmpty().And.OnlyContain(p => p > 1024, "root'siz faqat 1024 dan katta port ochiladi");
+        final.Should().Contain($"EXPOSE {ports[0]}");
+        Read("docker-compose.yml").Should().Contain($":{ports[0]}\"", "compose konteyner porti tasvirdagi bilan bir xil");
+    }
+
+    [Fact]
+    public void Server_image_has_a_curl_free_health_check_on_api_health()
+    {
+        var final = FinalStage();
+        final.Should().NotContain(i => i.Contains("curl", StringComparison.Ordinal) || i.Contains("wget", StringComparison.Ordinal),
+            "aspnet tasvirida curl/wget yo'q va o'rnatilmaydi");
+        var health = final.Single(i => i.StartsWith("HEALTHCHECK ", StringComparison.Ordinal));
+        var cmdAt = health.IndexOf(" CMD ", StringComparison.Ordinal);
+        cmdAt.Should().BePositive();
+        // exec shakli: JSON massiv. JSON xato bo'lsa Docker jimgina shell shakliga o'tadi (/bin/sh — dash, /dev/tcp yo'q).
+        var cmd = JsonSerializer.Deserialize<string[]>(health[(cmdAt + " CMD ".Length)..].Trim());
+        cmd.Should().NotBeNull();
+        cmd![0].Should().Be("bash");
+        var script = cmd[^1];
+        script.Should().Contain("/dev/tcp/127.0.0.1/").And.Contain("ASPNETCORE_HTTP_PORTS").And.Contain("GET /api/health ")
+            .And.Contain("' 200 '").And.Contain("\"status\":\"ok\"");
+        health.Should().Contain("--start-period=").And.Contain("--timeout=");
+    }
+
+    [Fact]
+    public void Database_password_is_passed_as_pgpassword_not_in_the_connection_string()
+    {
+        var compose = Read("docker-compose.yml");
+        var connection = ConnectionStringLine().Match(compose).Value;
+        connection.Should().NotBeEmpty();
+        connection.Should().NotContainEquivalentOf("password", "parolda «;» bo'lsa satr buziladi — parol PGPASSWORD'da");
+        compose.Should().Contain("PGPASSWORD: ${OYLIK_DB_PASSWORD:-}");
+        compose.Should().Contain("POSTGRES_PASSWORD: ${OYLIK_DB_PASSWORD:-}", "db ham o'sha parol bilan yaratiladi");
+
+        ConnectionStringLine().Match(Read("docker-compose.external-pg.yml")).Value.Should().NotContainEquivalentOf("password=");
+        Read(".env.example").Split('\n').Where(l => l.Contains("OYLIK_DB_CONNECTION=", StringComparison.Ordinal))
+            .Should().NotBeEmpty().And.OnlyContain(l => !l.Contains("Password", StringComparison.OrdinalIgnoreCase), "namuna satri parolsiz");
+    }
+}

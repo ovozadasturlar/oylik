@@ -13,10 +13,11 @@ Migratsiyalar (`src/Oylik.Server/Migrations`) PostgreSQL uchun yozilgan. Ular **
 
 Toza kompyuterda server bitta buyruq bilan ishga tushadi. `docker-compose.yml` o'zi ikki servisni ko'taradi:
 
-- `db` — `postgres:16-alpine`. Ma'lumot `oylik-pgdata` volume'ida saqlanadi.
+- `db` — `postgres:16.16-alpine` (minor qotirilgan; major 16 o'zgarmaydi — 17 ga o'tish §7). Ma'lumot `oylik-pgdata` volume'ida saqlanadi.
   - `db` host portiga **chiqmaydi**: kompyuterdagi boshqa PostgreSQL bilan (masalan 5432-portda) to'qnashmaydi.
   - Server unga faqat compose ichki tarmog'idan, `db:5432` orqali ulanadi.
-- `oylik-server` — `db` sog'lom bo'lishini kutib ishga tushadi (healthcheck) va host'ning 5000-portida ochiladi.
+- `oylik-server` — `db` sog'lom bo'lishini kutib ishga tushadi (healthcheck) va host'ning 5000-portida ochiladi. Root'siz ishlaydi,
+  o'z sog'liq tekshiruvi bor (pastda «Tasvir: root'siz, sog'liq, parol»).
 
 1. `src/Oylik.Server/.env.example` faylidan `src/Oylik.Server/.env` nusxasini oling va qiymatlarni to'ldiring. `.env` fayli `.gitignore` da, repoga tushmaydi.
 
@@ -39,7 +40,26 @@ Toza kompyuterda server bitta buyruq bilan ishga tushadi. `docker-compose.yml` o
 
    Migratsiya server ishga tushganda avtomatik qo'llanadi.
 
-**Mavjud o'rnatmani yangilash (compose'ni almashtirmang):** `db` tasvir versiyasi (`postgres:16-alpine`) ma'lumot jildiga bog'langan — jildi boshqa major versiya (masalan 17) bilan yaratilgan o'rnatmada repodagi compose'ni ildizga qo'yish `db`ni qayta yaratib ishga tushirmaydi. Yangilashda o'z compose faylingizga faqat `image: oylik-server:${OYLIK_VERSION:?}` (yoki aniq teg) va `Server__LanPort: ${OYLIK_PORT:-5000}` qatorlarini qo'shing, keyin `docker compose up -d --no-deps oylik-server` (`--no-deps` — `db` qayta yaratilmasin). Tasvir `docker load` bilan kelgan bo'lsa teg compose'dagi bilan bir xil bo'lsin.
+**Tasvir: root'siz, sog'liq, parol (3h).**
+
+- **Teglar qotirilgan:** `mcr.microsoft.com/dotnet/sdk:10.0.404-noble`, `aspnet:10.0.15-noble` (Dockerfile), `postgres:16.16-alpine`
+  (compose). Suzuvchi teg (`10.0`, `16-alpine`) ishlatilmaydi — bir xil build har safar bir xil tasvir. Yangilash: .NET patch —
+  Dockerfile'da `aspnet` tegi va o'sha oydagi `sdk` tegi, so'ng build va sinov; PG minor (16.x) — compose'dagi tegni almashtirib
+  `docker compose pull db` va `docker compose up -d db` (jild o'sha, dump kerak emas). `DockerfileTests` teglar aniqligini va PG
+  major 16 ekanini tekshiradi.
+- **Root'siz:** server `app` foydalanuvchisi (UID 1654, aspnet tasviridan) bilan ishlaydi, port 5000 (1024 dan katta). Server diskka
+  yozmaydi — ma'lumot faqat PostgreSQL'da, server konteyneriga volume ulanmaydi, `/app` faqat o'qiladi. Shuning uchun eski (root)
+  o'rnatmadan yangilashda `chown` kerak emas. Sinovda eski root tasvir + PG 16.14 jildi → yangi tasvir + 16.16: Server ID o'sha,
+  `admin list` (`docker exec`, endi `app` nomidan) ishlaydi, logda ruxsat xatosi yo'q. O'z compose'ingizda eski SQLite `oylik-data`
+  jildi hali ulangan bo'lsa — u ishlatilmaydi, egaligi muhim emas. Diagnostika uchun root kerak bo'lsa: `docker exec -u 0 …`.
+- **Sog'liq tekshiruvi** tasvirning o'zida (curl'siz — bash `/dev/tcp`): har 30 s `GET /api/health`, javob 200 va `"status":"ok"`
+  bo'lsa sog'lom; birinchi 60 s (migratsiya) hisobga olinmaydi. `docker ps` da `(healthy)`, yoki
+  `docker inspect --format "{{.State.Health.Status}}" oylik-server`.
+- **Parol ulanish satrida emas:** server konteyneriga `PGPASSWORD` env sifatida beriladi (`OYLIK_DB_PASSWORD` dan), satr parolsiz —
+  parolda `;` va `=` bo'lishi mumkin. `.env` da `$` bo'lsa qiymat bitta tirnoqqa olinadi: `OYLIK_DB_PASSWORD='...'`. Satrida
+  `Password=...` bo'lgan eski compose ham ishlayveradi (satr `PGPASSWORD` dan ustun).
+
+**Mavjud o'rnatmani yangilash (compose'ni almashtirmang):** `db` tasvirining major versiyasi (`postgres:16.x-alpine`) ma'lumot jildiga bog'langan — jildi boshqa major versiya (masalan 17) bilan yaratilgan o'rnatmada repodagi compose'ni ildizga qo'yish `db`ni qayta yaratib ishga tushirmaydi. Yangilashda o'z compose faylingizga faqat `image: oylik-server:${OYLIK_VERSION:?}` (yoki aniq teg) va `Server__LanPort: ${OYLIK_PORT:-5000}` qatorlarini qo'shing, keyin `docker compose up -d --no-deps oylik-server` (`--no-deps` — `db` qayta yaratilmasin). Tasvir `docker load` bilan kelgan bo'lsa teg compose'dagi bilan bir xil bo'lsin.
 
 **Zaxira nusxa:**
 
@@ -73,8 +93,12 @@ PostgreSQL docker konteynerda bo'lsa, `psql` ni shu konteyner ichida ishga tushi
 
 ```
 OYLIK_REGISTRATION_KEY=<maxfiy kalit>
-OYLIK_DB_CONNECTION=Host=host.docker.internal;Port=5432;Database=oylik;Username=oylik;Password=<parol>
+OYLIK_DB_CONNECTION=Host=host.docker.internal;Port=5432;Database=oylik;Username=oylik
+OYLIK_DB_PASSWORD=<oylik roli paroli>
 ```
+
+Parol ulanish satriga yozilmaydi — asosiy compose uni server konteyneriga `PGPASSWORD` qilib beradi (parolda `;` bo'lsa satr
+buzilmasin). Eski `.env` dagi `...;Password=<parol>` ham ishlaydi.
 
 `Host` qiymati PostgreSQL qayerda turganiga bog'liq:
 
@@ -98,6 +122,8 @@ docker compose -f src/Oylik.Server/docker-compose.yml -f src/Oylik.Server/docker
 ```powershell
 docker logs oylik-server --tail 20     # "Baza: Postgres · Server ID: …" — migratsiya o'tdi
 curl http://127.0.0.1:5000/api/health  # {"status":"ok",...,"serverId":"…","lanPort":5000}
+docker inspect --format "{{.State.Health.Status}}" oylik-server   # healthy (birinchi 60 s — starting)
+docker exec oylik-server id            # uid=1654(app) — root emas
 ```
 
 **Server ID** (TZ 6.1): server birinchi ishga tushganda bitta GUID yaratadi va uni bazada (`ServerIdentities` jadvali)
@@ -204,3 +230,62 @@ SELECT "Seq", "OccurredAt", "OccurredOffsetMinutes" FROM "Events" ORDER BY "Occu
 
 Sinov: `PostgresMigrationTests` — 16.11 dumpi tuzilmasida (Initial) ikki formatdagi eski qatorlar → oxirgi migratsiya:
 qatorlar saqlanadi, offset qaytadi, saralash haqiqiy vaqt bo'yicha, orqaga (`Down`) — avvalgi matn.
+
+## 7. PostgreSQL 16 → 17 (dump → restore)
+
+Compose'dagi `db` major 16 da qotirilgan: mavjud `oylik-pgdata` jildini 17 ocha olmaydi (tegni almashtirish yetmaydi — `db` ishga
+tushmaydi). 17 ga o'tish — faqat dump → yangi jild → restore. Eski jild o'chirilmaydi — muammo bo'lsa compose'ni qaytarib, avvalgi
+holatga qaytiladi. Server to'xtagan paytda agentlar tanishlarni outbox'da saqlaydi, server qaytgach yuboradi.
+
+Quyidagi buyruqlar sinab ko'rilgan (16.16 → 17.12: Server ID va qatorlar soni saqlandi). Ular repo ildizidan, PowerShell'da
+ishlaydi; o'z compose faylingiz bo'lsa, `-f` yo'lini almashtiring:
+
+```powershell
+function dc { docker compose -f src/Oylik.Server/docker-compose.yml @args }
+```
+
+0. **Holat o'lchovi** — keyin solishtirish uchun. `dc exec db psql -U oylik -d oylik` ichida:
+
+   ```sql
+   SELECT (SELECT count(*) FROM "Installations") AS installations, (SELECT count(*) FROM "Employees") AS employees,
+          (SELECT count(*) FROM "Events") AS events, (SELECT "ServerId" FROM "ServerIdentities") AS server_id;
+   ```
+
+1. **Server to'xtaydi, dump olinadi.** Dump konteyner ichida faylga yoziladi, so'ng tashqariga ko'chiriladi. Shell orqali `>` bilan
+   olinmaydi: Windows PowerShell 5.1 ikkilik faylni buzadi.
+
+   ```powershell
+   dc stop oylik-server
+   dc exec db pg_dump -U oylik -Fc -f /tmp/oylik-16.dump oylik
+   dc cp db:/tmp/oylik-16.dump .\oylik-16.dump
+   ```
+
+   `oylik-16.dump` ni boshqa joyga ham nusxalang.
+
+2. **Compose'da `db`:**
+   - `image: postgres:17.<minor>-alpine` (masalan `17.12-alpine`).
+   - Jild nomi yangi: `- oylik-pgdata17:/var/lib/postgresql/data`, pastdagi `volumes:` ga ham `oylik-pgdata17:`.
+   - `oylik-pgdata` ni o'chirmang.
+   - `DockerfileTests` (major 16) ham shu o'zgarish bilan birga yangilanadi.
+
+3. **Faqat `db` ishga tushadi.** Yangi bo'sh 17 klasteri `oylik` roli va bazasi bilan, `.env` paroli bilan yaratiladi. So'ng
+   restore:
+
+   ```powershell
+   dc up -d db
+   dc cp .\oylik-16.dump db:/tmp/oylik-16.dump
+   dc exec db pg_restore -U oylik -d oylik --no-owner --role=oylik --exit-on-error --single-transaction /tmp/oylik-16.dump
+   ```
+
+   **Server shu qadamdan oldin ishga tushirilmasin.** Bo'sh bazada u migratsiyani qo'llab, **yangi Server ID** yaratadi: klientlar
+   uni «boshqa server» deb biladi, restore esa mavjud jadvallarga to'qnashadi. Shunday bo'lib qolsa:
+   - `dc stop oylik-server`, `dc rm -sf db`, `docker volume rm <loyiha>_oylik-pgdata17`;
+   - 3-qadamni qaytadan bajaring.
+
+4. **Tekshirish va server.**
+   - 0-qadamdagi so'rovni qaytaring: sonlar va `server_id` bir xil bo'lsin.
+   - So'ng `dc up -d oylik-server`.
+   - `/api/health` da `serverId` avvalgisi bilan bir xil, `docker inspect … Health.Status` = `healthy`.
+
+5. **Qaytish (kerak bo'lsa).** Compose'ni 16 tegi va `oylik-pgdata` ga qaytarib, `dc up -d`. 17 da yozilgan yangi ma'lumot eski
+   jildda yo'q. Hammasi tekshirilgach (bir necha kun), eski jild o'chiriladi: `docker volume rm <loyiha>_oylik-pgdata`.

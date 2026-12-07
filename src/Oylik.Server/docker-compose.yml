@@ -6,7 +6,9 @@
 # HTTPS uchun oldiga Caddy yoki Cloudflare Tunnel qo'yiladi (TZ 6).
 services:
   db:
-    image: postgres:16-alpine
+    # Minor versiya qotirilgan (3h). MAJOR (16) O'ZGARTIRILMAYDI: mavjud oylik-pgdata jildi boshqa major bilan ochilmaydi —
+    # 17 ga o'tish faqat dump → restore bilan (docs/server-postgres.md §7). 16.x ichida yangilash — tegni almashtirish kifoya.
+    image: postgres:16.16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: oylik
@@ -42,7 +44,10 @@ services:
       Oylik__TrustedProxies: ${OYLIK_TRUSTED_PROXIES:-}
       # 6.1: klient LAN qidiruvi shu portda (/api/health → lanPort) — ports bilan bir xil o'zgaruvchi
       Server__LanPort: ${OYLIK_PORT:-5000}
-      ConnectionStrings__Oylik: Host=db;Port=5432;Database=oylik;Username=oylik;Password=${OYLIK_DB_PASSWORD:-}
+      # Parol ulanish satrida EMAS (3h): parolda «;» yoki «=» bo'lsa satr buzilardi. Npgsql parolni PGPASSWORD env'dan o'zi oladi
+      # (satrda Password= bo'lsa — o'sha ustun). external-pg override ham shu PGPASSWORD'dan foydalanadi.
+      ConnectionStrings__Oylik: Host=db;Port=5432;Database=oylik;Username=oylik
+      PGPASSWORD: ${OYLIK_DB_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
