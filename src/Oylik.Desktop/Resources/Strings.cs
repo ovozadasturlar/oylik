@@ -134,7 +134,11 @@ public static partial class Strings
     public static string ConfirmRemoveLine(string name, string month) => F(
         $"{name} {month} jadvalidan olib tashlansinmi?",
         $"Убрать {name} из ведомости за {month}?");
-    public static string LineNotEmpty => L("Qatorda kun yoki avans bor — oydan olib tashlab bo'lmaydi.", "В строке есть дни или авансы — убрать из месяца нельзя.");
+    public static string LineNotEmpty => L("Qatorda kun, ishlangan soat, summa yoki avans bor — oydan olib tashlab bo'lmaydi.",
+        "В строке есть дни, отработанные часы, сумма или авансы — убрать из месяца нельзя.");
+    /// <summary>B4 (2c): ochiq oyda qatori yo'q faol xodimni qo'shish (ro'yxat menyuda).</summary>
+    public static string AddToMonth => L("Xodim qo'shish", "Добавить сотрудника");
+    public static string AddToMonthTip => L("Faol, lekin bu oyda yo'q xodimlar", "Активные сотрудники, которых нет в этом месяце");
     public static string ConfirmNewPeriod(string month) => F(
         $"{month} ochilsinmi? Barcha faol xodimlar qo'shiladi.",
         $"Открыть {month}? Будут добавлены все активные сотрудники.");

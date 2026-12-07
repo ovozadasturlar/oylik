@@ -67,6 +67,11 @@ public sealed partial class PayrollPageViewModel : ObservableObject
     public bool ShortInputEnabled { get; private set; } = true;
 
     public ObservableCollection<PayrollLineRow> Rows { get; } = [];
+
+    /// <summary>B4 (2c): ochiq oyda qatori yo'q faol xodimlar — «Xodim qo'shish» menyusi.</summary>
+    public ObservableCollection<MissingEmployeeOption> MissingEmployees { get; } = [];
+
+    public bool HasMissingEmployees => CanEditOpen && MissingEmployees.Count > 0;
     public ObservableCollection<BranchOption> BranchOptions { get; } = [];
 
     [ObservableProperty]
@@ -129,10 +134,14 @@ public sealed partial class PayrollPageViewModel : ObservableObject
             var periods = await _api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods);
             var id = periodId ?? (Period is { } current && periods.Any(p => p.Id == current.Id) ? current.Id : Pick(periods));
             var page = id is { } pid ? await _api.GetAsync<PayrollPageDto>(ApiV2.Routes.Period(pid)) : null;
+            var active = CanEdit && page?.Period.Status == PeriodStatus.Open
+                ? await _api.GetAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees)
+                : [];
             if (version != _loadVersion)
                 return; // keyinroq boshlangan yuklash yutdi
             _periods = periods;
             Apply(page);
+            RebuildMissing(page, active);
             Error = null;
         }
         catch (ServerUnavailableException)
@@ -442,6 +451,25 @@ public sealed partial class PayrollPageViewModel : ObservableObject
 
     // ---------- Qator amallari ----------
 
+    private void RebuildMissing(PayrollPageDto? page, IReadOnlyList<EmployeeV2Dto> active)
+    {
+        var inMonth = page?.Lines.Select(l => l.EmployeeId).ToHashSet() ?? [];
+        MissingEmployees.Clear();
+        foreach (var e in active.Where(e => e.IsActive && !inMonth.Contains(e.Id)).OrderBy(e => e.FullName, Core.Domain.NameComparer.Instance))
+            MissingEmployees.Add(new MissingEmployeeOption(e.Id, e.FullName, AddLineCommand));
+        OnPropertyChanged(nameof(HasMissingEmployees));
+    }
+
+    /// <summary>B4 (2c): faol xodim ochiq oyga (serverda POST …/lines/{employeeId}).</summary>
+    [RelayCommand]
+    public async Task AddLineAsync(Guid employeeId)
+    {
+        if (!CanEditOpen || Period is not { } period)
+            return;
+        if (await RunAsync(() => _api.PostAsync<LineUpdateResponse>(ApiV2.Routes.Line(period.Id, employeeId), new { })))
+            await LoadAsync(period.Id);
+    }
+
     /// <summary>R10: kun 0 va avanssiz qator oydan olib tashlanadi (aks holda LINE_NOT_EMPTY).</summary>
     [RelayCommand]
     public async Task RemoveLineAsync(PayrollLineRow? row)
@@ -655,3 +683,6 @@ public static class V2Errors
 
     private static object[] Args(MonthKey? month) => month is { } m ? [m] : [];
 }
+
+/// <summary>«Xodim qo'shish» menyusi elementi (flyout vizual daraxtdan tashqarida — buyruq elementning o'zida).</summary>
+public sealed record MissingEmployeeOption(Guid Id, string Name, System.Windows.Input.ICommand Add);

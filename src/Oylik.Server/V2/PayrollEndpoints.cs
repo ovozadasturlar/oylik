@@ -31,6 +31,7 @@ public static class PayrollEndpoints
         app.MapPost(ApiV2.Routes.Periods + "/{id:guid}/reopen", Reopen).RequireUser(Closers);
         app.MapMethods(ApiV2.Routes.Periods + "/{id:guid}/lines/{employeeId:guid}", ["PATCH"], UpdateLine).RequireUser(Writers);
         app.MapDelete(ApiV2.Routes.Periods + "/{id:guid}/lines/{employeeId:guid}", RemoveLine).RequireUser(Writers);
+        app.MapPost(ApiV2.Routes.Periods + "/{id:guid}/lines/{employeeId:guid}", AddLine).RequireUser(Writers);
         app.MapPost(ApiV2.Routes.Periods + "/{id:guid}/copy-attendance", CopyAttendance).RequireUser(Writers);
         app.MapGet(ApiV2.Routes.Periods + "/{id:guid}/advances", ListAdvances).RequireUser(Readers);
         app.MapPost(ApiV2.Routes.Periods + "/{id:guid}/advances", AddAdvance).RequireUser(Writers);
@@ -278,12 +279,33 @@ public static class PayrollEndpoints
                 return PeriodNotFound();
             if (period.FindLine(employeeId) is not { } line)
                 return V2Results.NotFound("Qator topilmadi.");
+            ws.RecalculateOpenSchedules(); // B4 (2c): jadvalli qator — joriy Jami/daqiqa bo'yicha tekshiriladi (eskirgani emas)
             var engine = ws.NewEngine();
             engine.RemoveLine(period, line);
             ws.Db.Lines.Remove(line);
             await ws.SaveAsync(engine, caller, period.Id);
             sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
             return Results.NoContent();
+        });
+
+    /// <summary>
+    /// B4 (2c): faol xodimni ochiq oyga qo'shish (masalan bo'sh qatori olib tashlangan yoki qayta faollashtirilgan). Yopiq oy —
+    /// 409 PERIOD_CLOSED; allaqachon bor — 409 VALIDATION (LineExists); nofaol — 400.
+    /// </summary>
+    private static Task<IResult> AddLine(Guid id, Guid employeeId, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
+        RunAsync(http, ws, write: true, async caller =>
+        {
+            if (ws.FindPeriod(id) is not { } period)
+                return PeriodNotFound();
+            if (ws.Staff.FirstOrDefault(e => e.Id == employeeId) is not { } employee)
+                return V2Results.NotFound("Xodim topilmadi.");
+            if (!employee.IsActive)
+                return V2Results.Validation("Xodim nofaol — avval faollashtiring.");
+            var engine = ws.NewEngine();
+            var line = engine.AddLine(period, employee);
+            await ws.SaveAsync(engine, caller, period.Id);
+            sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
+            return Results.Ok(new LineUpdateResponse(LineDto(ws, period, line), SummaryOf(ws, period)));
         });
 
     /// <summary>A9: davomatdagi kelgan kunlar → Kun (kunbay qatorlar; jadvallilar o'zi hisoblanadi). Faqat farq qilganlari.</summary>

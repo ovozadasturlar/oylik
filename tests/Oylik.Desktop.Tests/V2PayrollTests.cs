@@ -306,6 +306,35 @@ public sealed class V2PayrollTests : IAsyncLifetime
         (await ServerLineAsync("Олим ака")).DaysWorked.Should().Be(10);
     }
 
+    /// <summary>B4 (2c): bo'sh qator olib tashlanadi va «Xodim qo'shish» ro'yxatiga tushadi; kunli qator — LINE_NOT_EMPTY; qaytarib qo'shish.</summary>
+    [AvaloniaFact]
+    public async Task Removed_line_can_be_added_back_from_the_missing_employees_menu()
+    {
+        var vm = await PageAsync();
+        vm.MissingEmployees.Should().BeEmpty();
+        vm.HasMissingEmployees.Should().BeFalse();
+
+        await vm.RemoveLineAsync(Row(vm, "Олим ака")); // 10 kun
+        vm.Error.Should().Be(Strings.LineNotEmpty);
+        vm.Rows.Should().HaveCount(3);
+
+        await vm.RemoveLineAsync(Row(vm, "Сардор")); // 0 kun
+        vm.Rows.Select(r => r.Name).Should().Equal("Олим ака", "Санжар");
+        vm.MissingEmployees.Select(m => m.Name).Should().Equal("Сардор");
+        vm.HasMissingEmployees.Should().BeTrue();
+
+        var rahbar = await PageAsync("rahbar", UserRole.Rahbar);
+        rahbar.HasMissingEmployees.Should().BeFalse("faqat ko'rish");
+
+        var missing = vm.MissingEmployees.Single();
+        missing.Add.Execute(missing.Id);
+        await vm.AddLineCommand.ExecutionTask!;
+        vm.Error.Should().BeNull();
+        vm.Rows.Select(r => r.Name).Should().Equal("Олим ака", "Санжар", "Сардор");
+        vm.MissingEmployees.Should().BeEmpty();
+        (await ServerPageAsync()).Lines.Should().HaveCount(3);
+    }
+
     [AvaloniaFact]
     public async Task Close_then_new_month_then_reopen_chain()
     {
@@ -482,6 +511,7 @@ public sealed class V2PayrollLayoutTests : IDisposable
         var vm = new PayrollPageViewModel(new FakeApi(LongestPage()), UserRole.Admin, () => null);
         await vm.LoadAsync();
         vm.HasAttendance.Should().BeTrue();
+        vm.HasMissingEmployees.Should().BeTrue();
         var page = new PayrollPage { DataContext = vm };
         // Qobiq: 232 px chap panel — ish maydoni oynadan torroq
         _window = new Window { Content = new Border { Margin = new Thickness(232, 0, 0, 0), Child = page }, Width = width, Height = height };
@@ -491,6 +521,11 @@ public sealed class V2PayrollLayoutTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         _window.UpdateLayout();
         var grid = page.GetVisualDescendants().OfType<DataGrid>().First();
+
+        // Yuqori panel tugmalari (ichki qatorda — o'ralmaydi) sahifa ichida, kesilmaydi
+        page.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AddToMonthButton").IsEffectivelyVisible.Should().BeTrue();
+        foreach (var button in page.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Content is string && b.FindAncestorOfType<DataGrid>() is null))
+            button.TranslatePoint(new Point(button.Bounds.Width, 0), page)!.Value.X.Should().BeLessThanOrEqualTo(page.Bounds.Width + 0.5, $"{lang}: tugma «{button.Content}»");
 
         grid.Columns.Single(c => Equals(c.Tag, "attendance")).IsVisible.Should().BeTrue();
         grid.Columns.Where(c => c.IsVisible).Sum(c => c.ActualWidth).Should().BeLessThanOrEqualTo(grid.Bounds.Width + 0.5, "gorizontal scroll yo'q");
@@ -542,6 +577,11 @@ public sealed class V2PayrollLayoutTests : IDisposable
             {
                 ApiV2.Routes.Settings => new SettingsDto("Demo", 26, 8, true, new SettingsPolicyDto(10, OvertimeMode.None), "v"),
                 ApiV2.Routes.Periods => new List<PeriodDto> { page.Period },
+                // B4 (2c): oyda yo'q faol xodim — «Xodim qo'shish» tugmasi ko'rinadi (eng keng yuqori panel)
+                ApiV2.Routes.Employees => new List<EmployeeV2Dto>
+                {
+                    new(Guid.NewGuid(), "Sinov Xodim", null, null, true, null, CalcMode.Daily, 0, 0, null, null, false, false, DateTimeOffset.UnixEpoch, "v"),
+                },
                 _ when path == ApiV2.Routes.Period(page.Period.Id) => page,
                 _ => throw new InvalidOperationException(path),
             };

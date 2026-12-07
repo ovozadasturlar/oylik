@@ -431,6 +431,28 @@ public class PayrollRulesTests
         period.Lines.Should().BeEmpty();
     }
 
+    /// <summary>B4 (2c): jadvalli qatorda kun 0 — lekin ishlangan daqiqa yoki hisoblangan summa bo'lsa ham olib tashlanmaydi.</summary>
+    [Fact]
+    public void R10_schedule_line_with_worked_minutes_or_pay_cannot_be_removed()
+    {
+        var (engine, _, period, line) = Setup();
+        line.PayMode = PayMode.Schedule;
+        line.WorkedMinutes = 480;
+        line.BasePay = 272_727;
+        PayrollEngine.CanRemoveLine(line).Should().BeFalse();
+        engine.Invoking(e => e.RemoveLine(period, line))
+            .Should().Throw<DomainException>().Which.Error.Should().Be(DomainError.LineNotEmpty);
+
+        line.BasePay = 0;
+        PayrollEngine.CanRemoveLine(line).Should().BeFalse("ishlangan daqiqa — davomat bor");
+        (line.WorkedMinutes, line.OvertimePay) = (0, 10_000);
+        PayrollEngine.CanRemoveLine(line).Should().BeFalse("ortiqcha ish summasi");
+        line.OvertimePay = 0;
+        PayrollEngine.CanRemoveLine(line).Should().BeTrue();
+        engine.RemoveLine(period, line);
+        period.Lines.Should().BeEmpty();
+    }
+
     [Fact]
     public void Carry_over_debt_cannot_be_removed_by_hand()
     {

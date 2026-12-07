@@ -317,18 +317,23 @@ public sealed partial class PayrollEngine(AppSettings settings, TimeProvider clo
         return line;
     }
 
-    /// <summary>R10: faqat DaysWorked = 0 va avans yo'q bo'lsa.</summary>
+    /// <summary>R10: faqat qator bo'sh bo'lsa (<see cref="CanRemoveLine"/>).</summary>
     public void RemoveLine(PayrollPeriod period, PayrollLine line)
     {
         period.EnsureOpen();
         if (!CanRemoveLine(line))
             throw new DomainException(DomainError.LineNotEmpty,
-                "Qatorda kun yoki avans bor — oydan olib tashlab bo'lmaydi.");
+                "Qatorda kun, ishlangan soat, summa yoki avans bor — oydan olib tashlab bo'lmaydi.");
         period.Lines.Remove(line);
         Log("PayrollLine", line.Id, "Removed", line.Employee?.FullName, null, period.Key.DisplayName);
     }
 
-    public static bool CanRemoveLine(PayrollLine line) => line.DaysWorked == 0 && line.Advances.Count == 0;
+    /// <summary>
+    /// R10: kun 0 va avans yo'q. Jadvalli qatorda (H9) kun ishlatilmaydi — pul/davomat Jami va ishlangan daqiqada (B4 2c):
+    /// ular ham 0 bo'lishi kerak, aks holda hisoblangan oylik jim yo'qolardi.
+    /// </summary>
+    public static bool CanRemoveLine(PayrollLine line) =>
+        line.DaysWorked == 0 && line.Total == 0 && line.WorkedMinutes == 0 && line.Advances.Count == 0;
 
     /// <summary>
     /// 5.4: xodimning tarixi bor (o'chirib bo'lmaydi — faqat nofaol): yopiq oyda qatori bor, yoki biror qatorida kun / ishlangan
