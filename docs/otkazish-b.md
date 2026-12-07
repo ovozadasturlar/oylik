@@ -117,7 +117,9 @@ o'z kalitlari bilan ishlashda davom etadi.
    bajarilmagan). `INSTALLATION_MISMATCH` — fayl boshqa o'rnatmadan: **to'xtash** (noto'g'ri o'rnatma yoki noto'g'ri fayl). Yashil ✓
    dan keyin Oylik ekranidagi har oy **§1.0 da yozib olingan** Jami/Avans/Qoldiq bilan solishtiriladi — farq bo'lsa to'xtash.
 8. **Hisoblar:** Sozlamalar → Hisoblar: buxgalter (Buxgalter), rahbar (Rahbar), kerak bo'lsa qorovul (parol ≥ 8 belgi); `admin`
-   paroli almashtiriladi.
+   paroli almashtiriladi (o'z paroli — joriy parol so'raladi). Ketma-ket 5 noto'g'ri parol hisobni vaqtincha qulflaydi (1, 2, 4, 8,
+   ko'pi bilan 15 daqiqa; ekranda qolgan daqiqa) — kutish yoki Admin parol o'rnatadi / server konsolida `admin reset-password`.
+   Server yangilangach oldin ochilgan sessiyalar yaroqsiz: har desktop bir marta qayta kirishni so'raydi (xato emas).
 9. **Boshqa desktoplar:** birinchi kompyuterda Sozlamalar → «Ulanish kodi» → turi **Kompyuter** → har kompyuterda yangi `Oylik.exe`
    → «Mavjud o'rnatmaga ulanish» → o'z hisobi bilan kirish (masalan asosiy PC — Rahbar yoki ko'rish roli). Boshqa o'rnatmaga ulangan
    yoki almashtirilgan kompyuterlarning eski kalitlari: Sozlamalar → «Kompyuterlar» → «Bekor qilish». Hamma kompyuterda bir xil versiya.

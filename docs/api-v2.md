@@ -148,7 +148,15 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
   yaratiladi; qurilma faqat boshqa o'rnatmada bo'lsa — 409 (avval `admin merge-installation`). Voqea offset'i o'rnatma zonasidan;
   tombstone serverdagi faol nusxani nofaol qiladi; audit maydonlari kesiladi, EmployeeId/PeriodId to'ldiriladi.
 - **Tiklash** faqat server operatoridan (server konsoli/CLI, audit bilan); ro'yxat kaliti faqat YANGI o'rnatma yaratadi.
-  `POST /api/installations` — urinishlar cheklangan (429). Hisob qulfi: ketma-ket noto'g'ri parol → `429 ACCOUNT_LOCKED`.
+  `POST /api/installations` — urinishlar cheklangan (429).
+- **Parol va kirish (1i):** yangi parol kamida `ApiV2.MinPasswordLength` = 8 belgi (eski qisqa parol bilan kirish ishlaydi).
+  Ketma-ket 5 noto'g'ri parol → hisob vaqtincha qulf: 1 daqiqa, qulfdan keyingi har xato ikki barobar (2, 4, 8, ko'pi bilan 15);
+  qulf davomida to'g'ri parol ham `429 ACCOUNT_LOCKED` (Detail — qolgan daqiqa, `Retry-After` — soniya); qulfdan tashqari
+  muvaffaqiyatli kirish hisoblagichni nolga tushiradi; parol o'rnatish va `admin reset-password` qulfni ochadi; qulf auditga yoziladi.
+  Noma'lum login doim 401, qulflanmaydi. Login limiti IP + login (kichik harf) juftligi bo'yicha (`Oylik:LoginPermitsPerMinute`, 10)
+  — kodsiz 429; IP bo'yicha qo'pol chegara `Oylik:LoginIpPermitsPerMinute` (60). O'z parolini o'zgartirish — `CurrentPassword`
+  majburiy (Admin ham; noto'g'ri → `403 INVALID_CREDENTIALS`). Sessiya: mutlaq chegara 7 kun va ochilgan mashina kalitiga bog'liq —
+  boshqa kalit yoki yangilanishdan oldingi sessiya → `401 SESSION_EXPIRED` (desktop qayta kirishni so'raydi).
 - **Texnik xizmat rejimi** (`admin maintenance on|off`, bayroq bazada): `/api` ostidagi GET/HEAD/OPTIONS bo'lmagan har so'rov
   → `503 MAINTENANCE` + `Retry-After` (autentifikatsiyadan oldin — telefon/agent 401/4xx olmaydi, navbatida saqlaydi). Istisnolar:
   login/logout, JOIN, import-legacy, `admin/keys` (+revoke), `users`/`sessions`, `join-codes` (o'tkazish yo'riqnomasi §4–§10).
