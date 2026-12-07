@@ -78,6 +78,9 @@ public static class DemoServerTool
         }
     }
 
+    /// <summary>Demo foydalanuvchilar (buxgalter, rahbar, qorovul) paroli — sintetik; server parolni ≥ 8 belgi talab qiladi (1i).</summary>
+    private const string DemoPassword = "demo1234";
+
     private static async Task<string> CreateDemoUsersAsync(HttpClient http, string apiKey, string adminPassword)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, ApiV2.Routes.Login) { Content = JsonContent.Create(new LoginRequest("admin", adminPassword, "demo"), options: Api.Json) };
@@ -87,7 +90,7 @@ public static class DemoServerTool
         var token = (await res.Content.ReadFromJsonAsync<LoginResponse>(Api.Json))!.Token;
         foreach (var (login, name, role) in new[] { ("buxgalter", "Санжар", UserRole.Buxgalter), ("rahbar", "Олим ака", UserRole.Rahbar), ("qorovul", "Нодир", UserRole.Qorovul) })
         {
-            using var create = new HttpRequestMessage(HttpMethod.Post, ApiV2.Routes.Users) { Content = JsonContent.Create(new CreateUserRequest(login, name, role, "1234"), options: Api.Json) };
+            using var create = new HttpRequestMessage(HttpMethod.Post, ApiV2.Routes.Users) { Content = JsonContent.Create(new CreateUserRequest(login, name, role, DemoPassword), options: Api.Json) };
             create.Headers.Add(Api.ApiKeyHeader, apiKey);
             create.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
             (await http.SendAsync(create)).EnsureSuccessStatusCode();
@@ -117,7 +120,7 @@ public static class DemoServerTool
         if (setupKey is not null)
             start.Environment["OYLIK_SNAPSHOT_REGKEY"] = setupKey; // demo serverning tasodifiy kaliti (haqiqiy emas)
         else
-            start.Environment["OYLIK_SNAPSHOT_PASSWORD"] = Arg(args, "--login") is null or "admin" ? password : "1234";
+            start.Environment["OYLIK_SNAPSHOT_PASSWORD"] = Arg(args, "--login") is null or "admin" ? password : DemoPassword;
         using var process = Process.Start(start)!;
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
         Console.WriteLine($"Snapshot: {outDir} (chiqish kodi {process.ExitCode})");
