@@ -274,7 +274,8 @@ public sealed partial class PayrollEngine(AppSettings settings, TimeProvider clo
 
     // ---------- Avanslar ----------
 
-    public Advance AddAdvance(PayrollPeriod period, PayrollLine line, DateOnly date, long amount, string? note)
+    /// <param name="id">Klient idempotentlik kaliti (server, B4 3a); null — yangi Guid.</param>
+    public Advance AddAdvance(PayrollPeriod period, PayrollLine line, DateOnly date, long amount, string? note, Guid? id = null)
     {
         period.EnsureOpen();
         if (amount <= 0)
@@ -282,6 +283,7 @@ public sealed partial class PayrollEngine(AppSettings settings, TimeProvider clo
 
         var advance = new Advance
         {
+            Id = id ?? Guid.NewGuid(),
             PayrollLineId = line.Id,
             Date = date,
             Amount = amount,

@@ -63,6 +63,22 @@ public sealed class UserSession
     public DateTimeOffset? RevokedAt { get; set; }
 }
 
+/// <summary>
+/// B4 (3a): bajarilgan Excel/API import (<c>ImportRequest.RequestId</c>) — import bilan bitta SaveChanges'da yoziladi. Takror so'rov
+/// (xesh bir xil) avvalgi javobni oladi, qayta bajarilmaydi; boshqa mazmun → 409 ID_CONFLICT. <see cref="RetentionDays"/> kundan eskisi o'chiriladi.
+/// </summary>
+public sealed class ImportRequestRecord
+{
+    public const int RetentionDays = 30;
+
+    public Guid InstallationId { get; set; }
+    public Guid RequestId { get; set; }
+    /// <summary>SHA-256 (hex) — <c>RequestId</c>siz so'rov JSON'i.</summary>
+    public string RequestHash { get; set; } = "";
+    public string ResponseJson { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 /// <summary>Audit (TZ 5.9): kim (hisob), qayerdan (kompyuter, IP), nima (jadval/yozuv/maydon), eski → yangi.</summary>
 public sealed class AuditRecord
 {
@@ -103,6 +119,7 @@ public sealed partial class ServerDb
     public DbSet<UserAccount> Users => Set<UserAccount>();
     public DbSet<UserSession> Sessions => Set<UserSession>();
     public DbSet<AuditRecord> AuditLog => Set<AuditRecord>();
+    public DbSet<ImportRequestRecord> ImportRequests => Set<ImportRequestRecord>();
 
     /// <summary>Yozuvning o'rnatmasi (soya ustun) — yangi domen obyektini qo'shishdan oldin beriladi.</summary>
     public void SetInstallation(object entity, Guid installationId) =>
@@ -343,6 +360,16 @@ public sealed partial class ServerDb
             e.HasIndex(x => new { x.InstallationId, x.At });
             e.HasIndex(x => new { x.InstallationId, x.EmployeeId, x.At });
             e.HasIndex(x => new { x.InstallationId, x.EntityId });
+        });
+
+        b.Entity<ImportRequestRecord>(e =>
+        {
+            e.ToTable("ImportRequests");
+            Times(e);
+            e.HasKey(x => new { x.InstallationId, x.RequestId });
+            e.Property(x => x.RequestHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.ResponseJson).IsRequired();
+            e.HasIndex(x => new { x.InstallationId, x.CreatedAt });
         });
     }
 

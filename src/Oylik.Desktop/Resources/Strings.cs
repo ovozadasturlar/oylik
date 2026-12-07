@@ -385,6 +385,11 @@ public static partial class Strings
     public static string LoginTitle => L("Kirish", "Вход");
     public static string LoginButton => L("Kirish", "Войти");
     public static string NoPermission => L("Bu amal uchun ruxsat yo'q (joriy rol).", "Нет прав на это действие (текущая роль).");
+    /// <summary>B4 (3a): 409 ID_CONFLICT — avvalgi urinish (javobi kelmagan) boshqa qiymatlar bilan saqlangan.</summary>
+    public static string IdConflict => L("Bu yozuv avvalgi urinishda boshqa qiymatlar bilan saqlangan — ro'yxat yangilandi. Kerak bo'lsa qaytadan kiriting.",
+        "Запись уже сохранена при предыдущей попытке с другими значениями — список обновлён. При необходимости введите снова.");
+    public static string ImportIdConflict => L("Bu fayl avvalgi urinishda boshqa sozlama bilan import qilingan — natijani Oylik ekranida tekshiring.",
+        "Этот файл уже импортирован при предыдущей попытке с другими настройками — проверьте результат на экране зарплаты.");
 
     // ---------- Yuz terminali (2.3) ----------
     // Agent «Sozlamalar…» oynasi matnlari — src/Oylik.Agent/Resources/AgentStrings.cs (Bosqich 8 §6a); bu yerda faqat desktop ishlatadiganlar.

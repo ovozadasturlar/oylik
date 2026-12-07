@@ -677,6 +677,7 @@ public static class V2Errors
         ProblemCodes.PeriodClosed => Strings.Domain(new DomainException(DomainError.PeriodClosed, ex.Message, Args(month))),
         ProblemCodes.LineNotEmpty => Strings.LineNotEmpty,
         ProblemCodes.NoPermission => Strings.NoPermission,
+        ProblemCodes.IdConflict => Strings.IdConflict,
         _ when Enum.TryParse<DomainError>(ex.Detail, out var error) && Enum.IsDefined(error) => Strings.Domain(new DomainException(error, ex.Message, Args(month))),
         _ => ex.Message,
     };

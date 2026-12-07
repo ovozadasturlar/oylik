@@ -150,6 +150,10 @@ public sealed partial class PendingItemV2 : ObservableObject
     }
 
     public PendingEventDto Pending { get; }
+
+    /// <summary>B4 (3a): tasdiqlash so'rovining Id'si — qayta bosishda o'sha (ro'yxat yangilanguncha).</summary>
+    public Guid RequestId { get; } = Guid.NewGuid();
+
     private DateTimeOffset Local => TimeZoneInfo.ConvertTime(Pending.Event.OccurredAt, _zone);
     public bool IsOpenIn => Pending.Kind == PendingKind.OpenNoOut;
     public string Name => Pending.FullName;
@@ -541,8 +545,12 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
         AddTime = hasIn ? "18:00" : "08:00";
         AddNote = "";
         AddError = null;
+        _addRequestId = Guid.NewGuid();
         IsAdding = true;
     }
+
+    /// <summary>B4 (3a): qo'lda voqea so'rovining Id'si — forma ochilganda; qayta urinishda o'sha.</summary>
+    private Guid _addRequestId = Guid.NewGuid();
 
     [RelayCommand]
     private void CancelAdd() => IsAdding = false;
@@ -560,7 +568,7 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
         var local = date.Date + t.ToTimeSpan();
         var at = new DateTimeOffset(local, _zone.GetUtcOffset(local));
         var request = new CreateManualEventRequest(_selected.Row.EmployeeId, AddIsIn ? AttendanceType.In : AttendanceType.Out, at,
-            string.IsNullOrWhiteSpace(AddNote) ? null : AddNote.Trim());
+            string.IsNullOrWhiteSpace(AddNote) ? null : AddNote.Trim(), _addRequestId);
         try
         {
             await _api.PostAsync<EventV2Dto>(ApiV2.Routes.AttendanceEvents, request);
@@ -569,11 +577,19 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
         {
             return;
         }
+        catch (ApiException ex) when (ex.Code == ProblemCodes.IdConflict)
+        {
+            _addRequestId = Guid.NewGuid(); // avvalgi urinish boshqa qiymat bilan saqlangan — jadvalda ko'rinadi; qayta saqlash — yangi voqea
+            await LoadAsync();
+            AddError = V2Errors.Text(ex);
+            return;
+        }
         catch (ApiException ex)
         {
             AddError = V2Errors.Text(ex);
             return;
         }
+        AddError = null;
         IsAdding = false;
         await LoadAsync();
     }
@@ -608,9 +624,28 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
             return;
         }
         var type = item.IsOpenIn ? AttendanceType.Out : AttendanceType.In;
-        if (await RunAsync(() => _api.PostAsync<EventV2Dto>(ApiV2.Routes.AttendanceEvents,
-                new CreateManualEventRequest(item.Pending.EmployeeId, type, at, Strings.ConfirmedNote))))
-            await LoadAsync();
+        string? conflict = null;
+        try
+        {
+            await _api.PostAsync<EventV2Dto>(ApiV2.Routes.AttendanceEvents,
+                new CreateManualEventRequest(item.Pending.EmployeeId, type, at, Strings.ConfirmedNote, item.RequestId));
+        }
+        catch (ServerUnavailableException)
+        {
+            return; // qayta bosish — o'sha Id
+        }
+        catch (ApiException ex) when (ex.Code == ProblemCodes.IdConflict)
+        {
+            conflict = V2Errors.Text(ex); // avvalgi urinish boshqa vaqt bilan saqlangan — ro'yxat yangilanadi
+        }
+        catch (ApiException ex)
+        {
+            Error = V2Errors.Text(ex);
+            return;
+        }
+        await LoadAsync();
+        if (conflict is not null)
+            Error = conflict;
     }
 
     public async Task VoidEventAsync(EventV2Dto e, string name)

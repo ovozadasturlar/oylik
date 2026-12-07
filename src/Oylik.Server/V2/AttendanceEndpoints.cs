@@ -221,22 +221,33 @@ public static class AttendanceEndpoints
     // ---------- A11: qo'lda voqea va bekor qilish ----------
 
     /// <summary>Qo'lda voqea (DeviceId yo'q, izoh bilan). Yopiq oyga ham yoziladi — oylik H10 bo'yicha muzlagan.</summary>
+    /// <summary>
+    /// A11. B4 (3a): <see cref="CreateManualEventRequest.Id"/> — idempotentlik kaliti (voqea Id'si). Shu Id li qo'lda voqea shu o'rnatmada
+    /// bor va xodim, tur, vaqt, izoh bir xil → o'sha qaytadi (bekor qilingan bo'lsa ham — joriy holati); farqli (yoki telefon/terminal
+    /// voqeasi, boshqa o'rnatma) → 409 ID_CONFLICT.
+    /// </summary>
     private static async Task<IResult> AddManual(CreateManualEventRequest req, HttpContext http, PayrollWorkspace ws, WriteGate gate, SyncNotifier sync)
     {
         var caller = V2Caller.Get(http);
-        if (req.OccurredAt == default || !Enum.IsDefined(req.Type))
+        if (req.OccurredAt == default || !Enum.IsDefined(req.Type) || req.Id == Guid.Empty)
             return V2Results.Validation("Voqea ma'lumoti noto'g'ri.");
         if (req.Note is { Length: > MaxNoteLength })
             return V2Results.Validation("Izoh 200 belgidan oshmasin.");
         using var lease = await http.RequestServices.GetRequiredService<PayrollGate>().EnterAsync(caller.InstallationId);
         await ws.LoadAsync(caller.InstallationId);
+        if (req.Id is { } requestId && await ws.Db.Events.FirstOrDefaultAsync(e => e.Id == requestId) is { } done)
+            return done.InstallationId == caller.InstallationId && done.DeviceId is null && done.EmployeeId == req.EmployeeId
+                   && done.Type == req.Type && Math.Abs(done.OccurredAt.UtcTicks - req.OccurredAt.UtcTicks) < 10 // PostgreSQL — mikrosekund
+                   && done.Note == PayrollEndpoints.TrimmedNote(req.Note)
+                ? Results.Ok(ToDto(done, await SourcesAsync(ws.Db, caller.InstallationId)))
+                : V2Results.IdConflict("Bu Id bilan boshqa voqea allaqachon saqlangan.");
         if (ws.Staff.FirstOrDefault(e => e.Id == req.EmployeeId) is not { } employee)
             return V2Results.NotFound("Xodim topilmadi.");
         await ws.EnsureEventsAsync([new Domain.MonthKey(req.OccurredAt.Year, req.OccurredAt.Month)]);
 
         var engine = new Domain.AttendanceEngine(ws.Clock);
         var domainEvent = engine.AddManual(employee, req.Type == AttendanceType.In ? Domain.AttendanceEventType.In : Domain.AttendanceEventType.Out,
-            req.OccurredAt, req.Note);
+            req.OccurredAt, req.Note, req.Id);
         AttendanceEvent row;
         await gate.Lock.WaitAsync(); // Seq — o'rnatmalararo yagona hisoblagich
         try

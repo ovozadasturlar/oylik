@@ -33,6 +33,9 @@ public sealed partial class V2AdvancesViewModel : DialogViewModel
     private readonly Func<Task> _changed;
     private readonly IDialogs? _dialogs;
 
+    /// <summary>B4 (3a): qo'shish so'rovining Id'si — oyna ochilganda; qayta urinishda o'sha, saqlangach (yoki ID_CONFLICT) yangisi.</summary>
+    private Guid _requestId = Guid.NewGuid();
+
     public V2AdvancesViewModel(IOylikApi api, PeriodDto period, PayrollLineRow row, bool canEdit, bool shortInput, DateOnly today, Func<Task> changed,
         IDialogs? dialogs = null)
     {
@@ -101,13 +104,23 @@ public sealed partial class V2AdvancesViewModel : DialogViewModel
         var note = string.IsNullOrWhiteSpace(NewNote) ? null : NewNote.Trim();
         try
         {
-            await _api.PostAsync<AdvanceDto>(ApiV2.Routes.PeriodAdvances(_period.Id), new CreateAdvanceRequest(_row.EmployeeId, date, amount, note));
+            await _api.PostAsync<AdvanceDto>(ApiV2.Routes.PeriodAdvances(_period.Id),
+                new CreateAdvanceRequest(_row.EmployeeId, date, amount, note, _requestId));
+        }
+        catch (ApiException ex) when (ex.Code == ProblemCodes.IdConflict)
+        {
+            _requestId = Guid.NewGuid(); // avvalgi urinish boshqa qiymat bilan saqlangan — ro'yxatda ko'rinadi
+            await _changed();
+            await LoadAsync();
+            Error = V2Errors.Text(ex);
+            return;
         }
         catch (ApiException ex)
         {
             Error = V2Errors.Text(ex, new MonthKey(_period.Year, _period.Month));
             return;
         }
+        _requestId = Guid.NewGuid();
         NewAmountText = "";
         NewNote = "";
         await _changed();

@@ -414,6 +414,50 @@ public sealed class V2PayrollTests : IAsyncLifetime
         row.Line.AdvanceTotal.Should().Be(0);
     }
 
+    /// <summary>
+    /// B4 (3a): avans saqlandi, javob yo'qoldi — qayta urinish o'sha Id bilan, server ikkinchisini yozmaydi. Saqlangach keyingi qo'shish —
+    /// yangi Id. Javobi yo'qolgan urinishdan keyin summa o'zgartirilsa — ID_CONFLICT: matn, ro'yxat yangilanadi, keyingi bosish — yangi avans.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Lost_advance_response_is_retried_with_the_same_id_and_saved_once()
+    {
+        var lossy = new LostResponseApi(await ApiAsync("admin", _password, "pc-lossy"));
+        var vm = new PayrollPageViewModel(lossy, UserRole.Admin, () => _dialogs, today: () => new DateOnly(2026, 10, 12));
+        await vm.LoadAsync();
+        var adv = new V2AdvancesViewModel(lossy, vm.Period!, Row(vm, "Сардор"), vm.CanEditOpen, vm.ShortInputEnabled, new DateOnly(2026, 10, 12),
+            () => vm.LoadAsync(), _dialogs);
+        await adv.LoadAsync();
+        Guid IdOf(int i) => ((CreateAdvanceRequest)lossy.Posts[i].Body!).Id ?? Guid.Empty;
+
+        lossy.LoseNext = path => path.EndsWith("/advances", StringComparison.Ordinal);
+        adv.NewAmountText = "500000";
+        await adv.AddAsync();
+        adv.Error.Should().NotBeNull("javob kelmadi");
+        await adv.AddAsync(); // qayta urinish
+        adv.Error.Should().BeNull();
+        (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(500_000, "server bir marta yozdi");
+        adv.Items.Should().ContainSingle();
+        IdOf(0).Should().NotBeEmpty().And.Be(IdOf(1));
+
+        adv.NewAmountText = "100000";
+        await adv.AddAsync();
+        IdOf(2).Should().NotBe(IdOf(0), "saqlangach — yangi Id");
+        (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(600_000);
+
+        lossy.LoseNext = path => path.EndsWith("/advances", StringComparison.Ordinal);
+        adv.NewAmountText = "200000";
+        await adv.AddAsync(); // saqlandi, javob yo'q
+        adv.NewAmountText = "250000";
+        await adv.AddAsync(); // o'sha Id, boshqa summa
+        adv.Error.Should().Be(Strings.IdConflict);
+        adv.Items.Should().HaveCount(3, "ro'yxat yangilandi — avvalgi urinish ko'rinadi");
+        (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(800_000);
+        await adv.AddAsync();
+        adv.Error.Should().BeNull();
+        IdOf(5).Should().NotBe(IdOf(4));
+        (await ServerLineAsync("Сардор")).AdvanceTotal.Should().Be(1_050_000);
+    }
+
     [AvaloniaFact]
     public async Task Attendance_hint_copies_days_into_the_row()
     {

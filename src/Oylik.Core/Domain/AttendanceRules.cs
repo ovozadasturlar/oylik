@@ -227,11 +227,13 @@ public sealed class AttendanceEngine(TimeProvider clock)
 
     public List<AuditEntry> Audit { get; } = [];
 
-    public AttendanceEvent AddManual(Employee employee, AttendanceEventType type, DateTimeOffset occurredAt, string? note)
+    /// <param name="id">Klient idempotentlik kaliti (server, B4 3a); null — yangi Guid.</param>
+    public AttendanceEvent AddManual(Employee employee, AttendanceEventType type, DateTimeOffset occurredAt, string? note, Guid? id = null)
     {
         var trimmed = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
         var e = new AttendanceEvent
         {
+            Id = id ?? Guid.NewGuid(),
             EmployeeId = employee.Id,
             Type = type,
             OccurredAt = occurredAt,

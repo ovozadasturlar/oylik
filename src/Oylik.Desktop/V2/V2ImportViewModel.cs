@@ -55,6 +55,9 @@ public sealed partial class V2ImportViewModel : DialogViewModel
     private Dictionary<string, List<EmployeeV2Dto>> _staff = new(NameComparer.Instance);
     private List<PeriodDto> _periods = [];
 
+    /// <summary>B4 (3a): import kaliti — fayl o'qilganda; qayta urinishda o'sha (server bajarilgan importni takrorlamaydi).</summary>
+    private Guid _requestId = Guid.NewGuid();
+
     public V2ImportViewModel(IOylikApi api, Func<IDialogs?> dialogs, MonthKey? start)
     {
         _api = api;
@@ -144,6 +147,7 @@ public sealed partial class V2ImportViewModel : DialogViewModel
         {
             var preview = ExcelImporter.Read(path, _daysInMonth);
             Preview = preview;
+            _requestId = Guid.NewGuid(); // yangi fayl — yangi import
             FileName = $"{Path.GetFileName(path)} · {preview.SheetName}";
             Rows.Clear();
             Messages.Clear();
@@ -224,12 +228,18 @@ public sealed partial class V2ImportViewModel : DialogViewModel
         IsBusy = true;
         try
         {
-            Result = await _api.PostAsync<ImportResponse>(ApiV2.Routes.Import, new ImportRequest(target.Year, target.Month, rows, EmployeesOnly: key is null));
+            Result = await _api.PostAsync<ImportResponse>(ApiV2.Routes.Import,
+                new ImportRequest(target.Year, target.Month, rows, EmployeesOnly: key is null, RequestId: _requestId));
             ImportedPeriod = key;
             Error = null;
         }
         catch (ServerUnavailableException)
         {
+            return; // qayta bosish — o'sha RequestId: bajarilgan bo'lsa server avvalgi natijani qaytaradi
+        }
+        catch (ApiException ex) when (ex.Code == ProblemCodes.IdConflict)
+        {
+            Error = Strings.ImportIdConflict;
             return;
         }
         catch (ApiException ex)

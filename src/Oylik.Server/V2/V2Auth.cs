@@ -90,6 +90,10 @@ public static class V2Results
 
     public static IResult Conflict(object current, string title = "Yozuv boshqa joyda o'zgargan.") =>
         Problem(StatusCodes.Status409Conflict, ProblemCodes.RowConflict, title, current: current);
+
+    /// <summary>B4 (3a): klient Id'si bilan yozuv bor, lekin boshqa ma'lumot bilan — takror emas, yangi yozilmaydi.</summary>
+    public static IResult IdConflict(string title = "Bu Id bilan boshqa ma'lumot allaqachon saqlangan.") =>
+        Problem(StatusCodes.Status409Conflict, ProblemCodes.IdConflict, title);
 }
 
 /// <summary>Kalit (Desktop) + sessiya + rol. <paramref name="roles"/> bo'sh — har qanday faol foydalanuvchi.</summary>

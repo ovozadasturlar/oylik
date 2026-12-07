@@ -87,6 +87,9 @@ public static class PayrollEndpoints
 
     // ---------- DTO ----------
 
+    /// <summary>Core izoh normasi (Trim, bo'sh → null) — takror so'rov (B4 3a) maydonlarini solishtirish uchun.</summary>
+    internal static string? TrimmedNote(string? note) => string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+
     public static PeriodDto ToDto(ServerDb db, Domain.PayrollPeriod p) =>
         new(p.Id, p.Year, p.Month, (PeriodStatus)(int)p.Status, p.ClosedAt, db.RowVersionOf(p));
 
@@ -359,9 +362,23 @@ public static class PayrollEndpoints
             return Task.FromResult(Results.Ok(list));
         });
 
+    /// <summary>
+    /// B4 (3a): <see cref="CreateAdvanceRequest.Id"/> — idempotentlik kaliti. Shu Id li avans bor va oy, xodim, sana, summa, izoh bir xil →
+    /// o'sha qaytadi (yangisi yozilmaydi, oy keyin yopilgan bo'lsa ham); farqli → 409 ID_CONFLICT.
+    /// </summary>
     private static Task<IResult> AddAdvance(Guid id, CreateAdvanceRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
         RunAsync(http, ws, write: true, async caller =>
         {
+            if (req.Id == Guid.Empty)
+                return V2Results.Validation("Avans Id bo'sh bo'lmasin.");
+            if (req.Id is { } requestId)
+                foreach (var p in ws.Periods)
+                    foreach (var l in p.Lines)
+                        if (l.Advances.FirstOrDefault(a => a.Id == requestId) is { } done)
+                            return p.Id == id && l.EmployeeId == req.EmployeeId && done.Kind == Domain.AdvanceKind.Cash && done.Date == req.Date
+                                   && done.Amount == req.Amount && done.Note == TrimmedNote(req.Note)
+                                ? Results.Ok(ToDto(done, l.EmployeeId))
+                                : V2Results.IdConflict("Bu Id bilan boshqa avans allaqachon saqlangan.");
             if (ws.FindPeriod(id) is not { } period)
                 return PeriodNotFound();
             if (period.FindLine(req.EmployeeId) is not { } line)
@@ -372,7 +389,7 @@ public static class PayrollEndpoints
             if (new Domain.MonthKey(req.Date.Year, req.Date.Month) != period.Key)
                 return V2Results.Validation($"Avans sanasi {period.Key.DisplayName} ichida bo'lsin."); // B4 (2e)
             var engine = ws.NewEngine();
-            var advance = engine.AddAdvance(period, line, req.Date, req.Amount, req.Note);
+            var advance = engine.AddAdvance(period, line, req.Date, req.Amount, req.Note, req.Id);
             CheckSums(period);
             await ws.SaveAsync(engine, caller, period.Id);
             sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
@@ -432,10 +449,20 @@ public static class PayrollEndpoints
     /// yaratiladi (tabel: raqamli bo'lsa va bo'sh bo'lsa — o'sha, aks holda keyingisi); bor xodimning kartasi oy importida o'zgarmaydi (B4 2d).
     /// Oy yo'q bo'lsa yaratiladi (R5 tekshiruvi bilan); yopiq — 409 PERIOD_CLOSED. Qator: oklad, stavka, kun; avans — oyning 1-kuni.
     /// TZ 5.7 «faqat xodimlar» (<see cref="ImportRequest.EmployeesOnly"/>): karta (yangi xodim, oklad/stavka, tarmoq) — oy, qator, avans yozilmaydi.
+    /// B4 (3a): <see cref="ImportRequest.RequestId"/> — bajarilgan bo'lsa (shu mazmun) avvalgi javob qaytadi, qayta bajarilmaydi (avans ikki
+    /// marta qo'shilmaydi); boshqa mazmun → 409 ID_CONFLICT. Yozuv import bilan bitta saqlashda (<see cref="ImportRequestRecord"/>).
     /// </summary>
     private static Task<IResult> Import(ImportRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
         RunAsync(http, ws, write: true, async caller =>
         {
+            if (req.RequestId == Guid.Empty)
+                return V2Results.Validation("RequestId bo'sh bo'lmasin.");
+            var requestHash = req.RequestId is null ? null : ImportHash(req);
+            if (req.RequestId is { } requestId
+                && await ws.Db.ImportRequests.FirstOrDefaultAsync(r => r.InstallationId == caller.InstallationId && r.RequestId == requestId) is { } done)
+                return done.RequestHash == requestHash
+                    ? Results.Ok(System.Text.Json.JsonSerializer.Deserialize<ImportResponse>(done.ResponseJson, Api.Json))
+                    : V2Results.IdConflict("Bu RequestId bilan boshqa import allaqachon bajarilgan.");
             if (req.Month is < 1 or > 12 || req.Year is < 2000 or > 2100)
                 return V2Results.Validation("Oy noto'g'ri.");
             if (req.Rows is null || req.Rows.Count == 0 || req.Rows.Count > MaxImportRows)
@@ -569,11 +596,31 @@ public static class PayrollEndpoints
 
             if (period is not null)
                 CheckSums(period);
+            var response = new ImportResponse(created, updated, written, skipped, warnings);
+            if (req.RequestId is { } newRequestId)
+            {
+                await ws.Db.ImportRequests
+                    .Where(r => r.InstallationId == caller.InstallationId && r.CreatedAt < ws.Now.AddDays(-ImportRequestRecord.RetentionDays))
+                    .ExecuteDeleteAsync();
+                ws.Db.ImportRequests.Add(new ImportRequestRecord
+                {
+                    InstallationId = caller.InstallationId,
+                    RequestId = newRequestId,
+                    RequestHash = requestHash!,
+                    ResponseJson = System.Text.Json.JsonSerializer.Serialize(response, Api.Json),
+                    CreatedAt = ws.Now,
+                });
+            }
             await ws.SaveAsync(engine, caller, period?.Id);
             if (period is not null)
                 sync.Nudge(caller.InstallationId, SyncTopic.Payroll, id: period.Id);
             if (created + updated > 0)
                 sync.Nudge(caller.InstallationId, SyncTopic.Employees);
-            return Results.Ok(new ImportResponse(created, updated, written, skipped, warnings));
+            return Results.Ok(response);
         });
+
+    /// <summary>So'rov mazmuni (RequestId'siz) — SHA-256 hex.</summary>
+    private static string ImportHash(ImportRequest req) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(req with { RequestId = null }, Api.Json)));
 }

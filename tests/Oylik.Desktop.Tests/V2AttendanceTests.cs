@@ -211,6 +211,60 @@ public sealed class V2AttendanceTests : IAsyncLifetime
         (vm.AddIsIn, vm.AddTime).Should().Be((false, "18:00"), "Keldi bor — Ketdi taklifi");
     }
 
+    /// <summary>
+    /// B4 (3a): qo'lda voqea va tasdiqlash — javob yo'qolsa qayta urinish o'sha Id bilan, server bir marta yozadi. Javobsiz urinishdan keyin
+    /// vaqt o'zgartirilsa — ID_CONFLICT matni, kun yangilanadi; keyingi saqlash — yangi voqea.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Lost_manual_event_and_confirm_responses_are_retried_with_the_same_id_and_saved_once()
+    {
+        var lossy = new LostResponseApi(await ApiAsync("admin", _password, "pc-lossy"));
+        var vm = new AttendancePageViewModel(lossy, UserRole.Admin, () => _dialogs, () => new DateOnly(2026, 1, 1), Uz);
+        await vm.LoadAsync();
+        Guid IdOf(int i) => ((CreateManualEventRequest)lossy.Posts[i].Body!).Id ?? Guid.Empty;
+        bool Events(string path) => path == ApiV2.Routes.AttendanceEvents;
+
+        await vm.SelectAsync(_sanjar, new DateOnly(2026, 10, 8));
+        vm.StartAddCommand.Execute(null);
+        vm.AddTime = "9:15";
+        lossy.LoseNext = Events;
+        await vm.SaveAddAsync();
+        vm.IsAdding.Should().BeTrue("javob kelmadi — forma ochiq");
+        await vm.SaveAddAsync();
+        await vm.WhenDetailAsync;
+        vm.IsAdding.Should().BeFalse();
+        vm.DayEvents.Should().ContainSingle("server bir marta yozdi");
+        IdOf(0).Should().NotBeEmpty().And.Be(IdOf(1));
+
+        vm.StartAddCommand.Execute(null); // Ketdi
+        vm.AddTime = "18:00";
+        lossy.LoseNext = Events;
+        await vm.SaveAddAsync(); // saqlandi, javob yo'q
+        IdOf(2).Should().NotBe(IdOf(0), "yangi forma — yangi Id");
+        vm.AddTime = "18:30";
+        await vm.SaveAddAsync(); // o'sha Id, boshqa vaqt
+        await vm.WhenDetailAsync;
+        vm.AddError.Should().Be(Strings.IdConflict);
+        vm.DayEvents.Select(e => e.Time).Should().Equal("09:15", "18:00");
+        await vm.SaveAddAsync();
+        await vm.WhenDetailAsync;
+        vm.AddError.Should().BeNull();
+        IdOf(4).Should().NotBe(IdOf(3));
+        vm.DayEvents.Select(e => e.Time).Should().Equal("09:15", "18:00", "18:30");
+
+        // Tasdiqlash ro'yxati: Олим ака, 9-oktabr — Ketdi yo'q
+        var item = vm.Pending.Single(p => p.Pending.EmployeeId == _olim && p.Date == new DateOnly(2026, 10, 9));
+        lossy.LoseNext = Events;
+        await vm.ResolvePendingAsync(item);
+        vm.Pending.Should().Contain(item, "javob kelmadi — ro'yxat o'zgarmadi");
+        await vm.ResolvePendingAsync(item);
+        vm.Error.Should().BeNull();
+        vm.Pending.Should().NotContain(p => p.Pending.EmployeeId == _olim && p.Date == new DateOnly(2026, 10, 9));
+        IdOf(5).Should().Be(item.RequestId).And.Be(IdOf(6));
+        (await _other.GetAsync<DayDetailDto>($"{ApiV2.Routes.AttendanceDay}?employeeId={_olim}&date=2026-10-09")).Events
+            .Should().HaveCount(2, "Keldi + bitta Ketdi");
+    }
+
     [AvaloniaFact]
     public async Task Pending_list_confirms_with_suggested_time_and_keeps_typed_time_on_nudge()
     {

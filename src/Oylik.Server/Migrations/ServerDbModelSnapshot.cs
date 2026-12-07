@@ -704,6 +704,33 @@ namespace Oylik.Server.Migrations
                     b.ToTable("Employees");
                 });
 
+            modelBuilder.Entity("Oylik.Server.ImportRequestRecord", b =>
+                {
+                    b.Property<Guid>("InstallationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ResponseJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("InstallationId", "RequestId");
+
+                    b.HasIndex("InstallationId", "CreatedAt");
+
+                    b.ToTable("ImportRequests", (string)null);
+                });
+
             modelBuilder.Entity("Oylik.Server.Installation", b =>
                 {
                     b.Property<Guid>("Id")

@@ -170,6 +170,39 @@ public sealed class V2ImportTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// B4 (3a): import bajarildi, javob yo'qoldi — qayta bosish o'sha RequestId bilan: server avvalgi natijani qaytaradi, qayta bajarmaydi
+    /// (avans ikki marta qo'shilmaydi). Javobsiz urinishdan keyin boshqa oy tanlansa — ID_CONFLICT matni. Yangi fayl — yangi RequestId.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Lost_import_response_is_retried_with_the_same_request_id_and_runs_once()
+    {
+        var lossy = new LostResponseApi(_admin);
+        var vm = new V2ImportViewModel(lossy, () => _dialogs, new MonthKey(2026, 10));
+        await vm.LoadAsync();
+        vm.ReadFile(Sample());
+        Guid IdOf(int i) => ((ImportRequest)lossy.Posts[i].Body!).RequestId ?? Guid.Empty;
+
+        lossy.LoseNext = path => path == ApiV2.Routes.Import;
+        await vm.ImportAsync();
+        vm.Result.Should().BeNull("javob kelmadi");
+        await vm.ImportAsync(); // qayta bosish
+        vm.Error.Should().BeNull();
+        vm.Result!.EmployeesCreated.Should().Be(vm.Rows.Count, "avvalgi (birinchi) natija — qayta bajarilganda 0 bo'lardi");
+        IdOf(0).Should().NotBeEmpty().And.Be(IdOf(1));
+        (await _admin.GetAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees)).Should().HaveCount(vm.Rows.Count);
+
+        // Yangi fayl — yangi kalit; javobsiz urinishdan keyin «faqat xodimlar»ga o'tildi — o'sha kalit, boshqa mazmun
+        vm.ReadFile(Sample());
+        lossy.LoseNext = path => path == ApiV2.Routes.Import;
+        await vm.ImportAsync();
+        IdOf(2).Should().NotBe(IdOf(0));
+        vm.AsPeriod = false;
+        await vm.ImportAsync();
+        vm.Error.Should().Be(Strings.ImportIdConflict);
+        IdOf(3).Should().Be(IdOf(2));
+    }
+
     [AvaloniaFact]
     public async Task Employees_only_writes_cards_without_a_month()
     {
