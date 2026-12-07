@@ -18,10 +18,10 @@ public static class TerminalV2Endpoints
 
     public static void Map(WebApplication app)
     {
-        app.MapPut(ApiV2.Routes.Terminals, PutTerminals).RequireCaller(CallerKind.Agent);
-        app.MapPost(ApiV2.Routes.TerminalStatus, PostStatus).RequireCaller(CallerKind.Agent);
+        app.MapPut(ApiV2.Routes.Terminals, PutTerminals).RequireCaller(CallerKind.Agent).WithBodyLimit(BodyLimits.Terminals);
+        app.MapPost(ApiV2.Routes.TerminalStatus, PostStatus).RequireCaller(CallerKind.Agent).WithBodyLimit(BodyLimits.Terminals);
         app.MapGet(ApiV2.Routes.Terminals, GetTerminals).RequireUser(PayrollEndpoints.Readers);
-        app.MapPost(ApiV2.Routes.TerminalTaps, PostTaps).RequireCaller(CallerKind.Agent);
+        app.MapPost(ApiV2.Routes.TerminalTaps, PostTaps).RequireCaller(CallerKind.Agent).WithBodyLimit(BodyLimits.Batch);
     }
 
     private static IResult Owned(string serial) => V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.TerminalOwned,

@@ -27,20 +27,21 @@ public static class TerminalEndpoints
     {
         // v1 desktop buyruqlari: LegacyDesktopSync=false (o'tkazilgan) bo'lsa 426; agent uchun o'zgarmaydi
         var legacy = new LegacyDesktopGate();
-        app.MapPost(Api.Routes.TerminalCommands, CreateCommand).RequireCaller(CallerKind.Desktop).AddEndpointFilter(legacy)
+        app.MapPost(Api.Routes.TerminalCommands, CreateCommand).RequireCaller(CallerKind.Desktop).AddEndpointFilter(legacy).WithBodyLimit(BodyLimits.Face)
             .AddEndpointFilter(new DesktopUserGate(AuthExtensions.DeviceManagers));
         app.MapGet(Api.Routes.TerminalCommands, GetCommands).RequireCaller(CallerKind.Desktop | CallerKind.Agent).AddEndpointFilter(legacy)
             .AddEndpointFilter(new DesktopUserGate(AuthExtensions.DeviceManagers));
-        app.MapPost("/api/terminal/commands/{id:guid}/result", PostResult).RequireCaller(CallerKind.Agent);
+        app.MapPost("/api/terminal/commands/{id:guid}/result", PostResult).RequireCaller(CallerKind.Agent).WithBodyLimit(BodyLimits.Face);
 
         // v2 (docs/api-v2.md §6): desktopdan faqat UploadFace (Admin/Buxgalter); navbat va natija — agent kaliti
-        V2.V2AuthExtensions.RequireUser(app.MapPost(Contracts.V2.ApiV2.Routes.TerminalCommands, CreateCommandV2), V2.PayrollEndpoints.Writers);
+        V2.V2AuthExtensions.RequireUser(app.MapPost(Contracts.V2.ApiV2.Routes.TerminalCommands, CreateCommandV2), V2.PayrollEndpoints.Writers)
+            .WithBodyLimit(BodyLimits.Face);
         app.MapGet(Contracts.V2.ApiV2.Routes.TerminalCommands, GetCommands).RequireCaller(CallerKind.Agent);
-        app.MapPost(Contracts.V2.ApiV2.Routes.TerminalCommands + "/{id:guid}/result", PostResult).RequireCaller(CallerKind.Agent);
-        app.MapPut(Api.Routes.TerminalStatus, PutStatus).RequireCaller(CallerKind.Agent);
+        app.MapPost(Contracts.V2.ApiV2.Routes.TerminalCommands + "/{id:guid}/result", PostResult).RequireCaller(CallerKind.Agent).WithBodyLimit(BodyLimits.Face);
+        app.MapPut(Api.Routes.TerminalStatus, PutStatus).RequireCaller(CallerKind.Agent).WithBodyLimit(BodyLimits.TerminalStatus);
         app.MapGet(Api.Routes.TerminalStatus, GetStatus).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapGet("/api/employees/{id:guid}/face", GetFace).RequireCallerWithDesktopUser(CallerKind.Desktop | CallerKind.Agent);
-        app.MapPut("/api/employees/{id:guid}/face", PutFace).RequireCallerWithDesktopUser(CallerKind.Desktop | CallerKind.Agent);
+        app.MapPut("/api/employees/{id:guid}/face", PutFace).RequireCallerWithDesktopUser(CallerKind.Desktop | CallerKind.Agent).WithBodyLimit(BodyLimits.Face);
     }
 
     private static IResult Problem(int status, string title) => Results.Problem(statusCode: status, title: title);

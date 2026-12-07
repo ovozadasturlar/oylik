@@ -85,6 +85,8 @@ builder.Services.AddRateLimiter(o =>
 var trustedProxies = TrustedProxies.Parse(builder.Configuration[TrustedProxies.Setting]);
 builder.Services.Configure<ForwardedHeadersOptions>(o => TrustedProxies.Configure(o, trustedProxies));
 
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = BodyLimits.Default); // B4 (1f-2): 30 MB sukut o'rniga; katta yo'llar — o'z limiti
+
 var app = builder.Build();
 
 // B4 (1g): operator buyrug'i ishlab turgan server bazasida — migratsiya qo'llanmaydi, veb-server ishga tushmaydi
@@ -137,7 +139,7 @@ app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseRateLimiter();
-app.UseMiddleware<RequestBodyLimit>(); // B4 (1f): tana limiti o'qishdan oldin (anonim yo'llar 64 KB)
+app.UseMiddleware<RequestBodyLimit>(); // B4 (1f, 1f-2): tana limiti o'qishdan oldin (anonim 64 KB, sukut 2 MB, katta yo'llar — BodyLimits)
 app.UseSyncHubAuth();
 Endpoints.Map(app);
 app.MapHub<SyncHub>(Api.Routes.SyncHub);

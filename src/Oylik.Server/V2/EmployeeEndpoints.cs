@@ -29,7 +29,7 @@ public static class EmployeeEndpoints
         app.MapDelete(ApiV2.Routes.Employees + "/{id:guid}", DeleteEmployee).RequireUser(writers);
 
         app.MapGet(ApiV2.Routes.Employees + "/{id:guid}/face", GetFace).RequireUser(readers);
-        app.MapPut(ApiV2.Routes.Employees + "/{id:guid}/face", PutFace).RequireUser(writers);
+        app.MapPut(ApiV2.Routes.Employees + "/{id:guid}/face", PutFace).RequireUser(writers).WithBodyLimit(BodyLimits.Face);
         app.MapDelete(ApiV2.Routes.Employees + "/{id:guid}/face", DeleteFace).RequireUser(writers);
 
         app.MapPut(ApiV2.Routes.Employees + "/{id:guid}/schedule", AssignSchedule).RequireUser(writers);

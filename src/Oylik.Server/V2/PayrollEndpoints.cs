@@ -38,7 +38,7 @@ public static class PayrollEndpoints
         app.MapDelete(ApiV2.Prefix + "/advances/{id:guid}", RemoveAdvance).RequireUser(Writers);
         app.MapGet(ApiV2.Routes.Periods + "/{id:guid}/sheet", Sheet).RequireUser(Readers);
         app.MapGet(ApiV2.Routes.Periods + "/{id:guid}/export", Export).RequireUser(Readers);
-        app.MapPost(ApiV2.Routes.Import, Import).RequireUser(Writers);
+        app.MapPost(ApiV2.Routes.Import, Import).RequireUser(Writers).WithBodyLimit(BodyLimits.Import);
     }
 
     // ---------- Xatolar ----------

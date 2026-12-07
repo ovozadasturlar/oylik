@@ -24,7 +24,7 @@ public static class LegacyImportEndpoints
     /// yuklab, JSON'ni tahlil qildirardi. Tana handler ichida, Admin tekshiruvidan keyin o'qiladi; katta limit ham faqat shunda yoqiladi.
     /// </summary>
     public static void Map(WebApplication app) =>
-        app.MapPost(ApiV2.Routes.ImportLegacy, ImportAsync).RequireUser(UserRole.Admin);
+        app.MapPost(ApiV2.Routes.ImportLegacy, ImportAsync).RequireUser(UserRole.Admin).WithHandlerBodyLimit();
 
     /// <summary>Admin tasdiqlangach: tana limiti <see cref="MaxBodyBytes"/> gacha oshiriladi va eksport o'qiladi.</summary>
     private static async Task<LegacyExportDto?> ReadBodyAsync(HttpContext http)

@@ -126,11 +126,11 @@ public sealed class BodyLimitTests : IDisposable
     }
 
     [Fact]
-    public async Task Admin_import_legacy_reads_a_body_larger_than_the_anonymous_limit()
+    public async Task Admin_import_legacy_reads_a_body_larger_than_the_default_limit()
     {
         var (desktop, _, _, _) = await _server.RegisterV2Async();
         var admin = await _server.AdminAsync(desktop);
-        var body = new CountingJsonStream(2L * 1024 * 1024);
+        var body = new CountingJsonStream(BodyLimits.Default + 1024 * 1024); // B4 (1f-2): sukut 2 MB — import-legacy limitni o'zi oshiradi
         _reads.Bytes = 0; // ro'yxat/login so'rovlari sanalmasin
 
         var res = await admin.SendAsync(Post(ApiV2.Routes.ImportLegacy, body));

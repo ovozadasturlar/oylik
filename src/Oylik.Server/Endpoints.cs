@@ -84,10 +84,12 @@ public static class Endpoints
 
         // Bosqich 5: agent kaliti — employees GET, PUT (faqat yangi tabel), events POST; qolganlari 403.
         var legacy = new LegacyDesktopGate();
-        app.MapPut(Api.Routes.Employees, PutEmployees).RequireCaller(CallerKind.Desktop | CallerKind.Agent).AddEndpointFilter(legacy);
+        app.MapPut(Api.Routes.Employees, PutEmployees).RequireCaller(CallerKind.Desktop | CallerKind.Agent).AddEndpointFilter(legacy)
+            .WithBodyLimit(BodyLimits.Employees);
         app.MapGet(Api.Routes.Employees, GetEmployees).RequireCaller(CallerKind.Any | CallerKind.Agent).AddEndpointFilter(legacy);
 
-        app.MapPost(Api.Routes.Events, PostEvents).RequireCaller(CallerKind.Any | CallerKind.Agent).AddEndpointFilter(legacy);
+        app.MapPost(Api.Routes.Events, PostEvents).RequireCaller(CallerKind.Any | CallerKind.Agent).AddEndpointFilter(legacy)
+            .WithBodyLimit(BodyLimits.Batch); // telefon paketi (500) × 4 dan katta — telefon 413 olmaydi
         app.MapPost("/api/attendance/events/{id:guid}/void", VoidEvent).RequireCaller(CallerKind.Any).AddEndpointFilter(legacy);
         app.MapGet(Api.Routes.Events, GetEvents).RequireCaller(CallerKind.Any).AddEndpointFilter(legacy);
 
