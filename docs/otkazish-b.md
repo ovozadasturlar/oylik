@@ -169,6 +169,9 @@ o'z kalitlari bilan ishlashda davom etadi.
         bekor qilinadigan nusxaning vaqti (ikkalasi bir xil turdan bo'lsa — «istalgan bittasi»; soniyasi ham bir xil bo'lsa — qavsda
         manba turi). Davomat vaqtni daqiqagacha va manbani (`qo'lda` yoki qurilma) ko'rsatadi: bir daqiqadagi ikki nusxa manbasi
         bo'yicha ajratiladi; daqiqasi va manbasi bir xil ko'rinsa — istalgan bittasi (hisobga ta'siri bir xil).
+      - Davomat'da tabel raqami ko'rinmaydi va qidiruv faqat ism bo'yicha: tabel → ism — **Xodimlar** bo'limining «Tabel» ustunidan;
+        so'ng Davomat'da oy → qidiruvga ism → sana katagi → «Kun tafsiloti» (vaqt, Keldi/Ketdi, manba: `Terminal (ko'chirilgan)` /
+        `qo'lda` — noutbuk nusxasi; telefon yoki terminal nomi — merge nusxasi).
       - **N ≤ 20** — buxgalter Davomat'da shu tabel va sana katagida `→ bekor:` vaqtidagi voqeani «Bekor qilish (sabab)» bilan
         bekor qiladi, sabab: `o'tkazishda takror (A10)` (texnik rejimda bekor qilish ishlaydi — 0.3.3 dan; qo'lda voqea qo'shish
         rejim o'chgach). Noutbuk nusxasi QOLADI. **Istisno:** buxgalter noutbuk nusxasini xato deb
