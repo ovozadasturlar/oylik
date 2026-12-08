@@ -188,6 +188,9 @@ public abstract class MergeInstallationScenarios : IAsyncLifetime
     protected async Task Real_merge_moves_everything_phone_keeps_working_and_agent_rejoins_without_duplicates()
     {
         var w = await SeedAsync();
+        const string hardwareId = "0123456789abcdef0123456789abcdef"; // 0.3.5: telefonning apparat identifikatori (qayta bog'lash uchun)
+        (await DbAsync(db => db.Devices.Where(d => d.InstallationId == w.A && d.Name == "Qorovul-1")
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.HardwareId, hardwareId)))).Should().Be(1);
         var bMaxSeqBefore = await DbAsync(db => db.Events.MaxAsync(e => e.Seq));
         var fingerprint = FingerprintOf((await MergeAsync(w, "--dry-run")).Output);
         (await CliAsync("maintenance", "on")).Code.Should().Be(AdminCli.Ok);
@@ -207,6 +210,7 @@ public abstract class MergeInstallationScenarios : IAsyncLifetime
         tap.DeviceId.Should().Be(w.TerminalDevice);
         tap.Seq.Should().BeGreaterThan(bMaxSeqBefore);
         var phoneDevice = await DbAsync(db => db.Devices.AsNoTracking().SingleAsync(d => d.InstallationId == w.B && d.Name == "Qorovul-1"));
+        phoneDevice.HardwareId.Should().Be(hardwareId, "0.3.5: ko'chgan telefon keyingi qayta bog'lashda ham taniladi");
         bEvents.Single(e => e.EmployeeId == w.BIds["1"]).DeviceId.Should().Be(phoneDevice.Id);
         var aLeft = await DbAsync(db => db.Events.AsNoTracking().Where(e => e.InstallationId == w.A).ToListAsync());
         aLeft.Should().HaveCount(2, "takror va sanadan oldingi A da qoladi");

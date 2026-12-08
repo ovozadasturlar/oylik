@@ -491,6 +491,8 @@ public static partial class Strings
         $"Отвязать «{name}»?\n\nТелефон больше не сможет отправлять данные; для повторной привязки нужен новый QR.");
     public static string DeviceActive => L("faol", "активен");
     public static string DeviceInactive => L("uzilgan", "отвязан");
+    /// <summary>0.3.5: «Telefonlar» ostidagi yig'ilgan guruh sarlavhasi.</summary>
+    public static string InactiveDevicesGroup(int count) => F($"Uzilganlar · {count}", $"Отвязанные · {count}");
     public static string DevicePaired(DateTimeOffset at) => F($"Bog'langan: {at:dd.MM.yyyy}", $"Привязан: {at:dd.MM.yyyy}");
     public static string DeviceLastSeen(DateTimeOffset at) => F($"Oxirgi: {at:dd.MM HH:mm}", $"Последний сеанс: {at:dd.MM HH:mm}");
     public static string PairTitle => L("Telefonni bog'lash", "Привязка телефона");
@@ -1152,6 +1154,8 @@ public static partial class Strings
         F($"oflayn · oxirgi aloqa {lastSeen:dd.MM HH:mm}", $"офлайн · последняя связь {lastSeen:dd.MM HH:mm}");
     public static string ComputerOfflineNeverSeen => L("oflayn · hali ulanmagan", "офлайн · ещё не подключался");
     public static string ComputerRevoked => L("bekor qilingan", "отозван");
+    /// <summary>0.3.5: «Kompyuterlar» ostidagi yig'ilgan guruh sarlavhasi.</summary>
+    public static string RevokedComputersGroup(int count) => F($"Bekor qilinganlar · {count}", $"Отозванные · {count}");
     public static string ComputerAdded(DateTimeOffset at) => F($"Qo'shilgan: {at:dd.MM.yyyy}", $"Добавлен: {at:dd.MM.yyyy}");
     public static string ComputerNeverSeen => L("hali ulanmagan", "ещё не подключался");
     public static string RevokeComputer => L("Bekor qilish", "Отозвать");

@@ -126,6 +126,7 @@ public sealed class V2SettingsTests : IAsyncLifetime
         (current.IsCurrent, current.CanRevoke, current.KindText, current.StateText)
             .Should().Be((true, false, Strings.ComputerKindDesktop, Strings.ComputerCurrent));
         current.LastSeenText.Should().NotBe(Strings.ComputerNeverSeen, "shu kalit bilan so'rov keldi");
+        (vm.HasRevokedComputers, vm.RevokedComputers.Count).Should().Be((false, 0), "0.3.5: bekor qilingan yo'q — guruh ko'rinmaydi");
 
         async Task<string> JoinAsync(ClientKind kind, string name)
         {
@@ -179,12 +180,23 @@ public sealed class V2SettingsTests : IAsyncLifetime
         await vm.Computers[1].RevokeCommand.ExecuteAsync(null);
         vm.Error.Should().BeNull();
         vm.Info.Should().Be(Strings.ComputerRevokedInfo("Kassa-PC"));
-        var revoked = vm.Computers.Single(c => c.Name == "Kassa-PC");
-        (revoked.IsRevoked, revoked.CanRevoke, revoked.StateText).Should().Be((true, false, Strings.ComputerRevoked));
-        vm.Computers.Last().Should().BeSameAs(revoked, "bekor qilinganlar oxirida");
-        otherAdmin.Computers.Single(c => c.Name == "Kassa-PC").IsRevoked.Should().BeFalse();
+        // 0.3.5: bekor qilingan — faol ro'yxatdan chiqadi, ostidagi yig'ilgan «Bekor qilinganlar · N» guruhida (bosilsa ochiladi)
+        vm.Computers.Select(c => c.Name).Should().Equal(current.Name, "Ombor-agent");
+        var revoked = vm.RevokedComputers.Should().ContainSingle().Subject;
+        (revoked.Name, revoked.IsRevoked, revoked.CanRevoke, revoked.StateText).Should().Be(("Kassa-PC", true, false, Strings.ComputerRevoked));
+        (vm.HasRevokedComputers, vm.ShowRevokedComputers, vm.RevokedComputersHeader)
+            .Should().Be((true, false, "▸ " + Strings.RevokedComputersGroup(1)), "sukut bo'yicha yig'ilgan");
+        Strings.RevokedComputersGroup(1).Should().Be("Bekor qilinganlar · 1");
+        vm.ToggleRevokedComputersCommand.Execute(null);
+        (vm.ShowRevokedComputers, vm.RevokedComputersHeader).Should().Be((true, "▾ " + Strings.RevokedComputersGroup(1)));
+        await vm.OnShownAgainAsync();
+        (vm.ShowRevokedComputers, vm.RevokedComputers.Single().Name).Should().Be((true, "Kassa-PC"), "qayta o'qishda ochiqligi saqlanadi");
+        vm.ToggleRevokedComputersCommand.Execute(null);
+        vm.ShowRevokedComputers.Should().BeFalse();
+        otherAdmin.Computers.Should().ContainSingle(c => c.Name == "Kassa-PC").Which.IsRevoked.Should().BeFalse();
         await otherAdmin.OnNudge(new SyncNudge(SyncTopic.Users));
-        otherAdmin.Computers.Single(c => c.Name == "Kassa-PC").IsRevoked.Should().BeTrue();
+        otherAdmin.Computers.Should().NotContain(c => c.Name == "Kassa-PC");
+        otherAdmin.RevokedComputers.Should().ContainSingle().Which.Name.Should().Be("Kassa-PC");
 
         var kassaHttp = _server.CreateClient();
         kassaHttp.DefaultRequestHeaders.Add(Api.ApiKeyHeader, kassaKey);
@@ -217,11 +229,45 @@ public sealed class V2SettingsTests : IAsyncLifetime
         _dialogs.Messages.Should().Contain(Strings.ConfirmDeactivateDevice("Qorovul-1"));
         vm.Devices.Single().IsActive.Should().BeTrue("«Yo'q» — o'zgarmaydi");
 
+        (vm.HasInactiveDevices, vm.InactiveDevices.Count).Should().Be((false, 0), "0.3.5: uzilgan yo'q — guruh ko'rinmaydi");
+
         _dialogs.Confirm = true;
         await vm.Devices.Single().DeactivateCommand.ExecuteAsync(null);
         vm.Error.Should().BeNull();
-        vm.Devices.Single().IsActive.Should().BeFalse();
-        vm.Devices.Single().StateText.Should().Be(Strings.DeviceInactive);
+        // 0.3.5: uzilgan telefon — faol ro'yxatdan chiqadi, ostidagi yig'ilgan «Uzilganlar · N» guruhida
+        (vm.Devices.Count, vm.HasNoDevices).Should().Be((0, true));
+        var gone = vm.InactiveDevices.Should().ContainSingle().Subject;
+        (gone.Name, gone.IsActive, gone.StateText).Should().Be(("Qorovul-1", false, Strings.DeviceInactive));
+        (vm.HasInactiveDevices, vm.ShowInactiveDevices, vm.InactiveDevicesHeader)
+            .Should().Be((true, false, "▸ " + Strings.InactiveDevicesGroup(1)), "sukut bo'yicha yig'ilgan");
+        Strings.InactiveDevicesGroup(1).Should().Be("Uzilganlar · 1");
+        vm.ToggleInactiveDevicesCommand.Execute(null);
+        (vm.ShowInactiveDevices, vm.InactiveDevicesHeader).Should().Be((true, "▾ " + Strings.InactiveDevicesGroup(1)));
+    }
+
+    /// <summary>
+    /// 0.3.5 (X3): terminal qatorlari (agent yaratgan va eski bazadan ko'chirishdagi «Terminal (ko'chirilgan)») — server IsTerminal bilan
+    /// beradi; «Telefonlar»da (faol ham, uzilgan ham) ko'rinmaydi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Terminal_rows_are_not_listed_as_phones()
+    {
+        var vm = await PageAsync();
+        var at = new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero);
+        vm.ShowDevices(
+        [
+            new(Guid.NewGuid(), "Terminal (ko'chirilgan)", at, null, true, IsTerminal: true),
+            new(Guid.NewGuid(), "Kirish", at, at, true, IsTerminal: true),
+            new(Guid.NewGuid(), "Eski terminal", at, at, false, IsTerminal: true),
+            new(Guid.NewGuid(), "Qorovul-1", at, at, true),
+            new(Guid.NewGuid(), "Qorovul-2", at.AddDays(1), at, false),
+        ]);
+        vm.Devices.Select(d => d.Name).Should().Equal("Qorovul-1");
+        vm.InactiveDevices.Select(d => d.Name).Should().Equal("Qorovul-2");
+        vm.InactiveDevicesHeader.Should().Be("▸ " + Strings.InactiveDevicesGroup(1));
+
+        vm.ShowDevices([new(Guid.NewGuid(), "Terminal (ko'chirilgan)", at, null, true, IsTerminal: true)]);
+        (vm.Devices.Count, vm.HasNoDevices, vm.HasInactiveDevices).Should().Be((0, true, false), "faqat terminal — telefon yo'q");
     }
 
     [AvaloniaFact]
@@ -666,12 +712,16 @@ public sealed class V2SettingsLayoutTests : IDisposable
             [ApiV2.Routes.Users] = Enum.GetValues<UserRole>().Select((r, i) => new UserDto(i == 0 ? SelfId : Guid.NewGuid(),
                 $"login_juda_uzun_{i}_buxgalteriya", "Баходир ака Алишер ўғли Жамшидов-Бекзодов", r, i != 2, now, "v")).ToList(),
             [ApiV2.Routes.Sessions] = Enumerable.Range(0, 12).Select(i => new SessionDto(Guid.NewGuid(), SelfId, "x", "pc", now, now, now)).ToList(),
-            [ApiV2.Routes.AdminKeys] = new List<ApiKeyDto>
-            {
+            [ApiV2.Routes.AdminKeys] = new List<ApiKeyDto>(
+            [
                 new(Guid.NewGuid(), "BUXGALTERIYA-KOMPYUTERI-01 (asosiy ofis, 2-qavat, bosh hisobchi xonasi)", ClientKind.Desktop, now, now, false, true),
                 new(Guid.NewGuid(), "Agent (ishlab chiqarish sexi, 2-zavod kompyuteri, terminal yonida)", ClientKind.Agent, now, null, false, false),
                 new(Guid.NewGuid(), "Eski noutbuk (o'g'irlangan, 2026-yil oktyabr)", ClientKind.Desktop, now, now, true, false),
-            },
+                // 0.3.5: ko'p bekor qilingan (qayta ulanishlar tarixi) — yig'ilgan guruh ochiq holda ham sig'adi
+                ..Enumerable.Range(1, 6).Select(i => new ApiKeyDto(Guid.NewGuid(),
+                    $"BUXGALTERIYA-KOMPYUTERI-0{i} (agent) — eski ulanish, qayta o'rnatishdan oldin", i % 2 == 0 ? ClientKind.Agent : ClientKind.Desktop,
+                    now.AddDays(-i), now.AddDays(-i), true, false)),
+            ]),
             [ApiV2.Routes.Terminals] = new List<TerminalViewDto>
             {
                 new(new TerminalConfigDto("FX1234567890ABCDEF", "Asosiy kirish eshigi (ma'muriy bino, 1-qavat, qorovulxona yonida)", TerminalMode.Button, false,
@@ -687,10 +737,21 @@ public sealed class V2SettingsLayoutTests : IDisposable
         await vm.LoadAsync();
         vm.Error.Should().BeNull();
         vm.Users.Should().HaveCount(Enum.GetValues<UserRole>().Length);
+        // 0.3.5: telefonlar (FakeApi'da KeyApi yo'q — karta qo'lda ko'rsatiladi): uzun nomlar, ko'p uzilgan, terminal qatorlari ko'rinmaydi
+        vm.ShowDevices(
+        [
+            new(Guid.NewGuid(), "Terminal (ko'chirilgan)", now, null, true, IsTerminal: true),
+            ..Enumerable.Range(1, 3).Select(i => new DeviceDto(Guid.NewGuid(), $"Qorovul-{i} — Samsung Galaxy A54 (asosiy darvoza, tungi smena posti)", now, now, true)),
+            ..Enumerable.Range(4, 5).Select(i => new DeviceDto(Guid.NewGuid(), $"Qorovul-{i} — eski telefon (almashtirilgan, ekrani singan, 2026-yil)", now, now, false)),
+        ]);
+        (vm.Devices.Count, vm.InactiveDevices.Count, vm.RevokedComputers.Count).Should().Be((3, 5, 7));
+        vm.ShowInactiveDevices = true;
+        vm.ShowRevokedComputers = true;
 
         var page = new SettingsPage { DataContext = vm };
         _window = new Window { Content = new Border { Margin = new Thickness(232, 0, 0, 0), Child = page }, Width = 1366, Height = 768 };
         _window.Show();
+        page.FindControl<Border>("PhonesCard")!.IsVisible = true;
         for (var i = 0; i < 3; i++)
         {
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -724,6 +785,24 @@ public sealed class V2SettingsLayoutTests : IDisposable
         // B4 (1h): «Bekor qilish» faqat faol, joriy bo'lmagan kalitda
         page.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "ComputersList").GetVisualDescendants().OfType<Button>()
             .Where(b => b.IsEffectivelyVisible).Should().ContainSingle().Which.Content.Should().Be(Strings.RevokeComputer);
+
+        // 0.3.5: ochiq guruhlar ko'rinadi (qatorlari tugmasiz), sarlavha soni bilan; terminal qatori telefon ro'yxatida yo'q
+        ItemsControl List(string name) => page.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == name);
+        foreach (var (list, rows) in new[] { ("RevokedComputersList", 7), ("InactiveDevicesList", 5), ("DevicesList", 3) })
+        {
+            List(list).IsEffectivelyVisible.Should().BeTrue($"{lang}: {list}");
+            List(list).GetVisualDescendants().OfType<TextBlock>()
+                .Count(t => t.IsEffectivelyVisible && t.Text is { Length: > 0 } text
+                            && text == ((t.DataContext as DeviceRowV2)?.Name ?? (t.DataContext as ComputerRowV2)?.Name))
+                .Should().Be(rows, $"{lang}: {list} qatorlari (nom matni)");
+        }
+        foreach (var list in new[] { "RevokedComputersList", "InactiveDevicesList" })
+            List(list).GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).Should().BeEmpty($"{lang}: {list} — tugmasiz");
+        page.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RevokedComputersToggle").Content
+            .Should().Be("▾ " + Strings.RevokedComputersGroup(7));
+        page.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "InactiveDevicesToggle").Content
+            .Should().Be("▾ " + Strings.InactiveDevicesGroup(5));
+        page.GetVisualDescendants().OfType<TextBlock>().Should().NotContain(t => t.Text == "Terminal (ko'chirilgan)");
     }
 
     private static readonly Guid SelfId = Guid.NewGuid();

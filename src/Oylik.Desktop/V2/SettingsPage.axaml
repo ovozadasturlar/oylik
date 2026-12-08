@@ -18,7 +18,50 @@
     <Style Selector="TextBlock.drift.warn">
       <Setter Property="Foreground" Value="{DynamicResource NegativeBrush}" />
     </Style>
+    <!-- 0.3.5: yig'iladigan guruh sarlavhasi (Telefonlar → Uzilganlar, Kompyuterlar → Bekor qilinganlar) -->
+    <Style Selector="Button.group">
+      <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="Margin" Value="0,4,0,0" />
+    </Style>
   </UserControl.Styles>
+  <UserControl.Resources>
+    <!-- Faol va yig'ilgan ro'yxat bir xil qator shablonida -->
+    <DataTemplate x:Key="DeviceRowTemplate" x:DataType="v2:DeviceRowV2">
+      <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,8">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="{r:T DeactivateDevice}" Command="{Binding DeactivateCommand}" IsVisible="{Binding IsActive}"
+                  VerticalAlignment="Center" Margin="12,0,0,0" />
+          <StackPanel Spacing="2">
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <WrapPanel ItemSpacing="12">
+              <TextBlock Text="{Binding StateText}" Classes="muted" />
+              <TextBlock Text="{Binding PairedText}" Classes="muted" />
+              <TextBlock Text="{Binding LastSeenText}" Classes="muted" />
+            </WrapPanel>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+    </DataTemplate>
+    <DataTemplate x:Key="ComputerRowTemplate" x:DataType="v2:ComputerRowV2">
+      <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,8">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="{r:T RevokeComputer}" Command="{Binding RevokeCommand}" IsVisible="{Binding CanRevoke}"
+                  VerticalAlignment="Center" Margin="12,0,0,0" />
+          <StackPanel Spacing="2">
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <WrapPanel ItemSpacing="12">
+              <TextBlock Text="{Binding KindText}" Classes="muted" />
+              <TextBlock Text="{Binding StateText}" Classes="muted" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding AddedText}" Classes="muted" />
+              <TextBlock Text="{Binding LastSeenText}" Classes="muted" IsVisible="{Binding ShowLastSeen}" />
+            </WrapPanel>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+    </DataTemplate>
+  </UserControl.Resources>
   <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="24,20,24,24" Spacing="16" MaxWidth="820" HorizontalAlignment="Left">
       <TextBlock Text="{r:T NavSettings}" Classes="h1" />
@@ -288,26 +331,12 @@
             <Button x:Name="ShowPhoneQrButton" Content="{r:T ShowQr}" Command="{Binding ShowPhoneQrCommand}" />
           </WrapPanel>
           <TextBlock Text="{r:T NoDevices}" FontStyle="Italic" IsVisible="{Binding HasNoDevices}" TextWrapping="Wrap" />
-          <ItemsControl ItemsSource="{Binding Devices}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="v2:DeviceRowV2">
-                <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,8">
-                  <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="{r:T DeactivateDevice}" Command="{Binding DeactivateCommand}" IsVisible="{Binding IsActive}"
-                            VerticalAlignment="Center" Margin="12,0,0,0" />
-                    <StackPanel Spacing="2">
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                      <WrapPanel ItemSpacing="12">
-                        <TextBlock Text="{Binding StateText}" Classes="muted" />
-                        <TextBlock Text="{Binding PairedText}" Classes="muted" />
-                        <TextBlock Text="{Binding LastSeenText}" Classes="muted" />
-                      </WrapPanel>
-                    </StackPanel>
-                  </DockPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+          <ItemsControl x:Name="DevicesList" ItemsSource="{Binding Devices}" ItemTemplate="{StaticResource DeviceRowTemplate}" />
+          <!-- 0.3.5: uzilgan telefonlar — yig'ilgan (N=0 — ko'rinmaydi) -->
+          <Button x:Name="InactiveDevicesToggle" Classes="link group" Content="{Binding InactiveDevicesHeader}"
+                  Command="{Binding ToggleInactiveDevicesCommand}" IsVisible="{Binding HasInactiveDevices}" />
+          <ItemsControl x:Name="InactiveDevicesList" ItemsSource="{Binding InactiveDevices}" ItemTemplate="{StaticResource DeviceRowTemplate}"
+                        IsVisible="{Binding ShowInactiveDevices}" Opacity="0.7" />
         </StackPanel>
       </Border>
 
@@ -316,27 +345,12 @@
         <StackPanel Spacing="10">
           <TextBlock Text="{r:T ComputersSection}" Classes="section" />
           <TextBlock Text="{r:T ComputersHint}" Classes="muted" TextWrapping="Wrap" />
-          <ItemsControl x:Name="ComputersList" ItemsSource="{Binding Computers}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="v2:ComputerRowV2">
-                <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,8">
-                  <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="{r:T RevokeComputer}" Command="{Binding RevokeCommand}" IsVisible="{Binding CanRevoke}"
-                            VerticalAlignment="Center" Margin="12,0,0,0" />
-                    <StackPanel Spacing="2">
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                      <WrapPanel ItemSpacing="12">
-                        <TextBlock Text="{Binding KindText}" Classes="muted" />
-                        <TextBlock Text="{Binding StateText}" Classes="muted" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding AddedText}" Classes="muted" />
-                        <TextBlock Text="{Binding LastSeenText}" Classes="muted" IsVisible="{Binding ShowLastSeen}" />
-                      </WrapPanel>
-                    </StackPanel>
-                  </DockPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+          <ItemsControl x:Name="ComputersList" ItemsSource="{Binding Computers}" ItemTemplate="{StaticResource ComputerRowTemplate}" />
+          <!-- 0.3.5: bekor qilingan kalitlar (tarix) — yig'ilgan (N=0 — ko'rinmaydi) -->
+          <Button x:Name="RevokedComputersToggle" Classes="link group" Content="{Binding RevokedComputersHeader}"
+                  Command="{Binding ToggleRevokedComputersCommand}" IsVisible="{Binding HasRevokedComputers}" />
+          <ItemsControl x:Name="RevokedComputersList" ItemsSource="{Binding RevokedComputers}" ItemTemplate="{StaticResource ComputerRowTemplate}"
+                        IsVisible="{Binding ShowRevokedComputers}" Opacity="0.7" />
         </StackPanel>
       </Border>
 

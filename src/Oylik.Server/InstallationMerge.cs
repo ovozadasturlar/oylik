@@ -465,7 +465,7 @@ public static class InstallationMerge
                 db.Devices.Add(new Device
                 {
                     Id = p.Id, InstallationId = o.To, Name = p.Name, TokenHash = p.TokenHash, PairedAt = p.PairedAt, LastSeenAt = p.LastSeenAt,
-                    IsActive = p.IsActive,
+                    IsActive = p.IsActive, HardwareId = p.HardwareId, // 0.3.5: keyingi qayta bog'lash shu telefonni taniydi
                 });
         }
 

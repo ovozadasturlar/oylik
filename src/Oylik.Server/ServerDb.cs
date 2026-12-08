@@ -84,6 +84,14 @@ public sealed class Device
     public DateTimeOffset PairedAt { get; set; }
     public DateTimeOffset? LastSeenAt { get; set; }
     public bool IsActive { get; set; } = true;
+
+    /// <summary>
+    /// 0.3.5: telefonning xeshlangan apparat identifikatori (bog'lash so'rovidan; faqat [0-9a-f], ≤ <see cref="HardwareIdMaxLength"/>).
+    /// Shu o'rnatmada shu identifikator bilan qayta bog'lansa eski faol qurilma uziladi. Terminal qatori va eski telefonlar — null.
+    /// </summary>
+    public string? HardwareId { get; set; }
+
+    public const int HardwareIdMaxLength = 64;
 }
 
 public sealed class PairingCode
@@ -384,6 +392,7 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
             // telefon: SHA-256 hex (64); terminal: "terminal:{o'rnatma}:{id}" (74) — ikkalasi ham global unique
             e.Property(x => x.TokenHash).HasMaxLength(100).IsRequired();
             e.HasIndex(x => x.TokenHash).IsUnique();
+            e.Property(x => x.HardwareId).HasMaxLength(Device.HardwareIdMaxLength);
         });
 
         b.Entity<PairingCode>(e =>

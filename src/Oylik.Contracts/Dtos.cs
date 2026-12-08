@@ -83,13 +83,18 @@ public sealed record PairingQrPayload(string Server, Guid InstallationId, string
 /// POST /api/devices/pair. QR'dan bog'lanishda <paramref name="InstallationId"/> beriladi; qo'lda (TZ: "URL + kod") — null,
 /// server o'rnatmani faol (muddati o'tmagan, ishlatilmagan) kod bo'yicha o'zi topadi. Endpoint urinishlar soni bo'yicha cheklanadi.
 /// </summary>
-public sealed record PairDeviceRequest(Guid? InstallationId, string Code, string DeviceName);
+/// <param name="HardwareId">0.3.5: telefonning doimiy, xeshlangan identifikatori (Android ANDROID_ID'dan SHA-256, 32 kichik hex; xom qiymat
+/// yuborilmaydi). Server shu o'rnatmada shu identifikatorli eski faol telefonni uzadi — qayta bog'lash dublikat yaratmaydi. null — eski
+/// ilova yoki aniqlab bo'lmadi (hech narsa almashtirilmaydi; telefon nomi foydalanuvchi kiritadi — nom bo'yicha moslanmaydi).</param>
+public sealed record PairDeviceRequest(Guid? InstallationId, string Code, string DeviceName, string? HardwareId = null);
 
 /// <summary>InstallationId — qaysi o'rnatmaga ulangani (qo'lda bog'lashda telefon uni faqat shu javobdan biladi).</summary>
 public sealed record PairDeviceResponse(Guid DeviceId, string DeviceToken, Guid InstallationId);
 
 /// <summary>GET /api/devices (desktop, X-Api-Key) — bog'langan qurilmalar ro'yxati (TZ 5.6, status qatori).</summary>
-public sealed record DeviceDto(Guid Id, string Name, DateTimeOffset PairedAt, DateTimeOffset? LastSeenAt, bool IsActive);
+/// <param name="IsTerminal">0.3.5: voqea manbasi terminal (agent yaratgan terminal qatori yoki eski bazadan ko'chirishdagi «Terminal
+/// (ko'chirilgan)») — telefon emas; desktop «Telefonlar» ro'yxatida ko'rsatilmaydi. Davomat manba nomi o'zgarmaydi.</param>
+public sealed record DeviceDto(Guid Id, string Name, DateTimeOffset PairedAt, DateTimeOffset? LastSeenAt, bool IsActive, bool IsTerminal = false);
 
 // ---------- Xodimlar ----------
 

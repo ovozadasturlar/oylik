@@ -146,8 +146,10 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
         (await (await _server.AdminAsync(desktop2)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Asosiy darvoza");
         (await (await _server.AdminAsync(_desktop)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).Name.Should().Be("Kirish");
 
-        // bekor qilish ham faqat o'z o'rnatmasida
-        (await (await _server.AdminAsync(desktop2)).PostAsync(Api.Routes.DeactivateDevice(deviceId), null)).EnsureSuccessStatusCode();
+        // 0.3.5: terminal qatorini /devices orqali uzib bo'lmaydi (409) — hech bir o'rnatmada o'zgarmaydi
+        (await (await _server.AdminAsync(desktop2)).PostAsync(Api.Routes.DeactivateDevice(deviceId), null)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await (await _server.AdminAsync(desktop2)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId)
+            .Should().Match<DeviceDto>(d => d.IsActive && d.IsTerminal);
         (await (await _server.AdminAsync(_desktop)).GetFromJsonAsync<List<DeviceDto>>(Api.Routes.Devices, Api.Json))!.Single(d => d.Id == deviceId).IsActive.Should().BeTrue();
     }
 

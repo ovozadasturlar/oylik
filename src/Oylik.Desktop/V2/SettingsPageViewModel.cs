@@ -655,18 +655,41 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             await copy(Strings.JoinCopyText(InstallationIdText, code));
     }
 
+    /// <summary>Faol telefonlar (sukut bo'yicha ko'rinadi).</summary>
     public ObservableCollection<DeviceRowV2> Devices { get; } = [];
+
+    /// <summary>0.3.5: uzilgan telefonlar — ro'yxat ostida yig'ilgan («Uzilganlar · N», bosilsa ochiladi).</summary>
+    public ObservableCollection<DeviceRowV2> InactiveDevices { get; } = [];
+
+    /// <summary>Faol telefon yo'q (uzilganlari bo'lishi mumkin — ular yig'ilgan).</summary>
     [ObservableProperty] private bool _hasNoDevices = true;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InactiveDevicesHeader))] private bool _showInactiveDevices;
+    public bool HasInactiveDevices => InactiveDevices.Count > 0;
+    public string InactiveDevicesHeader => GroupHeader(Strings.InactiveDevicesGroup(InactiveDevices.Count), ShowInactiveDevices);
+
+    [RelayCommand]
+    private void ToggleInactiveDevices() => ShowInactiveDevices = !ShowInactiveDevices;
+
+    /// <summary>Yig'iladigan guruh sarlavhasi: ▸ yopiq, ▾ ochiq.</summary>
+    private static string GroupHeader(string text, bool open) => (open ? "▾ " : "▸ ") + text;
 
     /// <summary>Oxirgi ko'rsatilgan telefon QR'i (test va jurnal uchun).</summary>
     public PairingQrPayload? LastPhoneQr { get; private set; }
 
-    private void ShowDevices(IEnumerable<DeviceDto> devices)
+    /// <summary>
+    /// 0.3.5: terminal qatorlari (agent yaratgan, eski bazadan ko'chirishdagi «Terminal (ko'chirilgan)») telefon emas — ko'rsatilmaydi
+    /// (Davomat'dagi manba nomi serverdan, bunga bog'liq emas). Faollari — ro'yxatda, uzilganlari — yig'ilgan guruhda.
+    /// </summary>
+    public void ShowDevices(IEnumerable<DeviceDto> devices)
     {
         Devices.Clear();
-        foreach (var d in devices.OrderByDescending(d => d.IsActive).ThenBy(d => d.PairedAt))
-            Devices.Add(new DeviceRowV2(d, _zone, DeactivateDeviceAsync));
+        InactiveDevices.Clear();
+        foreach (var d in devices.Where(d => !d.IsTerminal).OrderBy(d => d.PairedAt))
+            (d.IsActive ? Devices : InactiveDevices).Add(new DeviceRowV2(d, _zone, DeactivateDeviceAsync));
         HasNoDevices = Devices.Count == 0;
+        OnPropertyChanged(nameof(HasInactiveDevices));
+        OnPropertyChanged(nameof(InactiveDevicesHeader));
     }
 
     private Task ReloadDevicesAsync() => KeyApi is { } api
@@ -699,15 +722,29 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
 
     // ---------- B4 (1h): Kompyuterlar — mashina kalitlari (Admin; o'tkazish yo'riqnomasi §1.9/§1.10) ----------
 
+    /// <summary>Faol kalitlar (sukut bo'yicha ko'rinadi).</summary>
     public ObservableCollection<ComputerRowV2> Computers { get; } = [];
 
-    /// <summary>Server tartibi: faollari oldin, qo'shilgan vaqti bo'yicha.</summary>
-    private void ShowComputers(IEnumerable<ApiKeyDto> keys)
+    /// <summary>0.3.5: bekor qilingan kalitlar (tarix) — ro'yxat ostida yig'ilgan («Bekor qilinganlar · N», bosilsa ochiladi).</summary>
+    public ObservableCollection<ComputerRowV2> RevokedComputers { get; } = [];
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RevokedComputersHeader))] private bool _showRevokedComputers;
+    public bool HasRevokedComputers => RevokedComputers.Count > 0;
+    public string RevokedComputersHeader => GroupHeader(Strings.RevokedComputersGroup(RevokedComputers.Count), ShowRevokedComputers);
+
+    [RelayCommand]
+    private void ToggleRevokedComputers() => ShowRevokedComputers = !ShowRevokedComputers;
+
+    /// <summary>Server tartibi (faollari oldin, qo'shilgan vaqti bo'yicha) har guruh ichida saqlanadi.</summary>
+    public void ShowComputers(IEnumerable<ApiKeyDto> keys)
     {
         Computers.Clear();
+        RevokedComputers.Clear();
         var now = _clock.GetUtcNow();
         foreach (var k in keys)
-            Computers.Add(new ComputerRowV2(k, _zone, now, RevokeComputerAsync));
+            (k.IsRevoked ? RevokedComputers : Computers).Add(new ComputerRowV2(k, _zone, now, RevokeComputerAsync));
+        OnPropertyChanged(nameof(HasRevokedComputers));
+        OnPropertyChanged(nameof(RevokedComputersHeader));
     }
 
     private Task ReloadComputersAsync() =>
@@ -808,8 +845,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
             u.RefreshTexts();
         ShowSchedules(Schedules.Select(s => s.Dto).ToList());
         ShowTerminals(Terminals.Select(t => t.View).ToList());
-        ShowDevices(Devices.Select(d => d.Dto).ToList());
-        ShowComputers(Computers.Select(c => c.Dto).ToList());
+        ShowDevices(Devices.Concat(InactiveDevices).Select(d => d.Dto).ToList());
+        ShowComputers(Computers.Concat(RevokedComputers).Select(c => c.Dto).ToList());
         OnPropertyChanged(nameof(LanguageIndex));
         OnPropertyChanged(nameof(ServerStateText));
         OnPropertyChanged(nameof(RealtimeText));

@@ -1,7 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Oylik.Client;
 using Oylik.Client.Connection;
 using Oylik.Core.Domain;
@@ -147,6 +149,8 @@ public partial class App
                 Render(window, Path.Combine(folder, $"V2-{item.Page}.png"));
                 if (shell.CurrentPage is PayrollPageViewModel payroll && payroll.Rows.Count > 0)
                     await SnapshotPdfsAsync(window, payroll, folder);
+                if (shell.CurrentPage is SettingsPageViewModel settingsPage)
+                    await SnapshotSettingsCardsAsync(window, settingsPage, folder);
             }
             shell.ShowMissing("Connection refused (192.0.2.10:5000)");
             shell.RetryText = Strings.ServerRetryIn(5);
@@ -154,6 +158,32 @@ public partial class App
             Render(window, Path.Combine(folder, "V2-ServerMissing-over-workspace.png"));
         }
         desktop.Shutdown();
+    }
+
+    /// <summary>
+    /// 0.3.5: Sozlamalar sahifasi uzun — «Telefonlar» va «Kompyuterlar» kartalari alohida kadrda (sahifa karta boshiga suriladi):
+    /// avval sukut holatida (uzilgan/bekor qilinganlar yig'ilgan), keyin guruhlar ochiq — <c>V2-Settings-Phones[-open].png</c>,
+    /// <c>V2-Settings-Computers[-open].png</c>. Tugagach sahifa avvalgi holatiga qaytadi.
+    /// </summary>
+    private static async Task SnapshotSettingsCardsAsync(Window window, SettingsPageViewModel page, string folder)
+    {
+        if (window.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault(s => s.Name == "Scroller") is not { Content: Visual content } scroller)
+            return;
+        foreach (var open in new[] { false, true })
+        {
+            page.ShowInactiveDevices = page.ShowRevokedComputers = open;
+            foreach (var name in new[] { "Phones", "Computers" })
+            {
+                await Task.Delay(200);
+                if (content.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => c.Name == name + "Card" && c.IsEffectivelyVisible) is not { } card)
+                    continue;
+                scroller.Offset = new Vector(0, Math.Max(0, (card.TranslatePoint(default, content)?.Y ?? 0) - 16));
+                await Task.Delay(300);
+                Render(window, Path.Combine(folder, $"V2-Settings-{name}{(open ? "-open" : "")}.png"));
+            }
+        }
+        page.ShowInactiveDevices = page.ShowRevokedComputers = false;
+        scroller.Offset = default;
     }
 
     /// <summary>

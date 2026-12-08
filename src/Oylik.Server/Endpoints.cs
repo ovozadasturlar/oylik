@@ -361,6 +361,26 @@ public static class Endpoints
         }
 
         match.UsedAt = now;
+        // 0.3.5: shu telefondan qayta bog'lash — shu o'rnatmadagi shu apparat identifikatorli faol qurilma uziladi («Uzish» bilan bir xil:
+        // IsActive=false, token yaroqsiz). Nom bo'yicha moslanmaydi (nomni odam kiritadi — ikki haqiqiy telefon bir xil nomda bo'lishi mumkin).
+        var hardwareId = ValidMachineId(req.HardwareId);
+        if (hardwareId is not null)
+            foreach (var old in await db.Devices.Where(d => d.InstallationId == match.InstallationId && d.IsActive && d.HardwareId == hardwareId).ToListAsync())
+            {
+                old.IsActive = false;
+                db.AuditLog.Add(new AuditRecord
+                {
+                    InstallationId = match.InstallationId,
+                    At = now,
+                    Machine = req.DeviceName.Trim(),
+                    IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+                    Entity = "Device",
+                    EntityId = old.Id,
+                    Field = "Replaced",
+                    NewValue = V2.V2Audit.Clip(old.Name),
+                    Comment = "shu telefondan qayta bog'lash",
+                });
+            }
         var token = Secrets.NewToken();
         var device = new Device
         {
@@ -370,6 +390,7 @@ public static class Endpoints
             TokenHash = Secrets.Hash(token),
             PairedAt = now,
             LastSeenAt = now,
+            HardwareId = hardwareId,
         };
         db.Devices.Add(device);
         await db.SaveChangesAsync();
@@ -387,9 +408,15 @@ public static class Endpoints
             .ToListAsync();
         return Results.Ok(devices
             .OrderBy(d => d.PairedAt)
-            .Select(d => new DeviceDto(d.Id, d.Name, d.PairedAt, d.LastSeenAt, d.IsActive))
+            .Select(ToDto)
             .ToList());
     }
+
+    /// <summary>0.3.5: terminal qatori (agent yaratgan yoki eski bazadan ko'chirishdagi «Terminal (ko'chirilgan)») — telefon emas.</summary>
+    private static DeviceDto ToDto(Device d) => new(d.Id, d.Name, d.PairedAt, d.LastSeenAt, d.IsActive, TerminalDevices.IsTerminal(d));
+
+    /// <summary>0.3.5: terminal qatorini telefon kabi uzib bo'lmaydi — u agentdan boshqariladi (uzish voqealarni to'xtatmas edi ham).</summary>
+    public const string TerminalNotDeactivatable = "Terminal qurilmasini bu yerda uzib bo'lmaydi — u agent sozlamalarida (Terminallar) boshqariladi.";
 
     private static async Task<IResult> DeactivateDevice(Guid id, HttpContext http, ServerDb db, SyncNotifier sync)
     {
@@ -397,13 +424,15 @@ public static class Endpoints
         var device = await db.Devices.FirstOrDefaultAsync(d => d.Id == id && d.InstallationId == caller.InstallationId);
         if (device is null)
             return Problem(StatusCodes.Status404NotFound, "Qurilma topilmadi.");
+        if (TerminalDevices.IsTerminal(device))
+            return Problem(StatusCodes.Status409Conflict, TerminalNotDeactivatable);
         if (device.IsActive)
         {
             device.IsActive = false;
             await db.SaveChangesAsync();
             sync.Nudge(caller.InstallationId, SyncTopic.Devices);
         }
-        return Results.Ok(new DeviceDto(device.Id, device.Name, device.PairedAt, device.LastSeenAt, device.IsActive));
+        return Results.Ok(ToDto(device));
     }
 
     // ---------- Xodimlar ----------
