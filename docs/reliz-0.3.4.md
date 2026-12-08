@@ -13,7 +13,7 @@ Desktop, agent va server birga yangilanadi; APK o'zgarmagan.
 | `agent.secrets`: xizmat traydagi yangi kalitni eski nusxasi bilan ustidan yozmaydi (yozuv fayl holatidan) | Data/Agent | — |
 | Avtomatik tabel — 1..999 999 dagi eng kattasi + 1, kompyuterdan mustaqil (Xodimlar va Excel importi bir qoida) | Server | api-v2 |
 | Xodim kartasidagi Oklad/qo'lda Kunlik — karta va barcha ochiq oy qatorlari (yopiq oy o'zgarmaydi) | Core, Server | TZ R9 |
-| «Kompyuterlar»: onlayn/oflayn (3 daqiqa; hub ulanishi ham hisoblanadi), JOIN'dan keyin va sahifaga qaytganda yangilanadi | Server, Desktop | — |
+| «Kompyuterlar»: onlayn/oflayn (3 daqiqa; hub ulanishi ham hisoblanadi), JOIN'dan keyin, kalit birinchi marta yoki 3 daqiqadan ortiq jimlikdan keyin ko'ringanda va sahifaga qaytganda o'zi yangilanadi | Server, Desktop | — |
 | Yo'l-ko'rsatma matnlari: «Kompyuter uchun kod», «Agent uchun kod», «Sozlamalar → Telefonlar»; agentda «tabel 0 dan» olib tashlandi | Desktop, Agent | — |
 
 Yangilashdan keyin: eski (0.3.3 gacha) kalitlarda identifikator yo'q — birinchi qayta ulanishda nom bo'yicha almashtiriladi; ulanib
