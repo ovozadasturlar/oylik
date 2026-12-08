@@ -173,6 +173,7 @@ Oylik.sln
 - **R7.** Yopiq oy — faqat o'qish: DaysWorked, DailyRate, MonthlySalary, avanslar o'zgarmaydi.
 - **R8.** Qayta ochish (`Reopen`): istalgan yopiq oy qayta ochiladi; undan keyingi barcha yopiq oylar ham (eng yangisidan boshlab) qayta ochiladi — zanjir buzilmasin (mijoz talabi, 2026-12-03; tasdiqda ro'yxat ko'rsatiladi). Har bir qayta ochilgan oy manba bo'lgan CarryOverDebt yozuvlari keyingi oydan o'chiriladi; Status = Open; Schedule qatorlari H10 bo'yicha qayta hisoblanadi. Qayta yopish tartib bilan (R6.5), har yopishda R6 qaytadan ishlaydi. Audit har oy uchun yoziladi.
 - **R9.** Ochiq oyda qatorda Oklad/Kunlik o'zgartirilsa → shu oy nusxasi **va** xodim kartasidagi joriy qiymat ikkalasi yangilanadi (keyingi oylar uchun). Yopiq oylar o'zgarmaydi.
+  Teskarisi ham (foydalanuvchi qarori, 2026-12-08, 0.3.4): xodim kartasida (Xodimlar bo'limi) Oklad yoki qo'lda Kunlik o'zgartirilsa → karta **va** shu xodimning barcha ochiq oylardagi qatorlari yangilanadi; yopiq oylar o'zgarmaydi. Sabab: Xodimlar'da qo'shilgan yangi xodim ochiq oyga oklad 0 bilan tushib, keyin kiritilgan oklad oyga o'tmay qolardi.
 - **R10.** Qatorni oydan olib tashlash: faqat `DaysWorked = 0` va avans yo'q bo'lsa; aks holda taqiqlanadi.
 - **R11.** Qisqa kiritish (`ShortInputEnabled`, sozlamada o'chiriladi): Oklad katagida qiymat < 1 000 → × 1 000 000 (`6` → 6 000 000, `6,5` → 6 500 000); Kunlik va Avans katagida qiymat < 10 000 → × 1 000 (`200` → 200 000, `1500` → 1 500 000). Kiritilgach to'liq raqam ko'rsatiladi.
 

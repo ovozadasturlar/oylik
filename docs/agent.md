@@ -24,7 +24,9 @@ Sikl (har 10 s; server turtkisi — SignalR — kelganda darhol):
 - **Import** terminal → server: terminalda bor, serverda yo'q tabel → yangi xodim (ism terminaldan) serverga (`PUT /api/employees`,
   agent kaliti faqat yangi tabel yaratadi). Shunda yuz terminalning o'zida olinadi, desktop o'rnatish shart emas.
 - IP o'zgarsa terminal seriya raqami bo'yicha tarmoqdan qayta topiladi (20 s → 2 daqiqagacha pauza bilan).
-- Bir baza uchun ikkinchi agent ishga tushmaydi (mutex band bo'lsa darhol chiqadi).
+- **Bitta kompyuterda bitta agent** (0.3.4; `--home`/`OYLIK_HOME` papkasidan mustaqil — `Global\Oylik.Agent.Engine` va
+  `Global\Oylik.Agent.Tray` qulflari): argumentsiz qayta ishga tushirish ishlab turgan agentning «Sozlamalar…» oynasini ochadi
+  (javob bo'lmasa — «Oylik agent bu kompyuterda allaqachon ishlayapti» xabari); `--service`/`--no-tray`/`--tray` takrori jim chiqadi.
 - Log: `<papka>\logsgent-YYYYMMDD.log`.
 
 ## Agent ishlayotganini qanday ko'rish mumkin
@@ -79,9 +81,12 @@ Terminal turgan tarmoqdagi kompyuterda **faqat `Oylik.Agent.exe`** turadi: deskt
 terminal davomatini va terminalda qo'shilgan xodimlarni serverga yetkazadi. Yuz terminalning o'zida olinadi (terminal menyusi:
 foydalanuvchi qo'shish → yuz).
 
-1. **Asosiy kompyuterda** (desktop, serverga ulangan): Sozlamalar → Server → «Ulanish kodi yaratish». Kod 6 xonali, 10 daqiqa
+1. **Asosiy kompyuterda** (desktop, serverga ulangan): Sozlamalar → «Ulanish kodi» → **«Agent uchun kod»**. Kod 6 xonali, 10 daqiqa
    amal qiladi, bir martalik. Shu ekrandagi **Kompyuter ID** ham kerak bo'ladi.
-2. **Agent kompyuterida** `Oylik.Agent.exe` ni ishga tushiring (B variant — Startup; yuqorida). Tray ikonasi → o'ng tugma → **«Sozlamalar…»**.
+2. **Agent kompyuterida** `Oylik.Agent.exe` ni ishga tushiring (B variant — Startup; yuqorida). Agent hali serverga ulanmagan bo'lsa
+   «Sozlamalar» oynasi (Server bo'limi) o'zi ochiladi (0.3.4); keyinchalik — soat yonidagi **^** → Oylik agent ikonasi → o'ng tugma →
+   **«Sozlamalar…»**. Shu kompyuterdan qayta ulanish (yangi kod bilan) server shu o'rnatmadagi shu kompyuterning eski agent kalitini
+   o'zi bekor qiladi (0.3.4) — «Kompyuterlar» ro'yxatida dublikat paydo bo'lmaydi.
 3. **Server** bo'limi (faqat «mavjud o'rnatmaga ulanish»; yangi ro'yxatdan o'tish agentda yo'q — ro'yxat kaliti kerak emas):
    server lokal va/yoki global manzili, asosiy kompyuter ID, kod → «Ulanish». Holat qatori: «Ulangan · Kompyuter ID: …».
    Kalit shu Windows foydalanuvchisi uchun shifrlanadi (DPAPI) — agent keyin ham **shu hisobdan** ishlashi kerak.
@@ -126,7 +131,9 @@ Parametrlar:
 - `--home <papka>` — agent papkasi (agent.json, agent.secrets, agent.db, logs). Berilmasa: `OYLIK_HOME`, bo'lmasa `%LOCALAPPDATA%\Oylik`.
 - `--no-tray` — foydalanuvchi sessiyasida ham tray ikonasisiz ishlaydi (faqat worker).
 - `--service` — Windows xizmati rejimi (UI yo'q, pipe serveri); `--tray` — faqat tray (holat xizmatdan); `--install-service` /
-  `--uninstall-service` — xizmatni o'rnatish/o'chirish (Admin). Argumentsiz: xizmat ishlayotgan bo'lsa faqat tray, aks holda worker + tray.
+  `--uninstall-service` — xizmatni o'rnatish/o'chirish (Admin). Argumentsiz: xizmat ishlayotgan bo'lsa faqat tray (xizmat papkasi bilan), aks holda worker + tray; agent allaqachon ishlayotgan
+  bo'lsa — o'sha agentning «Sozlamalar…»i ochiladi va yangi jarayon chiqadi. Oddiy (tray) agent ishlab turganda `--install-service`
+  rad etiladi — avval tray → «Chiqish».
 - `--snapshot <papka>` — «Sozlamalar» oynasini 3 tilda (Server/Terminal varaqlari) PNG ga chizadi va chiqadi (UI tekshiruvi; `--home` scratch papka bilan).
 
 ## «Sozlamalar» oynasi (Bosqich 8 §6)
@@ -312,7 +319,8 @@ Yoki: `Win+R` → `shell:startup` → `Oylik.Agent.exe` ga yorliq qo'ying.
 
 Farqi: service kompyuter yonishi bilan ishlaydi, lekin ko'rinmaydi. Startup varianti faqat foydalanuvchi kirgandan keyin ishlaydi va tray'da ko'rinib turadi.
 
-Ikkalasini birga o'rnatmang. Ikkinchi nusxa mutex'ni band ko'rib darhol chiqadi, shuning uchun tray ikonasi baribir chiqmaydi.
+Ikkalasini birga o'rnatmang: bitta kompyuterda bitta agent dvigateli ishlaydi (0.3.4) — oddiy agent ishlab turganda
+`--install-service` rad etiladi; xizmat o'rnatilgan bo'lsa Startup'dagi yorliq `--tray` bilan (faqat holat oynasi) bo'lsin.
 
 ## Tekshirish
 

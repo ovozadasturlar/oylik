@@ -53,7 +53,7 @@ server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/inst
 
 | Metod | Yo'l | Rol | Vazifa |
 |---|---|---|---|
-| GET | `/api/v2/employees?includeInactive=` · POST · PATCH `/{id}` · DELETE `/{id}` | Buxgalter | 3.1, 5.4 (tarixli xodim o'chmaydi — `EMPLOYEE_HAS_HISTORY`, nofaol qilinadi); tabel diapazoni serverda |
+| GET | `/api/v2/employees?includeInactive=` · POST · PATCH `/{id}` · DELETE `/{id}` | Buxgalter | 3.1, 5.4 (tarixli xodim o'chmaydi — `EMPLOYEE_HAS_HISTORY`, nofaol qilinadi); avtomatik tabel — 1..999 999 dagi eng kattasi + 1, kompyuterdan mustaqil (0.3.4; Excel importi ham shu qoida; oraliq tugasa — Xodimlar 409, import 400); PATCH Oklad/qo'lda Kunlik — karta + barcha ochiq oy qatorlari (R9) |
 | GET | `/api/v2/employees/{id}/face` · PUT (jpeg) · DELETE | Buxgalter | yuz (server → agent → terminallar) |
 | GET/POST/PATCH/DELETE | `/api/v2/branches` | Buxgalter | 3.9; DELETE — faqat xodimi yo'q tarmoq (aks holda 409 VALIDATION) |
 | GET/POST/PATCH/DELETE | `/api/v2/schedules` | Buxgalter | 5.10, H1–H3 |
@@ -140,6 +140,10 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
   jami qaytarmaydi.
 - **Mashina kalitlari:** `GET /api/v2/admin/keys` → `ApiKeyDto[]`, `POST /api/v2/admin/keys/{id}/revoke` (Admin; joriy kalit — 409).
 - **Join turi** kodni yaratuvchi belgilaydi: `CreateJoinCodeRequest(kind)`; JOIN'dagi `kind` farq qilsa 400.
+- **Qayta ulanish dublikatsiz (0.3.4):** `JoinInstallationRequest.MachineId` — kompyuter identifikatorining xeshi (32 hex; desktop —
+  MachineGuid + Windows foydalanuvchi SID, agent — MachineGuid; xom qiymat yuborilmaydi). JOIN shu o'rnatmadagi shu turdagi faol
+  kalitlarni bekor qiladi: `MachineId` teng, yoki eski (identifikatorsiz) kalitning nomi teng (katta-kichik harfga qaramay). Boshqa
+  o'rnatmalarga tegilmaydi; audit `ApiKey · Replaced`, hub ulanishi uziladi; JOIN'dan keyin `Devices` turtkisi.
 - **Desktop kaliti yolg'iz yozmaydi:** `LegacyDesktopSync` sukut `false`. Desktop kaliti bilan chaqiriladigan pairing-codes, join-codes,
   devices (ro'yxat/uzish), yuz PUT, terminal buyruqlari — v2 sessiya + rol (Admin yoki Buxgalter) talab qiladi.
 - **import-legacy:** fayl `Settings.InstallationId` ≠ so'rov o'rnatmasi → `409 INSTALLATION_MISMATCH`

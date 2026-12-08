@@ -1,10 +1,10 @@
-# O'tkazish yo'riqnomasi — lokal `oylik.db` dan server-markaziy Oylik'ga (B4, versiya 0.3.3)
+# O'tkazish yo'riqnomasi — lokal `oylik.db` dan server-markaziy Oylik'ga (B4, versiya 0.3.4)
 
 Mijoz nomi, IP, parol va kalitlar bu hujjatga yozilmaydi (misollar `192.0.2.x`, `example`). Bajaruvchi — mijoz tomonidagi sessiya;
 `oy` — tekshiruv. Maxfiy qiymatlar (ro'yxat kaliti, admin paroli) faqat ekranda/foydalanuvchida — buyruq tarixiga, faylga, chatga
 yozilmaydi (pastdagi buyruqlar ularni `Read-Host` bilan so'raydi).
 
-**Nima o'zgaradi:** desktop endi faqat server bilan ishlaydi (lokal baza yo'q). Yangi `Oylik.exe` (0.3.3) eski `oylik.db`ni
+**Nima o'zgaradi:** desktop endi faqat server bilan ishlaydi (lokal baza yo'q). Yangi `Oylik.exe` (0.3.4) eski `oylik.db`ni
 o'qimaydi — eski ma'lumot serverga **bir marta** `import-legacy` bilan ko'chiriladi. Agent (`Oylik.Agent.exe`) va telefon (APK)
 o'z kalitlari bilan ishlashda davom etadi.
 
@@ -40,7 +40,7 @@ o'z kalitlari bilan ishlashda davom etadi.
    versiya>-alpine` yoziladi (major ham, minor ham hozirgisi; `latest` yoki faqat major emas) — compose shu tasvir bilan ishlaydi,
    mashq (§0.2) va tiklash ham AYNAN shu tasvirda qilinadi.
    **Ro'yxat kaliti uzunligi** (qiymati ko'rsatilmaydi): server papkasida
-   `((Select-String '^OYLIK_REGISTRATION_KEY=' .env).Line.Length - 23)` — **≥ 32** bo'lishi shart; qisqa bo'lsa 0.3.3 ro'yxatni
+   `((Select-String '^OYLIK_REGISTRATION_KEY=' .env).Line.Length - 23)` — **≥ 32** bo'lishi shart; qisqa bo'lsa 0.3.4 ro'yxatni
    yopadi (mavjud o'rnatmalar ishlayveradi). Almashtirish kerak bo'lsa — yangi tasodifiy kalit (`openssl rand -hex 32`), faqat `.env` ga.
    **`OYLIK_TRUSTED_PROXIES`** — bo'sh qoldiriladi (sukut: `X-Forwarded-For` e'tiborsiz; login/ro'yxat limitlari hamma uchun
    umumiy, hisob qulfi alohida). Docker shlyuzi yoki keng diapazon YOZILMAYDI — LAN'dan published portga kelgan ulanishlar ham
@@ -55,9 +55,9 @@ o'z kalitlari bilan ishlashda davom etadi.
    §0.1 da o'lchangan `OYLIK_PG_IMAGE` tasvirida; asosiy
    server va baza tegilmaydi):
    1. `docker load -i oylik-server-<sana>.tar` → vaqtinchalik konteyner nusxa bazaga → loglarda migratsiyalar, `/api/health`
-      `version: 0.3.3`, `protocol: 2`.
+      `version: 0.3.4`, `protocol: 2`.
    2. Manba `oylik.db` NUSXASIDAN eksport (§1.2) → xulosa fayli. Vosita «eski sxema — avval Oylik.exe ni oching» desa: manba
-      kompyuterdagi ESKI `Oylik.exe` bir marta ochiladi (bazani o'zi yangilaydi), keyin qayta nusxa va eksport. 0.3.3 `Oylik.exe` eski
+      kompyuterdagi ESKI `Oylik.exe` bir marta ochiladi (bazani o'zi yangilaydi), keyin qayta nusxa va eksport. 0.3.4 `Oylik.exe` eski
       bazani yangilamaydi.
    3. `admin reset-password` (§1.4) va `admin join-code` (§1.6) → ikki o'rnatma bo'lsa `merge-installation --dry-run` (§1.5) → mashq
       kompyuterida yangi `Oylik.exe` (`OYLIK_HOME` = bo'sh vaqtinchalik papka) → «Mavjud o'rnatmaga ulanish» → `admin` → Sozlamalar →
@@ -103,7 +103,7 @@ o'z kalitlari bilan ishlashda davom etadi.
    qilib qo'yilmagan (sukut `false` — eski exe'lar «Dastur yangilansin» oladi va yoza olmaydi) → `docker compose up -d --no-deps
    oylik-server` → **darhol** `admin maintenance on` (telefon va agent yozuvlari 503 — ular navbatda kutadi; server bayroqni ~5 s
    ichida o'qiydi — keyingi qadamdan oldin 10 s kuting; `off` ham shunday) → `GET /api/health`:
-   `status: ok`, `version: 0.3.3`, `protocol: 2`; loglarda migratsiyalar xatosiz. `admin maintenance` (argumentsiz) — «YOQIQ».
+   `status: ok`, `version: 0.3.4`, `protocol: 2`; loglarda migratsiyalar xatosiz. `admin maintenance` (argumentsiz) — «YOQIQ».
    Rejimda o'tadi: o'qish (GET), login/logout, JOIN, ulanish kodi, eski bazadan ko'chirish, kalitlar, hisoblar; qolgan yozuvlar —
    503 (navbatda kutadi). Rejimda yuz yuklamang va terminal buyrug'i bermang (natijasi 503 — buyruq «bajarilmoqda» bo'lib qoladi).
 4. **Admin va birinchi kod** (server konsolida; parol va kod faqat ekranda, foydalanuvchiga aytiladi, hech qayerga yozilmaydi):
@@ -173,7 +173,7 @@ o'z kalitlari bilan ishlashda davom etadi.
         so'ng Davomat'da oy → qidiruvga ism → sana katagi → «Kun tafsiloti» (vaqt, Keldi/Ketdi, manba: `Terminal (ko'chirilgan)` /
         `qo'lda` — noutbuk nusxasi; telefon yoki terminal nomi — merge nusxasi).
       - **N ≤ 20** — buxgalter Davomat'da shu tabel va sana katagida `→ bekor:` vaqtidagi voqeani «Bekor qilish (sabab)» bilan
-        bekor qiladi, sabab: `o'tkazishda takror (A10)` (texnik rejimda bekor qilish ishlaydi — 0.3.3 dan; qo'lda voqea qo'shish
+        bekor qiladi, sabab: `o'tkazishda takror (A10)` (texnik rejimda bekor qilish ishlaydi — 0.3.4 dan; qo'lda voqea qo'shish
         rejim o'chgach). Noutbuk nusxasi QOLADI. **Istisno:** buxgalter noutbuk nusxasini xato deb
         bilsa, o'shani bekor qiladi; bu holat (tabel, sana) yozib qo'yiladi.
       - **N > 20** — **to'xtash**, `oy` ga: ko'p qo'lda bekor qilish xatoga olib keladi, alohida yechim kerak. N ni oldindan
@@ -195,7 +195,8 @@ o'z kalitlari bilan ishlashda davom etadi.
       «Sozlamalar…» → «Ulanish» kod bilan → agent **tabel ↔ ism tekshiruvi** natijasini ko'rsatadi (mos kelmaganlar bo'lsa —
       to'xtash, foydalanuvchi qarori) → tasdiq. Kursor saqlanadi: eski tanishlar qayta yuborilmaydi, to'xtash paytidagilari keladi;
       yuzlar qayta tekshiriladi. Kod tekshiruvdan oldin ishlatiladi: «Yo'q» bosilsa yoki to'xtatilsa — serverda ishlatilmagan agent
-      kaliti qoladi (Sozlamalar → «Kompyuterlar» da «hali ulanmagan» agent → «Bekor qilish»), qayta urinish — yangi kod bilan.
+      kaliti qoladi (Sozlamalar → «Kompyuterlar» da «oflayn · hali ulanmagan» agent); qayta urinish — yangi kod bilan, shu kompyuterdan
+      qayta ulanish eski agent kalitini server o'zi bekor qiladi (0.3.4) — «Bekor qilish» shart emas.
     Terminallar holati texnik rejimda yangilanmaydi (holat yuborish 503) — tekshiruv §1.11 dan keyin.
 11. **Texnik xizmat tugadi:** `admin maintenance off` → telefon va agent navbatidagi tanishlar yetib keladi. Terminalda tanish →
     desktoplarda 2–10 s ichida; o'tkazish paytidagi tanishlar Davomat'da manba (eshik) nomi bilan. Agent tekshiruvi: tray «ulandi»,
@@ -234,7 +235,7 @@ o'z kalitlari bilan ishlashda davom etadi.
 
 ## 3. Qabul ro'yxati
 
-- [ ] `/api/health`: `version: 0.3.3`, `protocol: 2`; texnik xizmat rejimi o'chiq.
+- [ ] `/api/health`: `version: 0.3.4`, `protocol: 2`; texnik xizmat rejimi o'chiq.
 - [ ] `import-legacy` ✓ (bazadan qayta o'qilgan, fayl bilan aynan mos) va har oy §1.0 dagi qo'lda yozilgan qiymatlar bilan bir xil.
 - [ ] Yopiq oylar o'zgarmagan; R8 qarz keyingi oyda.
 - [ ] Ikki o'rnatma bo'lgan bo'lsa: ko'chgan voqealar manba (eshik) nomi bilan, «qo'lda» emas; yuzlar soni kutilgandek; A ning
@@ -288,7 +289,7 @@ Get-ChildItem $out -File | Get-FileHash -Algorithm SHA256 |
 ```
 
 Paketdan oldin tekshiriladi:
-- `docker run --rm` bilan emas — mashq konteynerida (§0.2) `/api/health` → `version: 0.3.3`.
+- `docker run --rm` bilan emas — mashq konteynerida (§0.2) `/api/health` → `version: 0.3.4`.
 - `Oylik.exe` alohida papkada YOLG'IZ (yonida boshqa fayl yo'q) ishga tushadi; `OYLIK_HOME` = bo'sh papka → «Serverga ulanish»
   ekrani; DemoServer snapshot (`dotnet run --project tools/Oylik.DemoServer -- --seed docs/sample.xlsx --now
   2026-10-13T10:30+05:00 --snapshot <papka> --exe <paket>\Oylik.exe`) → ekranlar va `V2-Pdf-*.pdf`.
