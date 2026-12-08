@@ -72,7 +72,7 @@ server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/inst
 | POST | `/api/v2/attendance/events/{id}/void` `{reason}` | Buxgalter | bekor qilish (A11) |
 | GET | `/api/v2/audit?from=&to=&employeeId=&after=` | Admin, Buxgalter | 5.9 |
 
-Telefon (v1, o'zgarmaydi): `POST /api/devices/pair`, `GET /api/employees`, `POST /api/attendance/events`, `…/void`,
+Telefon (v1; 0.3.5 — pair'ga ixtiyoriy `hardwareId`): `POST /api/devices/pair`, `GET /api/employees`, `POST /api/attendance/events`, `…/void`,
 `GET /api/attendance/events?sinceSeq`. Telefon tokeni v2 ning birorta yo'liga kirolmaydi (test).
 
 ## 6. Terminallar va agent (Bosqich 8, `docs/reja-agent-kopterminal.md`)
@@ -144,6 +144,11 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
   MachineGuid + Windows foydalanuvchi SID, agent — MachineGuid; xom qiymat yuborilmaydi). JOIN shu o'rnatmadagi shu turdagi faol
   kalitlarni bekor qiladi: `MachineId` teng, yoki eski (identifikatorsiz) kalitning nomi teng (katta-kichik harfga qaramay). Boshqa
   o'rnatmalarga tegilmaydi; audit `ApiKey · Replaced`, hub ulanishi uziladi; JOIN'dan keyin `Devices` turtkisi.
+- **Telefon qayta bog'lanishi dublikatsiz (0.3.5):** `PairDeviceRequest.HardwareId` — telefon identifikatorining xeshi (32 hex,
+  ANDROID_ID'dan; xom qiymat yuborilmaydi; APK v13+). Bog'lash shu o'rnatmadagi shu `HardwareId`li faol telefonni uzadi («Uzish» bilan
+  bir xil — token 401); nom bo'yicha moslanmaydi, `null` — hech narsa uzilmaydi; audit `Device · Replaced`; merge'da saqlanadi.
+- **Terminal qatorlari (0.3.5):** `DeviceDto.IsTerminal` — agent terminali yoki ko'chirishdagi «Terminal (ko'chirilgan)»; desktop
+  «Telefonlar»da ko'rsatmaydi. `POST /api/devices/{id}/deactivate` terminal qatoriga — 409 (agent sozlamalarida boshqariladi).
 - **Desktop kaliti yolg'iz yozmaydi:** `LegacyDesktopSync` sukut `false`. Desktop kaliti bilan chaqiriladigan pairing-codes, join-codes,
   devices (ro'yxat/uzish), yuz PUT, terminal buyruqlari — v2 sessiya + rol (Admin yoki Buxgalter) talab qiladi.
 - **import-legacy:** fayl `Settings.InstallationId` ≠ so'rov o'rnatmasi → `409 INSTALLATION_MISMATCH`
