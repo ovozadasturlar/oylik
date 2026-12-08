@@ -67,7 +67,7 @@ public static class DemoServerTool
             Console.WriteLine($"Server: {url}");
             Console.WriteLine($"OYLIK_HOME={home.Root}");
             Console.WriteLine($"Login: admin  Parol: {body.AdminPassword}");
-            Console.WriteLine("Boshqa hisoblar (parol 1234): buxgalter, rahbar, qorovul. Enter — to'xtatish.");
+            Console.WriteLine($"Boshqa hisoblar (parol {DemoPassword}): buxgalter, rahbar, qorovul. Enter — to'xtatish.");
             Console.ReadLine();
             return 0;
         }
