@@ -41,6 +41,29 @@ public sealed class AgentPipeTests
         log.Should().BeEmpty("xatosiz");
     }
 
+    /// <summary>0.3.4 A1: tray kanali — <c>settings</c> oynani ochadi (takror ishga tushirish shuni so'raydi); UI'siz jarayon — false; ping papkani aytadi.</summary>
+    [Fact]
+    public async Task Settings_command_reaches_the_tray_and_ping_tells_the_home()
+    {
+        var name = "Oylik.Agent.Test." + Guid.NewGuid().ToString("N");
+        var opened = 0;
+        using var tray = new AgentPipeServer(name, () => new AgentStatus(), () => { }, "Tray", settings: () => Interlocked.Increment(ref opened), home: @"D:\sinovgent");
+        tray.Start();
+        var client = new AgentPipeClient(name);
+
+        (await client.OpenSettingsAsync(TimeSpan.FromSeconds(10))).Should().BeTrue();
+        opened.Should().Be(1);
+        (await client.PingAsync(TimeSpan.FromSeconds(10)))!.Home.Should().Be(@"D:\sinovgent");
+
+        var engineName = "Oylik.Agent.Test." + Guid.NewGuid().ToString("N");
+        using var engine = new AgentPipeServer(engineName, () => new AgentStatus(), () => { }, "Service");
+        engine.Start();
+        (await new AgentPipeClient(engineName).OpenSettingsAsync(TimeSpan.FromSeconds(10))).Should().BeFalse("xizmatda oyna yo'q");
+        (await new AgentPipeClient("Oylik.Agent.Test.yoq." + Guid.NewGuid().ToString("N")).OpenSettingsAsync(TimeSpan.FromMilliseconds(500)))
+            .Should().BeFalse("tray yo'q");
+        AgentPipe.TrayName.Should().NotBe(AgentPipe.EngineName).And.NotContain("\\", "kompyuter bo'yicha — papkadan mustaqil");
+    }
+
     [Fact]
     public async Task Missing_server_yields_null_quickly_and_names_derive_from_db_path()
     {

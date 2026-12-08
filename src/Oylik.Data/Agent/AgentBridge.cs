@@ -252,6 +252,21 @@ public sealed class AgentBridge(
 
     private static bool IsTerminalError(Exception ex) => ex is TerminalException or HttpRequestException or TaskCanceledException;
 
+    /// <summary>
+    /// 0.3.4 A4: 401 — kalit bekor qilingan (shu kompyuter qaytadan ulangan yoki kalit o'chirilgan): xom «401 Unauthorized» o'rniga nima
+    /// qilish kerakligi.
+    /// </summary>
+    internal const string RevokedKeyError = "Server kaliti bekor qilingan — Sozlamalar → Server: asosiy kompyuterda «Agent uchun kod» olib qaytadan ulaning";
+
+    private static string ServerErrorText(Exception ex) => ex is ServerException { Status: HttpStatusCode.Unauthorized } ? RevokedKeyError : ex.Message;
+
+    /// <summary>A4: kalit tick boshidagidan farq qiladimi (tray boshqa jarayonda yozgan bo'lsa ham — sirlar qayta o'qiladi).</summary>
+    private bool KeyChangedSince(string tickKey)
+    {
+        store.Secrets.Reload();
+        return ServerKey() != tickKey;
+    }
+
     private string ServerKey() => $"{store.Config.Server.LocalUrl}|{store.Config.Server.GlobalUrl}|{store.Secrets.ServerApiKey}";
 
     /// <summary>Siklning o'z agent.json yozuvi (seriya aniqlandi, IP almashdi, rejim buyrug'i) — StateChanged qayta ishga tushirmaydi.</summary>
@@ -343,6 +358,7 @@ public sealed class AgentBridge(
         var statusReported = false;
 
         var server = EnsureServer(s);
+        var tickKey = server is null ? null : _serverKey; // A4: shu tick qaysi kalit bilan
         if (store.Secrets.ServerApiKeyUnreadable)
             serverError = "Server kaliti shu kompyuterda ochilmadi (agent.secrets boshqa kompyuterdan) — qaytadan ulaning";
 
@@ -367,7 +383,7 @@ public sealed class AgentBridge(
             }
             catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
             {
-                serverError = ex.Message;
+                serverError = ServerErrorText(ex);
             }
         }
 
@@ -394,7 +410,7 @@ public sealed class AgentBridge(
             }
             catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
             {
-                serverError = ex.Message;
+                serverError = ServerErrorText(ex);
             }
             _nextCommandsAt = now + (_pendingCommands || _realtime.State != RealtimeState.Connected ? Api.CommandPollInterval : _options.CommandsSafetyInterval);
         }
@@ -469,7 +485,7 @@ public sealed class AgentBridge(
             }
             catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
             {
-                serverError = ex.Message;
+                serverError = ServerErrorText(ex);
             }
         }
         _pendingCommands = false;
@@ -507,7 +523,7 @@ public sealed class AgentBridge(
             }
             catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
             {
-                serverError = ex.Message;
+                serverError = ServerErrorText(ex);
                 if (ex is ServerException { Status: HttpStatusCode.Conflict })
                     _log($"Terminal boshqa agentga biriktirilgan — {ex.Message}");
             }
@@ -550,7 +566,7 @@ public sealed class AgentBridge(
             }
             catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
             {
-                serverError = ex.Message;
+                serverError = ServerErrorText(ex);
             }
         }
 
@@ -582,7 +598,7 @@ public sealed class AgentBridge(
                 }
                 catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
                 {
-                    serverError = ex.Message;
+                    serverError = ServerErrorText(ex);
                 }
             }
         }
@@ -590,6 +606,13 @@ public sealed class AgentBridge(
             _nextStatusAt = now + _options.StatusInterval;
 
         // 6. Real-time kanal: server javob berdi — hub ochiq; sozlanmagan — yopiq.
+        if (serverError is not null && tickKey is not null && KeyChangedSince(tickKey))
+        {
+            // A4: tick davomida qaytadan ulanildi (server eski kalitni bekor qiladi) — eski kalit bilan olingan xato (401) eskirgan:
+            // ko'rsatilmaydi, keyingi tick (Sozlamalar saqlagach darhol) yangi kalit bilan.
+            _log($"Tick davomida server kaliti almashdi — eski kalit xatosi e'tiborsiz: {serverError}");
+            serverError = null;
+        }
         _syncError = serverError;
         s = store.State;
         if (server is null)
@@ -678,7 +701,7 @@ public sealed class AgentBridge(
                 }
                 catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
                 {
-                    serverError = ex.Message; // yuzni serverdan olib bo'lmadi — keyingi tick
+                    serverError = ServerErrorText(ex); // yuzni serverdan olib bo'lmadi — keyingi tick
                 }
             }
             if (written > 0)
@@ -712,7 +735,7 @@ public sealed class AgentBridge(
                     }
                     catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
                     {
-                        serverError = ex.Message;
+                        serverError = ServerErrorText(ex);
                     }
                 }
             }

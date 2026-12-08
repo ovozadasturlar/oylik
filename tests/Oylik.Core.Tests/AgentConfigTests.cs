@@ -279,6 +279,34 @@ public sealed class AgentConfigTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// 0.3.4 (A4 tekshiruvida topildi): xizmat va tray — ikki jarayon, har biri o'z nusxasi bilan. Tray JOIN'da yangi kalitni saqlagach
+    /// xizmatning keyingi yozuvi (seriya bilinib parol ko'chdi) eski nusxasini yozib, yangi kalitni o'chirib yubormaydi — va aksincha.
+    /// </summary>
+    [Fact]
+    public void A_write_keeps_what_another_process_saved_meanwhile()
+    {
+        var service = new AgentSecrets(_dir);
+        var tray = new AgentSecrets(_dir);
+        service.SetServerApiKey("eski-kalit");
+        service.SetTerminalPassword("url:http://192.0.2.10", "pass");
+        tray.ServerApiKey.Should().Be("eski-kalit");
+
+        tray.SetServerApiKey("yangi-kalit");                          // Sozlamalar → JOIN (tray jarayoni)
+        service.RenameTerminal("url:http://192.0.2.10", "S1");       // xizmat tick'i: seriya aniqlandi
+
+        var file = new AgentSecrets(_dir);
+        file.ServerApiKey.Should().Be("yangi-kalit", "xizmat eski kalitni qaytarib yozmadi");
+        file.GetTerminalPassword("S1").Should().Be("pass");
+        service.ServerApiKey.Should().Be("yangi-kalit", "yozuv faylning hozirgi holatidan");
+
+        tray.SetTerminalPassword("S2", "pass-2");                     // tray (seriya ko'chishidan bexabar) — terminal qo'shdi
+        file = new AgentSecrets(_dir);
+        file.TerminalKeys.Should().BeEquivalentTo(["S1", "S2"], "xizmat ko'chirgani yo'qolmadi");
+        file.HasTerminalPassword("url:http://192.0.2.10").Should().BeFalse("eski kalit qaytmadi");
+        file.ServerApiKey.Should().Be("yangi-kalit");
+    }
+
     [Fact]
     public void Schema_file_is_written_next_to_config_and_matches_docs()
     {

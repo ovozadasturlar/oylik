@@ -69,6 +69,50 @@ public sealed class AgentStatusFeed
     public void RequestRefresh() => RefreshRequested?.Invoke();
 }
 
+/// <summary>
+/// A2: ishga tushishda «Sozlamalar…» oynasini ochish qarori (bir marta). So'ralgan bo'lsa (takror ishga tushirish) — darhol. Aks holda
+/// dvigatelning birinchi holatini kutadi (<see cref="AgentStatus.UpdatedAt"/> bor — sozlama yuklangan, tick bo'lgan) va faqat serverga
+/// ulanmagan bo'lsa ochadi. Trayning o'z <see cref="AgentStore"/>'idan o'qilmaydi: birlashgan rejimda agent.json fon oqimida
+/// (worker → bridge.InitializeAsync) yuklanadi, tray-only jarayonda esa umuman ochilmaydi — yuklanmagan bo'sh sozlama ulangan agentni
+/// ham «ulanmagan» ko'rsatib, har ishga tushishda (Startup — har Windows yonganda) oynani ochardi. Xizmat javob bermasa holat kelmaydi —
+/// oyna ochilmaydi (bilmasdan ochmaymiz).
+/// </summary>
+/// <param name="open">UI'da oynani ochadi; argument — so'ralganmi (true) yoki agent ulanmaganmi (false).</param>
+public sealed class SettingsOnStart : IDisposable
+{
+    private readonly AgentStatusFeed _feed;
+    private readonly Action<bool> _open;
+    private int _decided;
+
+    public SettingsOnStart(AgentStatusFeed feed, bool requested, Action<bool> open)
+    {
+        _feed = feed;
+        _open = open;
+        if (requested)
+        {
+            Interlocked.Exchange(ref _decided, 1);
+            open(true);
+            return;
+        }
+        feed.Changed += OnChanged;
+        OnChanged(feed.Current); // holat obunadan oldin kelgan bo'lishi mumkin
+    }
+
+    /// <summary>true/false — qaror (ochilsinmi); null — dvigatel hali holat bermagan (sozlama yuklanmagan), kutiladi.</summary>
+    public static bool? Decide(AgentStatus status) => status.UpdatedAt is null ? null : !status.ServerConfigured;
+
+    private void OnChanged(AgentStatus status)
+    {
+        if (Decide(status) is not { } open || Interlocked.Exchange(ref _decided, 1) != 0)
+            return;
+        _feed.Changed -= OnChanged;
+        if (open)
+            _open(false);
+    }
+
+    public void Dispose() => _feed.Changed -= OnChanged;
+}
+
 /// <summary>Buyruq qatori: <c>--home &lt;papka&gt;</c>, <c>--no-tray</c>, <c>--service</c>, <c>--tray</c>, <c>--install-service</c>, <c>--uninstall-service</c>, <c>--snapshot</c>.</summary>
 public static class AgentArgs
 {

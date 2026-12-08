@@ -9,15 +9,24 @@ namespace Oylik.Data.Agent;
 
 /// <summary>
 /// Bosqich 8 §4: xizmat (worker) ↔ tray (UI) lokal kanali — named pipe, faqat shu kompyuter (Administrators, SYSTEM, interaktiv
-/// foydalanuvchi). Protokol: bitta ulanish = bitta so'rov qatori (<c>status</c> | <c>wake</c> | <c>ping</c>) → bitta JSON qator javob.
+/// foydalanuvchi). Protokol: bitta ulanish = bitta so'rov qatori (<c>status</c> | <c>wake</c> | <c>ping</c> | <c>settings</c>) → bitta JSON qator javob.
 /// Sozlama kanal orqali YUBORILMAYDI — tray agent.json/agent.secrets/agent.db ga o'zi yozadi (xizmat faylni kuzatadi, holatni har
 /// tick'da qayta o'qiydi); <c>wake</c> — «hozir tick qil» turtkisi. Pipe nomi agent.db yo'liga bog'liq (boshqa OYLIK_HOME — boshqa kanal).
+/// 0.3.4 A1: qo'shimcha ikki kompyuter bo'yicha kanal — <see cref="EngineName"/> (dvigatel; <c>ping</c> uning papkasini aytadi) va
+/// <see cref="TrayName"/> (tray UI; <c>settings</c> — «Sozlamalar…» oynasini ochadi: ikkinchi ishga tushirish shuni so'rab chiqadi).
 /// </summary>
 public static class AgentPipe
 {
     public const string StatusCommand = "status";
     public const string WakeCommand = "wake";
     public const string PingCommand = "ping";
+    public const string SettingsCommand = "settings";
+
+    /// <summary>Dvigatelning kompyuter bo'yicha kanali (papkadan mustaqil).</summary>
+    public const string EngineName = "Oylik.Agent.Engine";
+
+    /// <summary>Tray UI'ning kompyuter bo'yicha kanali (papkadan mustaqil).</summary>
+    public const string TrayName = "Oylik.Agent.Tray";
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -32,14 +41,16 @@ public static class AgentPipe
     public static string NameFor(AppPaths paths) => NameFor(AgentStore.PathOf(paths));
 }
 
-/// <summary><c>ping</c> javobi.</summary>
-public sealed record AgentPipePing(int Pid, string Version, string Mode);
+/// <summary><c>ping</c> javobi. <paramref name="Home"/> — jarayonning papkasi (tray dvigatel papkasini shundan oladi).</summary>
+public sealed record AgentPipePing(int Pid, string Version, string Mode, string? Home = null);
 
 /// <summary>
 /// Xizmat/worker tomoni: so'rovlarga javob beradi. <paramref name="status"/> — joriy holat surati; <paramref name="wake"/> — tray
-/// «sozlama o'zgardi/tick qil» dedi (sikl uyg'onadi, holat/sirlar qayta o'qiladi).
+/// «sozlama o'zgardi/tick qil» dedi (sikl uyg'onadi, holat/sirlar qayta o'qiladi); <paramref name="settings"/> — tray UI'da «Sozlamalar…»
+/// oynasini ochish (UI'siz jarayonda null — <c>{"ok":false}</c>).
 /// </summary>
-public sealed class AgentPipeServer(string name, Func<AgentStatus> status, Action wake, string mode, Action<string>? log = null) : IDisposable
+public sealed class AgentPipeServer(string name, Func<AgentStatus> status, Action wake, string mode, Action<string>? log = null, Action? settings = null,
+    string? home = null) : IDisposable
 {
     private readonly Action<string> _log = log ?? (_ => { });
     private readonly CancellationTokenSource _cts = new();
@@ -101,7 +112,11 @@ public sealed class AgentPipeServer(string name, Func<AgentStatus> status, Actio
                 response = "{\"ok\":true}";
                 break;
             case AgentPipe.PingCommand:
-                response = JsonSerializer.Serialize(new AgentPipePing(Environment.ProcessId, typeof(AgentPipeServer).Assembly.GetName().Version?.ToString(3) ?? "0", mode), AgentPipe.Json);
+                response = JsonSerializer.Serialize(new AgentPipePing(Environment.ProcessId, typeof(AgentPipeServer).Assembly.GetName().Version?.ToString(3) ?? "0", mode, home), AgentPipe.Json);
+                break;
+            case AgentPipe.SettingsCommand:
+                settings?.Invoke();
+                response = settings is null ? "{\"ok\":false}" : "{\"ok\":true}";
                 break;
             default:
                 response = "{\"error\":\"noma'lum buyruq\"}";
@@ -150,6 +165,10 @@ public sealed class AgentPipeClient(string name)
 
     public Task<AgentPipePing?> PingAsync(TimeSpan? timeout = null, CancellationToken ct = default) =>
         RequestAsync<AgentPipePing>(AgentPipe.PingCommand, timeout, ct);
+
+    /// <summary>Tray UI'da «Sozlamalar…» oynasini ochish; ochdi — true, kanal yo'q/UI'siz — false.</summary>
+    public async Task<bool> OpenSettingsAsync(TimeSpan? timeout = null, CancellationToken ct = default) =>
+        await RequestRawAsync(AgentPipe.SettingsCommand, timeout, ct) is { } r && r.Contains("\"ok\":true", StringComparison.Ordinal);
 
     /// <summary>Xizmat shu kanalda tirikmi (qisqa kutish).</summary>
     public async Task<bool> IsReachableAsync(TimeSpan? timeout = null, CancellationToken ct = default) => await PingAsync(timeout, ct) is not null;

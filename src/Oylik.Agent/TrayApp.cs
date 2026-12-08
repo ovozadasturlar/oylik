@@ -24,7 +24,12 @@ namespace Oylik.Agent;
 /// §4 <paramref name="remote"/> rejimida xizmatdan pipe orqali (<see cref="AgentPipeFeed"/>); «Chiqish» u holda faqat trayni yopadi.
 /// </summary>
 /// <param name="host">Birlashgan rejimda host (to'xtasa tray yopiladi); tray-only/snapshot — null.</param>
-public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed feed, IHostApplicationLifetime? host, bool remote) : Application
+/// <param name="openSettings">0.3.4: ishga tushishda «Sozlamalar…» ochilsin (argumentsiz ishga tushirildi, dvigatel — xizmat). Serverga
+/// ulanmagan agentda (A2) baribir ochiladi — Server bo'limi, dvigatel sozlamani yuklab birinchi holatni bergach (<see cref="SettingsOnStart"/>).</param>
+/// <param name="trayPipe">A1: kompyuter bo'yicha tray kanali (<see cref="AgentPipe.TrayName"/>) — takror ishga tushirish shu yerga
+/// «Sozlamalar…» buyrug'ini yuboradi; null — kanal ochilmaydi (snapshot).</param>
+public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed feed, IHostApplicationLifetime? host, bool remote, bool openSettings = false,
+    string? trayPipe = null) : Application
 {
     /// <summary>Windows tray tooltip chegarasi (NOTIFYICONDATA.szTip = 128 belgi).</summary>
     private const int TooltipMax = 127;
@@ -35,6 +40,8 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
     private StatusWindow? _window;
     private SettingsWindow? _settings;
     private IClassicDesktopStyleApplicationLifetime? _lifetime;
+    private AgentPipeServer? _pipe;
+    private SettingsOnStart? _settingsOnStart;
 
     public override void Initialize()
     {
@@ -49,7 +56,12 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
         {
             _lifetime = lifetime;
-            lifetime.Exit += (_, _) => _tray?.Dispose(); // ikona tray'da "arvoh" bo'lib qolmasin
+            lifetime.Exit += (_, _) =>
+            {
+                _tray?.Dispose(); // ikona tray'da "arvoh" bo'lib qolmasin
+                _pipe?.Dispose();
+                _settingsOnStart?.Dispose();
+            };
             // Host o'zi to'xtasa (service stop / yiqilish) — tray ham yopiladi.
             host?.ApplicationStopping.Register(() => Dispatcher.UIThread.Post(() => lifetime.Shutdown()));
             if (AgentArgs.SnapshotOf(lifetime.Args ?? []) is { } folder)
@@ -86,6 +98,18 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
 
         feed.Changed += status => Dispatcher.UIThread.Post(() => Update(status));
         Update(feed.Current);
+        if (trayPipe is not null)
+        {
+            _pipe = new AgentPipeServer(trayPipe, () => feed.Current, feed.RequestRefresh, remote ? "Tray" : "Combined", m => Log.Information("{Message}", m),
+                settings: () => Dispatcher.UIThread.Post(() => ShowSettings()), home: paths.Root);
+            _pipe.Start();
+        }
+        // A2: qaror dvigatel holatidan (sozlama yuklangach), trayning hali yuklanmagan store'idan emas.
+        _settingsOnStart = new SettingsOnStart(feed, openSettings, requested =>
+        {
+            Log.Information(requested ? "Sozlamalar ochildi (takror ishga tushirish)" : "Agent serverga ulanmagan — Sozlamalar → Server ochildi");
+            Dispatcher.UIThread.Post(() => ShowSettings(), DispatcherPriority.Background);
+        });
         base.OnFrameworkInitializationCompleted();
     }
 
@@ -141,6 +165,8 @@ public sealed class TrayApp(AppPaths paths, AgentStore store, AgentStatusFeed fe
     {
         if (_settings is { IsVisible: true })
         {
+            if (_settings.WindowState == WindowState.Minimized)
+                _settings.WindowState = WindowState.Normal;
             _settings.Activate();
             return;
         }

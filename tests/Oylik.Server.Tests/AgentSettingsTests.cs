@@ -615,6 +615,87 @@ public sealed class AgentSettingsTests : IAsyncLifetime
     }
 
     /// <summary>So'rovlarni sanaydi va qaysi hostga ketganini eslab qoladi — manzil almashuvi tekshiruvi uchun.</summary>
+    /// <summary>
+    /// 0.3.4 A4 + E2 (haqiqiy server): shu kompyuter (bir xil identifikator) shu o'rnatmaga agent sifatida yangi kod bilan qayta ulanadi —
+    /// server eski agent kalitini bekor qiladi. Ulanish shu agentning tick'i davomida bo'ladi: tick'ning so'rovlari eski kalit bilan ketib
+    /// 401 oladi — bu eskirgan xato ko'rsatilmaydi, keyingi tick yangi kalit bilan xatosiz. Eski kalit nusxasi bilan qolgan boshqa agent
+    /// (boshqa papka — 0.3.4 gacha shunday ikkinchi agent ishlab ketardi) — «kalit bekor qilingan … qaytadan ulaning», xom 401 emas.
+    /// <paramref name="trayProcess"/> — xizmat rejimi: JOIN tray jarayonida (o'z AgentStore'i, kalit agent.secrets orqali).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejoin_revokes_the_old_key_quietly_mid_tick_and_a_leftover_copy_is_told_to_reconnect(bool trayProcess)
+    {
+        using var computer = Oylik.Core.MachineIdentity.Use(_ => "0123456789abcdef0123456789abcdef");
+        var (main, installationId) = await _server.RegisterAsync();
+        await TestServer.PutEmployeesAsync(main, TestServer.Employee("Олим ака") with { TabelNo = "1" });
+        var url = _http.BaseAddress!.ToString();
+        (await Model().JoinAsync(null, url, installationId.ToString(), await JoinCodeAsync(main, installationId))).Ok.Should().BeTrue();
+        var oldKey = _store.Secrets.ServerApiKey!;
+        using (var first = Bridge())
+            (await first.TickAsync()).ServerError.Should().BeNull("birinchi kalit ishlaydi");
+
+        using var leftover = new AgentStore(new AppPaths(Path.Combine(_home, "eski-nusxa")));
+        await leftover.OpenAsync();
+        leftover.Secrets.SetServerApiKey(oldKey);
+        await leftover.SaveConfigAsync(c => c.WithServer(null, url));
+        await leftover.UpdateStateAsync(st => st.InstallationId = installationId);
+
+        using var tray = trayProcess ? new AgentStore(new AppPaths(_home)) : null;
+        if (tray is not null)
+            await tray.OpenAsync();
+        var trayModel = new AgentSettingsModel(tray ?? _store, _server.Clock, serverHttp: _ => _http, terminalClientFactory: TerminalClient);
+        await trayModel.LoadAsync();
+        var code = await JoinCodeAsync(main, installationId);
+        AgentJoinResult? rejoined = null;
+        var midTick = new BeforeFirstRequest(_server.Server.CreateHandler(), async () =>
+            rejoined = await trayModel.JoinAsync(null, url, installationId.ToString(), code));
+
+        using var bridge = new AgentBridge(_store, _server.Clock, serverHttp: _ => new HttpClient(midTick),
+            terminalFactory: TerminalClient, discover: (_, _, _) => Task.FromResult<string?>(null),
+            realtime: new RealtimeChannel(_ => _server.Server.CreateHandler(), Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling));
+        var tick = await bridge.TickAsync(); // yangi sikl — birinchi tick xodimlarni serverdan so'raydi (eski kalit bilan)
+
+        rejoined.Should().NotBeNull("JOIN tick'ning birinchi so'rovidan oldin bajarildi");
+        rejoined!.Ok.Should().BeTrue(rejoined.Error);
+        (tray ?? _store).State.AgentId.Should().BeNull("JOIN agent Id'ni tozaladi — server yangisini holat javobida beradi");
+        (tray ?? _store).Secrets.ServerApiKey.Should().NotBe(oldKey);
+        var probe = _server.CreateClient();
+        probe.DefaultRequestHeaders.Add(Api.ApiKeyHeader, oldKey);
+        (await probe.GetAsync(Api.Routes.Employees)).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "E2: server eski kalitni bekor qildi");
+        tick.ServerError.Should().BeNull("eski kalit bilan kelgan 401 — qayta ulanish paytidagi eskirgan xato");
+        bridge.Status.SyncError.Should().BeNull();
+
+        _server.Clock.Advance(TimeSpan.FromSeconds(10));
+        tick = await bridge.TickAsync();
+        tick.ServerError.Should().BeNull("yangi kalit bilan");
+        tick.StatusReported.Should().BeTrue("holat yangi kalit bilan qabul qilindi");
+        _store.State.AgentId.Should().NotBeNull("server yangi kalit egasiga agent Id berdi");
+        _store.State.EmployeesSyncedAt.Should().NotBeNull();
+        bridge.Status.Health.Should().NotBe(AgentHealth.Error);
+
+        using var stale = new AgentBridge(leftover, _server.Clock, serverHttp: _ => _http,
+            terminalFactory: TerminalClient, discover: (_, _, _) => Task.FromResult<string?>(null),
+            realtime: new RealtimeChannel(_ => _server.Server.CreateHandler(), Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling));
+        var staleTick = await stale.TickAsync();
+        staleTick.ServerError.Should().Contain("Server kaliti bekor qilingan").And.Contain("qaytadan ulaning").And.NotContain("401");
+        stale.Status.SyncError.Should().Be(staleTick.ServerError);
+    }
+
+    /// <summary>Birinchi so'rovdan oldin amalni bajaradi (masalan qayta ulanish), so'ng so'rovni o'z holicha (eski kalit bilan) serverga uzatadi.</summary>
+    private sealed class BeforeFirstRequest(HttpMessageHandler inner, Func<Task> action) : DelegatingHandler(inner)
+    {
+        private int _started;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (Interlocked.Exchange(ref _started, 1) == 0)
+                await action();
+            return await base.SendAsync(request, ct);
+        }
+    }
+
     private sealed class CountingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         public int Requests { get; private set; }

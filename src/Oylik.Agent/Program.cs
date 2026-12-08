@@ -1,7 +1,9 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
+using Oylik.Agent.Resources;
 using Oylik.Data;
 using Oylik.Data.Agent;
 using Serilog;
@@ -17,6 +19,8 @@ namespace Oylik.Agent;
 //   Oylik.Agent.exe --install-service | --uninstall-service [--home <papka>]  — Admin
 //   Oylik.Agent.exe --snapshot <papka>          — Sozlamalar oynasini 3 tilda PNG ga chizadi va chiqadi (UI tekshiruvi)
 // Papka berilmasa: OYLIK_HOME, bo'lmasa %LOCALAPPDATA%\Oylik.
+// 0.3.4 A1: bitta kompyuterda bitta dvigatel va bitta tray (papkadan mustaqil — AgentLaunch.Plan); argumentsiz takror ishga tushirish
+// ishlab turgan trayda «Sozlamalar…»ni ochadi. A2: serverga ulanmagan agent ishga tushganda Sozlamalar → Server o'zi ochiladi.
 internal static class Program
 {
     [STAThread]
@@ -33,7 +37,7 @@ internal static class Program
         try
         {
             if (args.Contains("--install-service"))
-                return ServiceInstaller.Install(paths);
+                return ServiceInstaller.Install(paths, MachineLocks.Instance, EngineMode());
             if (args.Contains("--uninstall-service"))
                 return ServiceInstaller.Uninstall();
 
@@ -50,21 +54,31 @@ internal static class Program
                 return 0;
             }
 
-            var pipeReachable = !args.Contains("--service") && !args.Contains("--tray") && new AgentPipeClient(pipeName).IsReachableAsync(TimeSpan.FromMilliseconds(700)).GetAwaiter().GetResult();
-            AgentLock? agentLock = null;
-            var wantsWorker = args.Contains("--service") || (!args.Contains("--tray") && !pipeReachable);
-            if (wantsWorker)
-                agentLock = AgentLock.TryAcquire(paths); // terminalni faqat bitta jarayon so'raydi
-            var mode = AgentLaunch.Decide(args, pipeReachable, workerLockFree: agentLock is not null || !wantsWorker);
-            using var _ = agentLock;
-
-            if (mode == LaunchMode.Service && agentLock is null)
+            // A1: kompyuter bo'yicha qulflar (papkadan mustaqil) — ikkinchi dvigatel/tray ishlamaydi.
+            using var plan = AgentLaunch.Plan(args, MachineLocks.Instance);
+            var mode = plan.Mode;
+            if (mode == LaunchMode.Quit)
             {
-                Log.Warning("Shu baza uchun boshqa agent ishlayapti ({Db}) — xizmat chiqdi", paths.Database);
+                Log.Information("Bu kompyuterda Oylik agent allaqachon ishlayapti — takror ({Args}) chiqdi", string.Join(' ', args));
                 return 0;
             }
+            if (mode == LaunchMode.Forward)
+            {
+                var opened = OpenSettingsInRunningTray();
+                Log.Information("Bu kompyuterda Oylik agent allaqachon ishlayapti — {What}, chiqildi", opened ? "ishlab turgan trayda Sozlamalar ochildi" : "tray javob bermadi");
+                if (!opened)
+                    AlreadyRunning();
+                return 0;
+            }
+            if (mode == LaunchMode.TrayRemote && EngineHome() is { } engineHome && !SamePath(engineHome, paths.Root))
+            {
+                // Dvigatel (xizmat) boshqa papka bilan ishlayapti — tray uning holati va sozlamasini ko'rsatsin.
+                Log.Information("Dvigatel papkasi {Engine} — tray shu papka bilan ochiladi ({Own} emas)", engineHome, paths.Root);
+                paths = new AppPaths(engineHome);
+                pipeName = AgentPipe.NameFor(paths);
+            }
             if (mode == LaunchMode.TrayRemote && !args.Contains("--tray"))
-                Log.Information(pipeReachable ? "Xizmat ishlayapti — bu jarayon faqat tray" : "Shu baza uchun boshqa agent ishlayapti — bu jarayon faqat tray ({Db})", paths.Database);
+                Log.Information("Xizmat ishlayapti — bu jarayon faqat tray");
             Log.Information("Oylik.Agent ishga tushdi: {Db}, rejim: {Mode}, kanal: {Pipe}", AgentStore.PathOf(paths), mode, pipeName);
 
             var feed = new AgentStatusFeed();
@@ -78,13 +92,16 @@ internal static class Program
                 }
                 using var remoteFeed = new AgentPipeFeed(pipeName, feed);
                 remoteFeed.Start();
-                RunTray(() => new TrayApp(paths, store, feed, host: null, remote: true), args);
+                var trayPaths = paths;
+                RunTray(() => new TrayApp(trayPaths, store, feed, host: null, remote: true, openSettings: plan.OpenSettings, trayPipe: AgentPipe.TrayName), args);
                 Log.Information("Tray yopildi (xizmat ishlayveradi)");
                 return 0;
             }
 
-            using var host = AgentHost.Build(paths, store, feed, args, windowsService: mode == LaunchMode.Service, mode.ToString());
+            using var host = AgentHost.Build(paths, store, feed, args, windowsService: mode == LaunchMode.Service, mode.ToString(), AgentPipe.EngineName);
             var tray = mode == LaunchMode.Combined && Environment.UserInteractive && !isWindowsService;
+            if (plan.ForwardSettings)
+                _ = Task.Run(OpenSettingsInRunningTray); // tray boshqa jarayonda (xizmat to'xtagan, --tray qolgan)
             if (tray)
                 RunWithTray(host, paths, store, feed, args);
             else
@@ -104,13 +121,49 @@ internal static class Program
         }
     }
 
+    /// <summary>Dvigatelning kompyuter bo'yicha kanalidagi rejimi («Service»/«Combined»/«Headless»); javob bermasa — null.</summary>
+    private static string? EngineMode() =>
+        new AgentPipeClient(AgentPipe.EngineName).PingAsync(TimeSpan.FromMilliseconds(700)).GetAwaiter().GetResult()?.Mode;
+
+    /// <summary>Ishlab turgan dvigatelning papkasi (kanal javob bersa).</summary>
+    private static string? EngineHome() =>
+        new AgentPipeClient(AgentPipe.EngineName).PingAsync(TimeSpan.FromMilliseconds(700)).GetAwaiter().GetResult()?.Home is { Length: > 0 } home && Directory.Exists(home)
+            ? home
+            : null;
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Ishlab turgan trayga «Sozlamalar…»; oyna oldinga chiqishi uchun unga fokus huquqi beriladi (foydalanuvchi aynan shu jarayonni ochdi).</summary>
+    private static bool OpenSettingsInRunningTray()
+    {
+        var tray = new AgentPipeClient(AgentPipe.TrayName);
+        if (OperatingSystem.IsWindows() && tray.PingAsync().GetAwaiter().GetResult() is { } ping)
+            _ = AllowSetForegroundWindow(ping.Pid);
+        return tray.OpenSettingsAsync().GetAwaiter().GetResult();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
+    /// <summary>Tray javob bermadi (masalan, boshqa foydalanuvchi sessiyasida) — qisqa xabar (WinExe'da konsol yo'q).</summary>
+    private static void AlreadyRunning()
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.UserInteractive)
+            return;
+        _ = MessageBoxW(IntPtr.Zero, AgentStrings.AgentAlreadyRunning, AgentStrings.AgentTrayTitle, 0x40 /* MB_ICONINFORMATION */);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
     /// <summary>Worker fon oqimlarida ishlaydi; asosiy (STA) oqimda — Avalonia tray. «Chiqish» yoki host to'xtashi ikkalasini yopadi.</summary>
     private static void RunWithTray(IHost host, AppPaths paths, AgentStore store, AgentStatusFeed feed, string[] args)
     {
         host.Start();
         try
         {
-            RunTray(() => new TrayApp(paths, store, feed, host.Services.GetRequiredService<IHostApplicationLifetime>(), remote: false), args);
+            RunTray(() => new TrayApp(paths, store, feed, host.Services.GetRequiredService<IHostApplicationLifetime>(), remote: false, trayPipe: AgentPipe.TrayName), args);
         }
         catch (Exception ex)
         {

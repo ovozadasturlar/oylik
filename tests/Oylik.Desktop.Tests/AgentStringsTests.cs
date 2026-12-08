@@ -175,7 +175,10 @@ public sealed partial class AgentStringsTests : IDisposable
         AgentStrings.AgentRealtimeLine(Ok with { Realtime = RealtimeState.Connected }).Should().Contain("🟢");
         AgentStrings.AgentTerminalLine(Ok).Should().StartWith("Terminal: ulangan · oxirgi ");
         AgentStrings.AgentTerminalLine(Ok with { TerminalEnabled = false }).Should().Be("Terminal: o'chiq");
-        AgentStrings.AgentServerLine(Ok with { ServerConfigured = false }).Should().Be("Server: sozlanmagan");
+        AgentStrings.AgentServerLine(Ok with { ServerConfigured = false }).Should().Be("Server: ulanmagan — agentni serverga ulang (Sozlamalar…)", "A2: tray nima qilishni aytadi");
+        AgentStrings.JoinedInstallation.Should().Be("Ulandi.", "A3: agent xodim yaratmaydi — tabel diapazoni haqida gap yo'q");
+        AgentStrings.AgentSettingsServerHint.Should().StartWith("Asosiy kompyuterda Oylik → Sozlamalar → «Ulanish kodi» → «Agent uchun kod»", "desktopdagi tugmalar nomi");
+        AgentStrings.AgentStandaloneRunningInstall.Should().Contain("«Chiqish (agentni to'xtatish)»");
         AgentStrings.AgentEventsToday(12).Should().Be("Bugun: 12 ta voqea");
         AgentStrings.SetLanguage(AgentLanguage.UzCyrl);
         AgentStrings.AgentEventsToday(12).Should().Be("Бугун: 12 та воқеа");

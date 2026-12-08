@@ -29,4 +29,23 @@ public sealed class AgentLockTests : IDisposable
         AgentLock.IsHeld(paths).Should().BeFalse();
         AgentLock.BaseName(paths).Should().StartWith("Oylik.TerminalPoller.");
     }
+
+    /// <summary>0.3.4 A1: kompyuter bo'yicha qulf (haqiqiy nomli mutex; test nom maydoni — ishlab turgan agentga tegmaydi).</summary>
+    [Fact]
+    public void Machine_lock_is_single_per_computer_and_released_on_dispose()
+    {
+        var locks = new MachineLocks("Test." + Guid.NewGuid().ToString("N") + ".");
+        locks.IsHeld(MachineLocks.Engine).Should().BeFalse();
+        using (var engine = locks.TryAcquire(MachineLocks.Engine))
+        {
+            engine.Should().NotBeNull();
+            locks.IsHeld(MachineLocks.Engine).Should().BeTrue();
+            locks.TryAcquire(MachineLocks.Engine).Should().BeNull("ikkinchi dvigatel yo'q");
+            locks.IsHeld(MachineLocks.Tray).Should().BeFalse("tray — alohida qulf");
+            using var tray = locks.TryAcquire(MachineLocks.Tray);
+            tray.Should().NotBeNull();
+        }
+        locks.IsHeld(MachineLocks.Engine).Should().BeFalse("jarayon (yoki Dispose) tugadi — bo'shadi");
+        MachineLocks.Engine.Should().NotContain("TerminalPoller", "papka xeshi yo'q");
+    }
 }

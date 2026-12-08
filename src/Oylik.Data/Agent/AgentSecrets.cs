@@ -9,7 +9,8 @@ namespace Oylik.Data.Agent;
 /// Bosqich 8 §1(a): agent sirlari — server API kaliti va terminal parollari (kalit — <see cref="TerminalConfig.Key"/>) —
 /// <c>agent.secrets</c> faylida, DPAPI <b>LocalMachine</b> bilan shifrlangan (xizmat LocalSystem'da, tray foydalanuvchida —
 /// ikkalasi ham o'qiy oladi; fayl faqat shu kompyuterda ochiladi). agent.json da sir turmaydi. Windows'dan tashqarida (testlar) — ochiq.
-/// Har o'zgarish darhol atomar yoziladi (tmp → rename). Oqimlar uchun xavfsiz.
+/// Har o'zgarish darhol atomar yoziladi (tmp → rename). Oqimlar uchun xavfsiz. 0.3.4: har o'zgarish faylning HOZIRGI holatiga qo'llanadi
+/// (o'qi → o'zgartir → yoz) — xizmat eski nusxasini yozib, tray hozirgina saqlagan yangi server kalitini o'chirib yubormasin.
 /// </summary>
 public sealed class AgentSecrets
 {
@@ -48,7 +49,7 @@ public sealed class AgentSecrets
     {
         lock (_gate)
         {
-            EnsureLoaded();
+            LoadLatest();
             _serverApiKey = string.IsNullOrEmpty(apiKey) ? null : apiKey;
             _serverApiKeyUnreadable = false;
             Save();
@@ -76,7 +77,7 @@ public sealed class AgentSecrets
     {
         lock (_gate)
         {
-            EnsureLoaded();
+            LoadLatest();
             if (string.IsNullOrEmpty(password))
                 _terminals.Remove(key);
             else
@@ -92,7 +93,7 @@ public sealed class AgentSecrets
             return;
         lock (_gate)
         {
-            EnsureLoaded();
+            LoadLatest();
             if (!_terminals.Remove(oldKey, out var password))
                 return;
             _terminals.TryAdd(newKey, password);
@@ -106,7 +107,7 @@ public sealed class AgentSecrets
         var keep = keys.ToHashSet(StringComparer.Ordinal);
         lock (_gate)
         {
-            EnsureLoaded();
+            LoadLatest();
             var removed = _terminals.Keys.Where(k => !keep.Contains(k)).ToList();
             if (removed.Count == 0)
                 return;
@@ -133,27 +134,63 @@ public sealed class AgentSecrets
         if (_loaded)
             return;
         _loaded = true;
+        if (Read() is { } file)
+            Apply(file);
+    }
+
+    /// <summary>
+    /// Yozishdan oldin: faylning hozirgi holati (boshqa jarayon — tray yoki xizmat — yozgan bo'lishi mumkin). Hozir o'qib bo'lmasa
+    /// (boshqa jarayon almashtirayotgan payt, buzilgan fayl) — xotiradagi nusxa qoladi: bo'sh holat bilan ustidan yozilmaydi.
+    /// </summary>
+    private void LoadLatest()
+    {
+        var file = Read();
+        if (file is not null)
+            Apply(file);
+        else
+            EnsureLoaded();
+        _loaded = true;
+    }
+
+    private sealed record FileState(string? ServerApiKey, bool ServerApiKeyUnreadable, Dictionary<string, string> Terminals);
+
+    /// <summary>Fayl yo'q — bo'sh holat; o'qib/tahlil qilib bo'lmadi — null (log).</summary>
+    private FileState? Read()
+    {
+        var terminals = new Dictionary<string, string>(StringComparer.Ordinal);
         if (!File.Exists(Path))
-            return;
+            return new(null, false, terminals);
         try
         {
-            var root = JsonNode.Parse(File.ReadAllBytes(Path)) as JsonObject;
-            if (root is null)
-                return;
+            if (JsonNode.Parse(File.ReadAllBytes(Path)) is not JsonObject root)
+                return null;
+            string? apiKey = null;
+            var unreadable = false;
             if (root["server"]?["apiKey"]?.GetValue<string>() is { Length: > 0 } key)
             {
-                _serverApiKey = Unprotect(key);
-                _serverApiKeyUnreadable = _serverApiKey is null;
+                apiKey = Unprotect(key);
+                unreadable = apiKey is null;
             }
-            if (root["terminals"] is JsonObject terminals)
-                foreach (var (k, v) in terminals)
+            if (root["terminals"] is JsonObject list)
+                foreach (var (k, v) in list)
                     if (v?.GetValue<string>() is { Length: > 0 } stored && Unprotect(stored) is { } plain)
-                        _terminals[k] = plain;
+                        terminals[k] = plain;
+            return new(apiKey, unreadable, terminals);
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException or FormatException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException or FormatException or UnauthorizedAccessException)
         {
             _log($"{FileName} o'qilmadi: {ex.Message}");
+            return null;
         }
+    }
+
+    private void Apply(FileState file)
+    {
+        _serverApiKey = file.ServerApiKey;
+        _serverApiKeyUnreadable = file.ServerApiKeyUnreadable;
+        _terminals.Clear();
+        foreach (var (k, v) in file.Terminals)
+            _terminals[k] = v;
     }
 
     private void Save()

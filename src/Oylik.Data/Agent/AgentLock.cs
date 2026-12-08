@@ -31,17 +31,19 @@ public sealed class AgentLock : IDisposable
     }
 
     /// <summary>Avval <c>Global\</c> (service — session 0 va foydalanuvchi sessiyasi bir-birini ko'radi), ruxsat bo'lmasa <c>Local\</c>.</summary>
-    private static IEnumerable<string> Names(AppPaths paths)
+    private static IEnumerable<string> Names(string baseName)
     {
-        var name = BaseName(paths);
-        yield return @"Global\" + name;
-        yield return @"Local\" + name;
+        yield return @"Global\" + baseName;
+        yield return @"Local\" + baseName;
     }
 
     /// <summary>Agent uchun: mutexni yaratadi. Boshqa agent allaqachon ishlayotgan bo'lsa — null.</summary>
-    public static AgentLock? TryAcquire(AppPaths paths)
+    public static AgentLock? TryAcquire(AppPaths paths) => TryAcquireNamed(BaseName(paths));
+
+    /// <summary>Nom asosi bo'yicha (prefikssiz): avval <c>Global\</c>, ruxsat bo'lmasa <c>Local\</c>. Boshqa jarayon ushlab tursa — null.</summary>
+    internal static AgentLock? TryAcquireNamed(string baseName)
     {
-        foreach (var name in Names(paths))
+        foreach (var name in Names(baseName))
         {
             Mutex mutex;
             bool createdNew;
@@ -67,7 +69,9 @@ public sealed class AgentLock : IDisposable
     }
 
     /// <summary>Desktop uchun: shu bazaning agenti ishlayaptimi.</summary>
-    public static bool IsHeld(AppPaths paths) => Names(paths).Any(IsHeldBy);
+    public static bool IsHeld(AppPaths paths) => IsHeldNamed(BaseName(paths));
+
+    internal static bool IsHeldNamed(string baseName) => Names(baseName).Any(IsHeldBy);
 
     private static bool IsHeldBy(string name)
     {
@@ -85,4 +89,33 @@ public sealed class AgentLock : IDisposable
     }
 
     public void Dispose() => _mutex.Dispose();
+}
+
+/// <summary>Yagona nusxa qulflari — <see cref="MachineLocks"/> (haqiqiy nomli mutex) yoki testdagi soxta.</summary>
+public interface IInstanceLocks
+{
+    /// <summary>Qulfni oladi (jarayon tugaguncha yoki Dispose'gacha); boshqa jarayon ushlab tursa — null.</summary>
+    IDisposable? TryAcquire(string name);
+
+    /// <summary>Boshqa jarayon (yoki shu jarayon) ushlab turibdimi.</summary>
+    bool IsHeld(string name);
+}
+
+/// <summary>
+/// 0.3.4 A1: bitta kompyuterda bitta agent. Qulflar kompyuter bo'yicha — nomi <c>--home</c>/<c>OYLIK_HOME</c> ga bog'liq EMAS
+/// (<see cref="AgentLock"/> esa baza yo'liga bog'liq edi: boshqa papka bilan ikkinchi agent ham ishlab ketardi). <c>Global\</c> nomda —
+/// xizmat (session 0) va foydalanuvchi sessiyasidagi tray bir-birini ko'radi. <see cref="Engine"/> — dvigatel (terminal ↔ server):
+/// birlashgan rejim, <c>--no-tray</c>, xizmat; <see cref="Tray"/> — tray UI (birlashgan rejim yoki xizmatning <c>--tray</c> jarayoni).
+/// </summary>
+/// <param name="prefix">Testlar uchun: boshqa nom maydoni (haqiqiy agent bilan to'qnashmasin); odatda bo'sh.</param>
+public sealed class MachineLocks(string prefix = "") : IInstanceLocks
+{
+    public const string Engine = "Oylik.Agent.Engine";
+    public const string Tray = "Oylik.Agent.Tray";
+
+    public static readonly MachineLocks Instance = new();
+
+    public IDisposable? TryAcquire(string name) => AgentLock.TryAcquireNamed(prefix + name);
+
+    public bool IsHeld(string name) => AgentLock.IsHeldNamed(prefix + name);
 }

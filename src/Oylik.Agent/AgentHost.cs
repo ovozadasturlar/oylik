@@ -5,12 +5,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Oylik.Data;
+using Oylik.Agent.Resources;
 using Oylik.Data.Agent;
 using Serilog;
 
 namespace Oylik.Agent;
 
-/// <summary>Jarayon rejimi (Bosqich 8 §4).</summary>
+/// <summary>Jarayon rejimi (Bosqich 8 §4; 0.3.4 A1 — bitta kompyuterda bitta dvigatel va bitta tray).</summary>
 public enum LaunchMode
 {
     /// <summary>Argumentsiz, xizmat yo'q: worker + tray bitta jarayonda (eskidek — mijozdagi yorliq buzilmasin).</summary>
@@ -19,32 +20,67 @@ public enum LaunchMode
     Headless,
     /// <summary><c>--service</c>: Windows xizmati — worker + pipe serveri, UI yo'q.</summary>
     Service,
-    /// <summary><c>--tray</c> yoki xizmat/boshqa worker allaqachon ishlayotganda: faqat tray, holat pipe orqali.</summary>
+    /// <summary><c>--tray</c> yoki dvigatel (xizmat/<c>--no-tray</c>) allaqachon ishlayotganda: faqat tray, holat pipe orqali.</summary>
     TrayRemote,
+    /// <summary>Argumentsiz, lekin dvigatel ham, tray ham bor: ishlab turgan trayga «Sozlamalar…» buyrug'i va chiqish.</summary>
+    Forward,
+    /// <summary>Aniq bayroq bilan takror (<c>--service</c>/<c>--no-tray</c>/<c>--tray</c>, masalan Startup): jim chiqish (log).</summary>
+    Quit,
+}
+
+/// <summary>Qaror va olingan qulflar (jarayon tugaguncha ushlab turiladi).</summary>
+/// <param name="OpenSettings">O'z trayida darhol «Sozlamalar…» (argumentsiz ishga tushirildi, dvigatel boshqa jarayonda).</param>
+/// <param name="ForwardSettings">Dvigatel shu jarayonda, tray boshqa jarayonda: unga «Sozlamalar…» buyrug'i.</param>
+public sealed record LaunchPlan(LaunchMode Mode, IDisposable? EngineLock = null, IDisposable? TrayLock = null, bool OpenSettings = false,
+    bool ForwardSettings = false) : IDisposable
+{
+    public void Dispose()
+    {
+        TrayLock?.Dispose();
+        EngineLock?.Dispose();
+    }
 }
 
 public static class AgentLaunch
 {
     /// <summary>
-    /// Qaror: aniq bayroq (<c>--service</c>/<c>--tray</c>/<c>--no-tray</c>) ustun; argumentsiz — xizmat pipe'da javob bersa yoki shu
-    /// baza uchun worker (mutex) band bo'lsa — faqat tray («xizmat ishlayapti»), aks holda eskidek bitta jarayon.
+    /// 0.3.4 A1: kompyuter bo'yicha qulflar (<see cref="MachineLocks"/>, papkadan mustaqil) — avval dvigatel, keyin tray (tartib bir xil:
+    /// ikki jarayon bir vaqtda ishga tushsa ham biri dvigatel, biri tray bo'ladi, ikki dvigatel bo'lmaydi).
+    /// <list type="bullet">
+    /// <item><c>--service</c> / <c>--no-tray</c> — dvigatel bo'sh bo'lsa ishlaydi, aks holda jim chiqadi;</item>
+    /// <item><c>--tray</c> — tray bo'sh bo'lsa faqat tray, aks holda jim chiqadi (Startup takrori oyna ochmasin);</item>
+    /// <item>argumentsiz: ikkalasi bo'sh — eskidek bitta jarayon; dvigatel band (xizmat), tray bo'sh — faqat tray va «Sozlamalar…» ochiladi;
+    /// dvigatel bo'sh, tray band (xizmat to'xtagan, <c>--tray</c> qolgan) — ikonasiz dvigatel va trayga «Sozlamalar…»; ikkalasi band —
+    /// ishlab turgan trayga «Sozlamalar…» va chiqish.</item>
+    /// </list>
     /// </summary>
-    public static LaunchMode Decide(string[] args, bool pipeReachable, bool workerLockFree)
+    public static LaunchPlan Plan(string[] args, IInstanceLocks locks)
     {
-        if (args.Contains("--service"))
-            return LaunchMode.Service;
+        if (args.Contains("--service") || args.Contains("--no-tray"))
+        {
+            var engine = locks.TryAcquire(MachineLocks.Engine);
+            return engine is null ? new(LaunchMode.Quit) : new(args.Contains("--service") ? LaunchMode.Service : LaunchMode.Headless, engine);
+        }
         if (args.Contains("--tray"))
-            return LaunchMode.TrayRemote;
-        if (pipeReachable || !workerLockFree)
-            return LaunchMode.TrayRemote;
-        return args.Contains("--no-tray") ? LaunchMode.Headless : LaunchMode.Combined;
+            return locks.TryAcquire(MachineLocks.Tray) is { } trayOnly ? new(LaunchMode.TrayRemote, TrayLock: trayOnly) : new(LaunchMode.Quit);
+
+        var engineLock = locks.TryAcquire(MachineLocks.Engine);
+        var trayLock = locks.TryAcquire(MachineLocks.Tray);
+        return (engineLock, trayLock) switch
+        {
+            ({ }, { }) => new(LaunchMode.Combined, engineLock, trayLock),
+            (null, { }) => new(LaunchMode.TrayRemote, TrayLock: trayLock, OpenSettings: true),
+            ({ }, null) => new(LaunchMode.Headless, engineLock, ForwardSettings: true),
+            _ => new(LaunchMode.Forward),
+        };
     }
 }
 
 /// <summary>Worker + pipe serveri bo'lgan Host (xizmat, headless va birlashgan rejimlar uchun bir xil).</summary>
 public static class AgentHost
 {
-    public static IHost Build(AppPaths paths, AgentStore store, AgentStatusFeed feed, string[] args, bool windowsService, string mode)
+    /// <param name="machineName">Dvigatelning kompyuter bo'yicha kanali (<see cref="AgentPipe.EngineName"/>); testlarda null — haqiqiy agent bilan to'qnashmasin.</param>
+    public static IHost Build(AppPaths paths, AgentStore store, AgentStatusFeed feed, string[] args, bool windowsService, string mode, string? machineName = null)
     {
         var builder = Host.CreateApplicationBuilder(args.Where(a => a is not ("--service" or "--tray" or "--no-tray")).ToArray());
         if (windowsService)
@@ -54,32 +90,38 @@ public static class AgentHost
         builder.Services.AddSingleton(paths);
         builder.Services.AddSingleton(feed);
         builder.Services.AddSingleton(store);
-        builder.Services.AddSingleton(new AgentPipeOptions(AgentPipe.NameFor(paths), mode));
+        builder.Services.AddSingleton(new AgentPipeOptions(AgentPipe.NameFor(paths), mode, paths.Root, machineName));
         builder.Services.AddHostedService<AgentWorker>();
         builder.Services.AddHostedService<AgentPipeHostedService>();
         return builder.Build();
     }
 }
 
-public sealed record AgentPipeOptions(string Name, string Mode);
+/// <param name="MachineName">Qo'shimcha kompyuter bo'yicha kanal (<see cref="AgentPipe.EngineName"/>) — null bo'lsa ochilmaydi.</param>
+public sealed record AgentPipeOptions(string Name, string Mode, string? Home = null, string? MachineName = null);
 
-/// <summary>Xizmat/worker tomonidagi pipe serveri: holat surati va «wake» (tray saqladi → darhol tick).</summary>
+/// <summary>Xizmat/worker tomonidagi pipe serveri: holat surati va «wake» (tray saqladi → darhol tick); <c>ping</c> papkani aytadi.</summary>
 public sealed class AgentPipeHostedService(AgentStatusFeed feed, AgentPipeOptions options) : IHostedService
 {
-    private AgentPipeServer? _server;
+    private readonly List<AgentPipeServer> _servers = [];
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _server = new AgentPipeServer(options.Name, () => feed.Current, feed.RequestRefresh, options.Mode, m => Log.Information("{Message}", m));
-        _server.Start();
-        Log.Information("Agent kanali ochildi: {Pipe}", options.Name);
+        foreach (var name in new[] { options.Name, options.MachineName }.OfType<string>())
+        {
+            var server = new AgentPipeServer(name, () => feed.Current, feed.RequestRefresh, options.Mode, m => Log.Information("{Message}", m), home: options.Home);
+            server.Start();
+            _servers.Add(server);
+            Log.Information("Agent kanali ochildi: {Pipe}", name);
+        }
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        _server?.Dispose();
-        _server = null;
+        foreach (var server in _servers)
+            server.Dispose();
+        _servers.Clear();
         return Task.CompletedTask;
     }
 }
@@ -134,8 +176,17 @@ public static class ServiceInstaller
 {
     public const string DisplayName = "Oylik Agent";
 
-    public static int Install(AppPaths paths)
+    /// <summary>
+    /// A1: dvigatel qulfi band, lekin xizmat emas (birlashgan/<c>--no-tray</c> agent; kanal javob bermasa ham) — xizmat o'rnatilsa ikkinchi
+    /// dvigatel ishga tushmay chiqib ketardi, foydalanuvchi esa sababini bilmasdi.
+    /// </summary>
+    public static bool StandaloneRunning(IInstanceLocks locks, string? engineMode) =>
+        locks.IsHeld(MachineLocks.Engine) && engineMode != nameof(LaunchMode.Service);
+
+    public static int Install(AppPaths paths, IInstanceLocks locks, string? engineMode)
     {
+        if (StandaloneRunning(locks, engineMode))
+            return Fail(AgentStrings.AgentStandaloneRunningInstall);
         if (!IsAdministrator(out var why))
             return Fail(why);
         var exe = Environment.ProcessPath ?? throw new InvalidOperationException("exe yo'li topilmadi");

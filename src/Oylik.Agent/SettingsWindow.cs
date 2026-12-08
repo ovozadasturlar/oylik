@@ -746,7 +746,7 @@ public sealed class SettingsWindow : Window
             {
                 AgentJoinOutcome.KindMismatch => AgentStrings.AgentJoinKindMismatch,
                 AgentJoinOutcome.TargetEmpty => $"{AgentStrings.AgentJoinBlockedEmpty}\n{JoinCheckText(r.Check!)}",
-                AgentJoinOutcome.Joined => $"{AgentStrings.JoinedInstallation(r.TabelBase)} {AgentStrings.AgentSettingsSaved}{FoundSuffix(r.FoundLocalUrl)}",
+                AgentJoinOutcome.Joined => $"{AgentStrings.JoinedInstallation} {AgentStrings.AgentSettingsSaved}{FoundSuffix(r.FoundLocalUrl)}",
                 AgentJoinOutcome.TwoServers => AgentStrings.AgentTwoServers,
                 AgentJoinOutcome.DifferentServer => AgentStrings.AgentServerNotJoined,
                 AgentJoinOutcome.ServerIdMissing => AgentStrings.AgentServerIdMissing,

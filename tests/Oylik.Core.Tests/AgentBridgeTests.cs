@@ -1087,9 +1087,62 @@ public sealed class AgentBridgeTests : IAsyncLifetime
 
     // ---------- Soxta server ----------
 
+    // ---------- 0.3.4 A4: qayta ulanish — server eski kalitni bekor qiladi ----------
+
+    private static ServerException Unauthorized() => new(HttpStatusCode.Unauthorized, "401 Unauthorized");
+
+    /// <summary>Kalit bekor qilingan (boshqa joydan qayta ulanilgan / o'chirilgan) — xom «401» emas, nima qilish kerakligi; tray xato ko'rsatadi.</summary>
+    [Fact]
+    public async Task Revoked_key_is_reported_with_what_to_do_not_a_raw_401()
+    {
+        _server.Fail = Unauthorized;
+        using var bridge = Bridge();
+
+        var tick = await bridge.TickAsync();
+
+        tick.ServerError.Should().Be(AgentBridge.RevokedKeyError);
+        bridge.Status.SyncError.Should().Be(AgentBridge.RevokedKeyError).And.Contain("qaytadan ulaning").And.NotContain("401");
+    }
+
+    /// <summary>
+    /// Tick davomida qaytadan ulanildi (JOIN yangi kalitni saqladi, server eskisini bekor qildi) — eski kalit bilan kelgan 401 ko'rsatilmaydi;
+    /// keyingi tick yangi kalit bilan, xatosiz. <paramref name="trayProcess"/> — xizmat rejimi: kalitni tray (boshqa jarayon, o'z AgentStore'i) yozadi.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Old_key_error_during_a_rejoin_is_not_shown(bool trayProcess)
+    {
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        using var tray = trayProcess ? new AgentStore(Path.Combine(_root, "agent.db")) : null;
+        if (tray is not null)
+            await tray.OpenAsync();
+        _server.Fail = () =>
+        {
+            (tray ?? _store).Secrets.SetServerApiKey("yangi-kalit"); // Sozlamalar → JOIN tick davomida
+            _server.Fail = null;
+            return Unauthorized();
+        };
+
+        var tick = await bridge.TickAsync();
+
+        tick.ServerError.Should().BeNull("eski kalit xatosi eskirgan");
+        bridge.Status.SyncError.Should().BeNull();
+        log.Should().Contain(l => l.Contains("server kaliti almashdi", StringComparison.Ordinal));
+
+        _clock.Now += TimeSpan.FromSeconds(10);
+        tick = await bridge.TickAsync();
+        tick.ServerError.Should().BeNull("yangi kalit bilan");
+        bridge.Status.SyncError.Should().BeNull();
+    }
+
     private sealed class FakeServer : IAgentServer
     {
         public bool Down { get; set; }
+
+        /// <summary>Har so'rovda chaqiriladi: istisno qaytarsa — so'rov shu bilan yiqiladi (masalan, 401).</summary>
+        public Func<Exception?>? Fail { get; set; }
         public Guid AgentId { get; } = Guid.NewGuid();
         public List<EmployeeDto> Employees { get; } = [];
         public List<AttendanceEventDto> Events { get; } = [];
@@ -1107,6 +1160,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         {
             if (Down)
                 throw new HttpRequestException("server yo'q");
+            if (Fail?.Invoke() is { } ex)
+                throw ex;
         }
 
         public Task<IReadOnlyList<EmployeeDto>> GetEmployeesAsync(DateTimeOffset? updatedSince, CancellationToken ct)

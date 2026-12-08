@@ -482,7 +482,7 @@ public sealed class AgentSettingsModel(
         }, ct);
         var found = p.Local is null ? await DiscoverLocalAsync(p.ServerId, p.LanPort, ct) : null;
         Current = await SnapshotAsync(ct);
-        _log($"Mavjud o'rnatmaga agent sifatida ulandi (tabel diapazoni {res.TabelBase} dan)");
+        _log("Mavjud o'rnatmaga agent sifatida ulandi");
         Saved?.Invoke();
         return new(AgentJoinOutcome.Joined, TabelBase: res.TabelBase, ServerId: p.ServerId, FoundLocalUrl: found, Check: p.Check);
     }
