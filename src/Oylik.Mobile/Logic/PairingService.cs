@@ -6,7 +6,8 @@ using Oylik.Mobile.Logic.Sync;
 namespace Oylik.Mobile.Logic;
 
 /// <summary>Bog'lash: QR (<see cref="PairingQrPayload"/>, InstallationId bilan) yoki qo'lda (server + kod; o'rnatmani server kod bo'yicha topadi).</summary>
-public sealed class PairingService(LocalStore store, IOylikApi api, ITokenStore tokens, SyncEngine sync)
+/// <param name="deviceIds">Telefonning doimiy identifikatori manbai (<see cref="HardwareId"/>); null — so'rovda HardwareId yo'q.</param>
+public sealed class PairingService(LocalStore store, IOylikApi api, ITokenStore tokens, SyncEngine sync, IDeviceIdSource? deviceIds = null)
 {
     /// <summary>"demo" (soxta server) qabul qilinadimi. Ilova Release'da false qiladi.</summary>
     public static bool AllowDemo { get; set; } = true;
@@ -82,7 +83,10 @@ public sealed class PairingService(LocalStore store, IOylikApi api, ITokenStore 
                 return null;
             }
 
-            var request = new PairDeviceRequest(installationId, code!, deviceName);
+            // Qayta o'rnatish / qayta bog'lashda server shu telefonning eski yozuvini uzadi (dublikat «Qorovul-1» bo'lmaydi).
+            var hardwareId = HardwareId.Read(deviceIds);
+            Diag.Log($"pair: qurilma identifikatori {(hardwareId is null ? "yo'q" : "bor")}");
+            var request = new PairDeviceRequest(installationId, code!, deviceName, hardwareId);
             PairDeviceResponse res;
             string used;
             try

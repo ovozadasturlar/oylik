@@ -145,9 +145,13 @@ public sealed class FakeOylikApi(TimeProvider clock) : IOylikApi
         return new HealthResponse("ok", clock.GetUtcNow() + ServerClockShift, "demo");
     }
 
+    /// <summary>Serverga yetib kelgan bog'lash so'rovlari (testlar: HardwareId va h.k.).</summary>
+    public List<PairDeviceRequest> PairRequests { get; } = [];
+
     public async Task<PairDeviceResponse> PairAsync(string server, PairDeviceRequest request, CancellationToken ct = default)
     {
         await CheckAsync(server, "pair", ct);
+        lock (_gate) PairRequests.Add(request);
         if (request.Code.Length != Api.PairingCodeLength || !request.Code.All(char.IsAsciiDigit) || request.Code == "000000")
             throw new ApiException(HttpStatusCode.BadRequest, "400 Kod noto'g'ri");
         if (request.Code == "429429") throw new ApiException(HttpStatusCode.TooManyRequests, "429");

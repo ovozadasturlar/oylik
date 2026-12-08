@@ -20,6 +20,18 @@ public sealed class SecureTokenStore : ITokenStore
     }
 }
 
+/// <summary>
+/// ANDROID_ID: Android 8+ da ilova imzo kaliti + foydalanuvchi bo'yicha barqaror, qayta o'rnatishda o'zgarmaydi (imzo kaliti —
+/// signing/, almashtirilmaydi). Xom qiymat faqat <see cref="HardwareId.From"/> ga — hech qayerga yozilmaydi.
+/// </summary>
+public sealed class AndroidDeviceIdSource : IDeviceIdSource
+{
+    public string? GetRawId() =>
+        global::Android.App.Application.Context.ContentResolver is { } resolver
+            ? global::Android.Provider.Settings.Secure.GetString(resolver, global::Android.Provider.Settings.Secure.AndroidId)
+            : null;
+}
+
 /// <summary>Bog'lash ekrani ↔ asosiy (tablar) almashinuvi.</summary>
 public sealed class Navigator(IServiceProvider services)
 {

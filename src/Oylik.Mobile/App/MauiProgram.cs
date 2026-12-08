@@ -32,6 +32,7 @@ public static class MauiProgram
         s.AddSingleton(TimeProvider.System);
         s.AddSingleton(_ => new LocalStore(Path.Combine(FileSystem.AppDataDirectory, "oylik-qorovul.db3")));
         s.AddSingleton<ITokenStore, SecureTokenStore>();
+        s.AddSingleton<IDeviceIdSource, AndroidDeviceIdSource>();
         s.AddSingleton(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(15) });
         s.AddSingleton<HttpOylikApi>();
 #if DEBUG
