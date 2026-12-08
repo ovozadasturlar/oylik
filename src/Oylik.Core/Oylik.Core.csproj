@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="Oylik.Core.Tests" />
+    <!-- 0.3.4: MachineIdentity.Source — testlar bitta jarayonda bir nechta «kompyuter»ni taqlid qiladi -->
+    <InternalsVisibleTo Include="Oylik.Server.Tests" />
+    <InternalsVisibleTo Include="Oylik.Desktop.Tests" />
+    <InternalsVisibleTo Include="Oylik.Client.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- H14: juftlik chegarasi konstantalari (Api.DefaultMaxShift, Api.ShiftPairingSlack) — dublikatsiz -->

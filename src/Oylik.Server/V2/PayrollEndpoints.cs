@@ -553,8 +553,13 @@ public static class PayrollEndpoints
                 }
                 else
                 {
+                    // 0.3.4: fayldagi bo'sh raqam — o'zi; aks holda Xodimlar bilan bir qoida (1..999 999 dagi eng kattasi + 1). Oraliq
+                    // tugasa — butun import xato (hech narsa saqlanmaydi), qatorni tabelsiz yaratib bo'lmaydi.
+                    int? tabel = fileTabel is { } t && !usedTabels.Contains(t) ? t : ws.NextTabelNo();
+                    if (tabel is null)
+                        return V2Results.Validation($"{i + 1}-qator: «{name}» — {PayrollWorkspace.AutoTabelExhausted}");
                     employee = engine.CreateEmployee(name, row.MonthlySalary, row.DailyRate);
-                    employee.TabelNo = fileTabel is { } t && !usedTabels.Contains(t) ? t : Math.Max(ws.NextTabelNo(), usedTabels.DefaultIfEmpty(0).Max() + 1);
+                    employee.TabelNo = tabel.Value;
                     usedTabels.Add(employee.TabelNo);
                     ws.AddEmployee(employee);
                     byTabel[employee.TabelNo] = [employee]; // shu fayldagi keyingi qator shu tabel bilan — takror

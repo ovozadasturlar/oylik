@@ -395,6 +395,34 @@ public sealed partial class PayrollEngine(AppSettings settings, TimeProvider clo
         employee.UpdatedAt = Now;
     }
 
+    /// <summary>
+    /// 0.3.4 (R9 + R1): Xodimlar kartasidan Oklad — karta va xodimning BARCHA ochiq oylardagi qatorlari, qatordagi tahrir
+    /// (<see cref="SetMonthlySalary"/>) bilan bir xil: kunlik qo'lda bo'lmasa — Oklad ÷ N avtomatik, Jami qayta hisoblanadi, audit
+    /// «Oylik qatori · Oklad». Yopiq oylar o'zgarmaydi; ochiq oyda qatori yo'q — faqat karta.
+    /// </summary>
+    public void SetEmployeeSalary(Employee employee, long salary, IEnumerable<PayrollPeriod> periods)
+    {
+        var open = OpenLines(employee, periods);
+        if (open.Count == 0)
+            SetEmployeeSalary(employee, salary);
+        foreach (var (period, line) in open)
+            SetMonthlySalary(period, line, employee, salary);
+    }
+
+    /// <summary>0.3.4 (R9 + R1): kartadan qo'lda Kunlik — karta va BARCHA ochiq oylardagi qatorlari (<see cref="SetDailyRate"/> kabi).</summary>
+    public void SetEmployeeDailyRate(Employee employee, long dailyRate, IEnumerable<PayrollPeriod> periods)
+    {
+        var open = OpenLines(employee, periods);
+        if (open.Count == 0)
+            SetEmployeeDailyRate(employee, dailyRate);
+        foreach (var (period, line) in open)
+            SetDailyRate(period, line, employee, dailyRate);
+    }
+
+    private static List<(PayrollPeriod Period, PayrollLine Line)> OpenLines(Employee employee, IEnumerable<PayrollPeriod> periods) =>
+        periods.Where(p => !p.IsClosed).Select(p => (Period: p, Line: p.FindLine(employee.Id)))
+            .Where(x => x.Line is not null).Select(x => (x.Period, x.Line!)).ToList();
+
     // ---------- Tarmoqlar (3.9) ----------
 
     /// <summary>Xodim tarmog'i: karta va ochiq oylardagi qatorlar (R9 kabi); yopiq oylar o'zgarmaydi.</summary>

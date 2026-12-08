@@ -225,6 +225,19 @@ public sealed partial class LocalizationTests : IDisposable
             Strings.Domain(new DomainException(error, "LOG", Oct)).Should().NotBe("LOG", $"{error} tarjimasi yo'q");
     }
 
+    /// <summary>
+    /// 0.3.4 (E6): yo'l-ko'rsatma matnlari haqiqiy tugma va bo'lim nomini aytadi — «Ulanish kodi yaratish» tugmasi yo'q edi, «Server va
+    /// telefon» bo'limi «Telefonlar» deb nomlangan.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Languages))]
+    public void Hints_name_the_real_button_and_section(UiLanguage language)
+    {
+        Strings.SetLanguage(language);
+        Strings.SetupModeJoinHint.Should().Contain("«" + Strings.CreateDesktopJoinCode + "»");
+        Strings.NoAttendance.Should().Contain("→ " + Strings.PhonesSection + ")");
+    }
+
     /// <summary>PDF fayl nomi har tilda «.pdf» bilan tugaydi — kirill transliteratsiyasi kengaytmaga tegmaydi (avval «.пдф» edi).</summary>
     [Theory]
     [MemberData(nameof(Languages))]

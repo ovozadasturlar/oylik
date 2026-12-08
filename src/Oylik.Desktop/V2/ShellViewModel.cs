@@ -379,6 +379,8 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             n.IsActive = ReferenceEquals(n, item);
         if (!_pages.TryGetValue(page, out var vm))
             _pages[page] = vm = CreatePage(page);
+        else if (vm is SettingsPageViewModel settings && !ReferenceEquals(CurrentPage, vm))
+            _ = settings.OnShownAgainAsync(); // 0.3.4: qaytib kelinganda «Kompyuterlar» (holat, yangi ulanganlar) yangilanadi
         CurrentPage = vm;
         CurrentPageKind = page;
     }
@@ -419,7 +421,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
                 _firstLoads[page] = periods.LoadAsync();
                 return periods;
             case V2Page.Settings when SignedInUser is { } user:
-                var settings = new SettingsPageViewModel(_api, () => Dialogs, this, Settings, user.Id, ui: _ui);
+                var settings = new SettingsPageViewModel(_api, () => Dialogs, this, Settings, user.Id, ui: _ui, clock: _clock);
                 _firstLoads[page] = settings.LoadAsync();
                 return settings;
             case V2Page.Attendance when SignedInUser is { } user:

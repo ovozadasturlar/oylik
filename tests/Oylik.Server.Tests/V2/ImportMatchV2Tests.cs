@@ -107,6 +107,41 @@ public sealed class ImportMatchV2Tests : IAsyncLifetime
     /// B4 (2d-2): qatorda tabel bo'lsa — avval tabel (yagona bo'lsa o'sha xodim, ism farqi — ogohlantirish), keyin ism. Takror — xodim
     /// bo'yicha: bir xil ismli ikki xodim tabel bilan ikkalasi ham to'g'ri bog'lanadi, bitta xodimga ikkinchi qator o'tkaziladi.
     /// </summary>
+    /// <summary>
+    /// 0.3.4: Excel importidagi yangi xodim tabeli — Xodimlar bilan bir qoida: fayldagi bo'sh raqam o'zi, aks holda 1..999 999 dagi
+    /// eng kattasi + 1 (qo'lda 1000001 bo'lsa ham keyingisi oraliqdan); oraliq tugasa — butun import xato, hech narsa saqlanmaydi.
+    /// </summary>
+    [Fact]
+    public async Task New_employees_from_the_file_get_the_same_auto_tabel_as_the_employees_page()
+    {
+        (await CreateAsync("Sinov A")).TabelNo.Should().Be("1");
+        (await CreateAsync("Sinov B", tabel: "1000001")).TabelNo.Should().Be("1000001");
+
+        var res = await ImportAsync(true,
+            new ImportRowDto("Sinov C", 3_000_000, 100_000, 0),
+            new ImportRowDto("Sinov D", 3_000_000, 100_000, 0, TabelNo: "2000000"), // fayldagi bo'sh raqam — o'zi
+            new ImportRowDto("Sinov E", 3_000_000, 100_000, 0, TabelNo: "1000001"), // band (Sinov B) — tabel bo'yicha bog'lanadi
+            new ImportRowDto("Sinov F", 3_000_000, 100_000, 0));
+        res.EmployeesCreated.Should().Be(3);
+        var cards = (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!;
+        cards.Select(e => (e.FullName, e.TabelNo)).Should().BeEquivalentTo(new[]
+        {
+            ("Sinov A", "1"), ("Sinov B", "1000001"), ("Sinov C", "2"), ("Sinov D", "2000000"), ("Sinov F", "3"),
+        }, "1000002/2000001 emas — oraliqdagi keyingisi");
+        (await CreateAsync("Sinov G")).TabelNo.Should().Be("4", "Xodimlar ham shu ketma-ketlikdan");
+
+        (await CreateAsync("Sinov H", tabel: "999999")).TabelNo.Should().Be("999999");
+        var failed = await _bux.PostAsJsonAsync(ApiV2.Routes.Import, new ImportRequest(2026, 9,
+            [new ImportRowDto("Sinov I", 3_000_000, 100_000, 0, TabelNo: "500"), new ImportRowDto("Sinov J", 3_000_000, 100_000, 0)],
+            EmployeesOnly: true), Api.Json);
+        failed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = (await failed.Content.ReadFromJsonAsync<ProblemDto>(Api.Json))!;
+        (problem.Code, problem.Title).Should().Be((ProblemCodes.Validation,
+            "2-qator: «Sinov J» — Avtomatik tabel raqamlari tugadi (1–999 999) — raqamni qo'lda kiriting."));
+        (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Select(e => e.FullName)
+            .Should().NotContain(["Sinov I", "Sinov J"], "xato import hech narsa saqlamaydi");
+    }
+
     [Fact]
     public async Task Tabel_number_is_matched_before_the_name()
     {

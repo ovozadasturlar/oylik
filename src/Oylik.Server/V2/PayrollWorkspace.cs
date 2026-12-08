@@ -467,8 +467,21 @@ public sealed class PayrollWorkspace
 
     public Domain.PayrollEngine NewEngine() => new(Settings, clock);
 
-    /// <summary>Yangi xodim tabeli: o'rnatmada eng kattasi + 1 (server markaziy — diapazon kerak emas).</summary>
-    public int NextTabelNo() => Staff.Select(e => e.TabelNo).DefaultIfEmpty(0).Max() + 1;
+    /// <summary>Avtomatik tabel oralig'i: 1..<see cref="MaxAutoTabel"/> (qo'lda kiritilgan raqam cheklanmaydi).</summary>
+    public const int MaxAutoTabel = 999_999;
+
+    public const string AutoTabelExhausted = "Avtomatik tabel raqamlari tugadi (1–999 999) — raqamni qo'lda kiriting.";
+
+    /// <summary>
+    /// 0.3.4: yangi xodimning avtomatik tabeli — Xodimlar va Excel importi uchun bitta qoida, kompyuterdan (sayt diapazonidan) mustaqil:
+    /// 1..<see cref="MaxAutoTabel"/> oralig'idagi eng kattasi + 1 (bo'sh — 1). Oraliqdan tashqari qo'lda berilgan raqam (masalan 1000001)
+    /// keyingisiga ta'sir qilmaydi. Oraliq tugagan — null (<see cref="AutoTabelExhausted"/>).
+    /// </summary>
+    public int? NextTabelNo()
+    {
+        var next = Staff.Select(e => e.TabelNo).Where(t => t is >= 1 and <= MaxAutoTabel).DefaultIfEmpty(0).Max() + 1;
+        return next > MaxAutoTabel ? null : next;
+    }
 
     public void AddPeriod(Domain.PayrollPeriod period)
     {

@@ -160,7 +160,7 @@ public sealed class V2AuthFilter(UserRole[] roles) : IEndpointFilter
             session.ExpiresAt = ExtendedExpiry(session.CreatedAt, now); // ishlatilganda uzayadi, lekin mutlaq chegaradan oshmaydi
             await db.SaveChangesAsync();
         }
-        await ApiKeyAuth.TouchAsync(db, apiKey, now);
+        await ApiKeyAuth.TouchAsync(db, apiKey, now, http.RequestServices.GetRequiredService<SyncNotifier>());
 
         http.Items[typeof(V2Caller)] = new V2Caller(apiKey.InstallationId, apiKey.Id, apiKey.Name, user.Id, user.Login, user.Role,
             session.Id, http.Connection.RemoteIpAddress?.ToString());

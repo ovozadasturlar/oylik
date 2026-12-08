@@ -64,7 +64,7 @@ public sealed class V2SettingsTests : IAsyncLifetime
     private async Task<SettingsPageViewModel> PageAsync(string? localUrl = null)
     {
         var api = await ApiAsync("admin", _password, "admin-pc", localUrl);
-        var vm = new SettingsPageViewModel(api, () => _dialogs, server: api.Settings, selfUserId: api.Session!.User.Id, zone: Uz);
+        var vm = new SettingsPageViewModel(api, () => _dialogs, server: api.Settings, selfUserId: api.Session!.User.Id, zone: Uz, clock: _server.Clock);
         _pages.Add(vm);
         await vm.LoadAsync();
         vm.Error.Should().BeNull();
@@ -143,9 +143,27 @@ public sealed class V2SettingsTests : IAsyncLifetime
         await vm.OnNudge(new SyncNudge(SyncTopic.Devices));
         vm.Computers.Select(c => c.Name).Should().Equal(current.Name, "Kassa-PC", "Ombor-agent");
         var kassa = vm.Computers[1];
-        (kassa.CanRevoke, kassa.KindText, kassa.StateText, kassa.LastSeenText)
-            .Should().Be((true, Strings.ComputerKindDesktop, Strings.ComputerActive, Strings.ComputerNeverSeen));
+        (kassa.CanRevoke, kassa.KindText, kassa.StateText, kassa.ShowLastSeen)
+            .Should().Be((true, Strings.ComputerKindDesktop, Strings.ComputerOfflineNeverSeen, false), "0.3.4: holat — hali ulanmagan");
+        current.ShowLastSeen.Should().BeTrue();
         vm.Computers[2].KindText.Should().Be(Strings.ComputerKindAgent);
+
+        // 0.3.4 (E5): so'rov kelgan kalit — «onlayn»; OnlineWithin'dan ortiq jim — «oflayn · oxirgi aloqa …» (sahifaga qaytilganda yangilanadi)
+        var kassaHttp0 = _server.CreateClient();
+        kassaHttp0.DefaultRequestHeaders.Add(Api.ApiKeyHeader, kassaKey);
+        (await kassaHttp0.GetAsync(Api.Routes.Employees)).EnsureSuccessStatusCode();
+        var seenAt = _server.Clock.GetUtcNow();
+        await vm.OnNudge(new SyncNudge(SyncTopic.Devices)); // server: kassaning birinchi aloqasi → Devices turtkisi (sahifaga qaytilmaydi)
+        ComputerRowV2.OnlineWithin.Should().Be(Oylik.Server.ApiKeyAuth.OnlineWithin, "server «qaytish» turtkisi bilan bir xil chegara");
+        (vm.Computers[1].Name, vm.Computers[1].IsOnline, vm.Computers[1].StateText).Should().Be(("Kassa-PC", true, Strings.ComputerOnline));
+        _server.Clock.Advance(ComputerRowV2.OnlineWithin);
+        await vm.OnShownAgainAsync();
+        vm.Computers[1].StateText.Should().Be(Strings.ComputerOnline, "chegarada hali onlayn");
+        _server.Clock.Advance(TimeSpan.FromSeconds(1));
+        await vm.OnShownAgainAsync();
+        vm.Computers[1].StateText.Should().Be(Strings.ComputerOffline(TimeZoneInfo.ConvertTime(seenAt, Uz)));
+        vm.Computers[1].StateText.Should().Contain(TimeZoneInfo.ConvertTime(seenAt, Uz).ToString("dd.MM HH:mm"));
+        kassa = vm.Computers[1];
 
         // Joriy kalit — tugma yo'q, buyruq ham hech narsa so'ramaydi
         await vm.Computers[0].RevokeCommand.ExecuteAsync(null);

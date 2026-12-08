@@ -329,7 +329,7 @@
                         <TextBlock Text="{Binding KindText}" Classes="muted" />
                         <TextBlock Text="{Binding StateText}" Classes="muted" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding AddedText}" Classes="muted" />
-                        <TextBlock Text="{Binding LastSeenText}" Classes="muted" />
+                        <TextBlock Text="{Binding LastSeenText}" Classes="muted" IsVisible="{Binding ShowLastSeen}" />
                       </WrapPanel>
                     </StackPanel>
                   </DockPanel>

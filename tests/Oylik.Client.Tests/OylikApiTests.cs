@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Http.Connections;
 using Oylik.Contracts;
@@ -22,6 +23,70 @@ public sealed class OylikApiTests : IAsyncLifetime
     private string _password = "";
 
     public async Task InitializeAsync() => (_, _, _apiKey, _password) = await _server.RegisterV2Async();
+
+    /// <summary>JOIN tanasini ushlab, soxta javob qaytaradi.</summary>
+    private sealed class JoinCapture : HttpMessageHandler
+    {
+        public JoinInstallationRequest? Request { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Request = System.Text.Json.JsonSerializer.Deserialize<JoinInstallationRequest>(await request.Content!.ReadAsStringAsync(ct), Oylik.Contracts.Api.Json);
+            var body = System.Text.Json.JsonSerializer.Serialize(new JoinInstallationResponse(Request!.InstallationId, "kalit", 0), Oylik.Contracts.Api.Json);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, new System.Net.Http.Headers.MediaTypeHeaderValue("application/json")) };
+        }
+    }
+
+    /// <summary>
+    /// 0.3.4 (E1): desktop klienti JOIN so'roviga kompyuter identifikatorini o'zi qo'shadi (server shu kompyuterning eski kalitini
+    /// almashtiradi) — desktop'da Windows foydalanuvchisiga bog'langani (perUser).
+    /// </summary>
+    [Fact]
+    public async Task Desktop_join_sends_the_per_user_machine_id()
+    {
+        const string machine = "0123456789abcdef0123456789abcdef", user = "fedcba9876543210fedcba9876543210";
+        using var _ = Oylik.Core.MachineIdentity.Use(perUser => perUser ? user : machine);
+        var capture = new JoinCapture();
+        await new Oylik.Client.Connection.ServerClient("http://127.0.0.1:5000", null, new HttpClient(capture))
+            .JoinAsync(Guid.NewGuid(), "123456", "Sinov-PC");
+        capture.Request!.Should().Match<JoinInstallationRequest>(r => r.MachineId == user && r.Kind == ClientKind.Desktop && r.Name == "Sinov-PC");
+    }
+
+    /// <summary>
+    /// 0.3.4: bitta PC'da (bir MachineGuid, bir xil kompyuter nomi) ikki Windows hisobi — ikki kompyuter: biri ikkinchisining desktop
+    /// kalitini bekor qilmaydi (har hisobda o'z server.json/DPAPI); shu hisobdan qayta ulanish — o'zining eski kalitini almashtiradi.
+    /// </summary>
+    [Fact]
+    public async Task Two_windows_accounts_on_one_pc_keep_their_own_desktop_keys()
+    {
+        const string guid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        var (main, installationId) = await _server.RegisterAsync("Sinov korxona");
+        var admin = await _server.AdminAsync(main, installationId);
+        async Task<string> JoinAsAsync(string sid)
+        {
+            var codeRes = await admin.PostAsJsonAsync(Oylik.Contracts.Api.Routes.JoinCodes(installationId), new CreateJoinCodeRequest(ClientKind.Desktop), Oylik.Contracts.Api.Json);
+            var code = (await codeRes.Content.ReadFromJsonAsync<JoinCodeResponse>(Oylik.Contracts.Api.Json))!.Code;
+            using var _ = Oylik.Core.MachineIdentity.Use(perUser => Oylik.Core.MachineIdentity.FromMachineGuid(guid, perUser ? sid : null));
+            return (await new Oylik.Client.Connection.ServerClient("http://localhost", null, _server.CreateClient())
+                .JoinAsync(installationId, code, "Kassa-PC")).ApiKey;
+        }
+        async Task<HttpStatusCode> StatusAsync(string apiKey)
+        {
+            var http = _server.CreateClient();
+            http.DefaultRequestHeaders.Add(Oylik.Contracts.Api.ApiKeyHeader, apiKey);
+            return (await http.GetAsync(Oylik.Contracts.Api.Routes.Employees)).StatusCode;
+        }
+
+        var first = await JoinAsAsync("S-1-5-21-1004336348-1177238915-682003330-1001");
+        var second = await JoinAsAsync("S-1-5-21-1004336348-1177238915-682003330-1002");
+        (await StatusAsync(first)).Should().Be(HttpStatusCode.OK, "boshqa Windows hisobi — boshqa kompyuter");
+        (await StatusAsync(second)).Should().Be(HttpStatusCode.OK);
+
+        var again = await JoinAsAsync("S-1-5-21-1004336348-1177238915-682003330-1001");
+        (await StatusAsync(first)).Should().Be(HttpStatusCode.Unauthorized, "shu hisobdan qayta ulanish — eski kalit almashadi");
+        (await StatusAsync(again)).Should().Be(HttpStatusCode.OK);
+        (await StatusAsync(second)).Should().Be(HttpStatusCode.OK, "ikkinchi hisob kaliti tegilmaydi");
+    }
 
     public async Task DisposeAsync()
     {

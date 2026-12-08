@@ -33,6 +33,7 @@ builder.Services.AddSingleton<SyncNotifier>();
 builder.Services.AddSingleton<HubConnections>(); // B4 (4b-A): bekor qilingan kalit ulanishlarini uzish
 builder.Services.AddSingleton<MaintenanceMode>(); // B4 (4b-B): texnik xizmat rejimi (bayroq keshi) + CLI bekor qilgan kalitlar
 builder.Services.AddHostedService<MaintenanceWatcher>();
+builder.Services.AddHostedService<HubPresenceWatcher>(); // 0.3.4: hub orqali ulangan kompyuter — «onlayn»
 
 // Baza: prod — PostgreSQL (default), testlar — SQLite (Oylik:Database=sqlite). Ulanish satri: ConnectionStrings:Oylik.
 var provider = ServerDb.ParseProvider(builder.Configuration["Oylik:Database"]);

@@ -55,7 +55,11 @@ public enum ClientKind
     Agent = 2,
 }
 
-public sealed record JoinInstallationRequest(Guid InstallationId, string Code, string Name, ClientKind Kind = ClientKind.Desktop);
+/// <param name="MachineId">0.3.4: kompyuterning doimiy, xeshlangan identifikatori (<c>MachineIdentity</c>; Windows MachineGuid'dan,
+/// xom qiymat yuborilmaydi). Server shu o'rnatmada shu turdagi (desktop/agent) shu kompyuterning eski faol kalitlarini bekor qiladi —
+/// qayta ulanish dublikat yaratmaydi. null — eski klient yoki aniqlab bo'lmadi (kalit nomi bo'yicha moslanadi).</param>
+public sealed record JoinInstallationRequest(Guid InstallationId, string Code, string Name, ClientKind Kind = ClientKind.Desktop,
+    string? MachineId = null);
 
 /// <summary>
 /// POST /api/installations/join javobi. <paramref name="TabelBase"/> — bu mashina yangi xodim yaratganda tabel raqamlarini

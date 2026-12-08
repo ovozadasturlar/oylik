@@ -50,6 +50,14 @@ public sealed class ApiKey
     /// <summary>Oxirgi muvaffaqiyatli so'rov (daqiqada bir marta yoziladi — <see cref="ApiKeyAuth.TouchEvery"/>).</summary>
     public DateTimeOffset? LastSeenAt { get; set; }
 
+    /// <summary>
+    /// 0.3.4: kompyuterning xeshlangan identifikatori (JOIN so'rovidan, <c>MachineIdentity</c>; faqat [0-9a-f], ≤ <see cref="MachineIdMaxLength"/>).
+    /// Shu o'rnatmada shu turdagi shu kompyuterdan qayta JOIN — eski kalit bekor qilinadi. null — eski klient yoki asosiy (ro'yxatdan o'tish) kaliti.
+    /// </summary>
+    public string? MachineId { get; set; }
+
+    public const int MachineIdMaxLength = 64;
+
     /// <summary>Sayt tabel diapazoni boshi: 0 → 1 (asosiy, lokal default), n → n·1 000 000 + 1.</summary>
     public static int TabelBaseOf(int siteIndex) => siteIndex * 1_000_000 + 1;
 }
@@ -351,6 +359,7 @@ public sealed partial class ServerDb(DbContextOptions<ServerDb> options) : DbCon
             e.Property(x => x.Name).HasMaxLength(200);
             e.HasIndex(x => x.InstallationId);
             e.Property(x => x.Kind).HasConversion<int>().HasDefaultValue(ClientKind.Desktop).HasSentinel((ClientKind)0);
+            e.Property(x => x.MachineId).HasMaxLength(ApiKey.MachineIdMaxLength);
         });
 
         b.Entity<JoinCode>(e =>

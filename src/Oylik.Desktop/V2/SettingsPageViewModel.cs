@@ -157,14 +157,32 @@ public sealed class DeviceRowV2(DeviceDto dto, TimeZoneInfo zone, Func<DeviceRow
 /// B4 (1h): mashina kaliti (kompyuter yoki agent) — Sozlamalar → «Kompyuterlar» (GET /api/v2/admin/keys). Joriy kalitda «Bekor qilish»
 /// yo'q (server ham 409 beradi — Admin o'zini qulflab qo'ymasin); bekor qilingan — qaytarib bo'lmaydi, tugma yo'q.
 /// </summary>
-public sealed class ComputerRowV2(ApiKeyDto dto, TimeZoneInfo zone, Func<ComputerRowV2, Task> revoke)
+/// <param name="now">Ro'yxat olingan payt — onlayn/oflayn shunga nisbatan (<see cref="OnlineWithin"/>).</param>
+public sealed class ComputerRowV2(ApiKeyDto dto, TimeZoneInfo zone, DateTimeOffset now, Func<ComputerRowV2, Task> revoke)
 {
+    /// <summary>
+    /// 0.3.4: shu muddat ichida aloqa bo'lgan kalit — «onlayn». Server LastSeenAt'ni kalitga daqiqada bir marta yozadi: agent har 3 s so'rov
+    /// yuboradi, desktop esa hub orqali ulangan bo'lsa server o'zi yangilaydi (30 s ritm) — aloqadagi kompyuterda ≤ ~1,5 daqiqa eski.
+    /// </summary>
+    public static readonly TimeSpan OnlineWithin = TimeSpan.FromMinutes(3);
+
     public ApiKeyDto Dto { get; } = dto;
     public string Name => Dto.Name;
     public string KindText => Dto.Kind == ClientKind.Agent ? Strings.ComputerKindAgent : Strings.ComputerKindDesktop;
-    public string StateText => Dto.IsRevoked ? Strings.ComputerRevoked : Dto.IsCurrent ? Strings.ComputerCurrent : Strings.ComputerActive;
+    public bool IsOnline => Dto.LastSeenAt is { } at && now - at <= OnlineWithin;
+
+    /// <summary>Bekor qilingan / shu kompyuter — avvalgidek; boshqalari: «onlayn» yoki «oflayn · oxirgi aloqa …».</summary>
+    public string StateText => Dto.IsRevoked ? Strings.ComputerRevoked
+        : Dto.IsCurrent ? Strings.ComputerCurrent
+        : IsOnline ? Strings.ComputerOnline
+        : Dto.LastSeenAt is { } at ? Strings.ComputerOffline(TimeZoneInfo.ConvertTime(at, zone))
+        : Strings.ComputerOfflineNeverSeen;
+
     public string AddedText => Strings.ComputerAdded(TimeZoneInfo.ConvertTime(Dto.CreatedAt, zone));
     public string LastSeenText => Dto.LastSeenAt is { } at ? Strings.DeviceLastSeen(TimeZoneInfo.ConvertTime(at, zone)) : Strings.ComputerNeverSeen;
+
+    /// <summary>Alohida «Oxirgi: …» — faqat bekor qilingan va shu kompyuter qatorida (boshqalarida holat matnida bor).</summary>
+    public bool ShowLastSeen => Dto.IsRevoked || Dto.IsCurrent;
     public bool IsCurrent => Dto.IsCurrent;
     public bool IsRevoked => Dto.IsRevoked;
     public bool CanRevoke => !Dto.IsRevoked && !Dto.IsCurrent;
@@ -184,15 +202,17 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     private readonly ShellViewModel? _shell;
     private ServerSettings? _server;
     private readonly TimeZoneInfo _zone;
+    private readonly TimeProvider _clock;
     private readonly Action<Action> _ui;
     private SettingsDto? _settings;
     private bool _loadingSettings;
     private int _version;
 
     public SettingsPageViewModel(IOylikApi api, Func<IDialogs?> dialogs, ShellViewModel? shell = null, ServerSettings? server = null,
-        Guid? selfUserId = null, TimeZoneInfo? zone = null, Action<Action>? ui = null)
+        Guid? selfUserId = null, TimeZoneInfo? zone = null, Action<Action>? ui = null, TimeProvider? clock = null)
     {
         _ui = ui ?? (a => a());
+        _clock = clock ?? TimeProvider.System;
         _api = api;
         _dialogs = dialogs;
         _shell = shell;
@@ -685,12 +705,19 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     private void ShowComputers(IEnumerable<ApiKeyDto> keys)
     {
         Computers.Clear();
+        var now = _clock.GetUtcNow();
         foreach (var k in keys)
-            Computers.Add(new ComputerRowV2(k, _zone, RevokeComputerAsync));
+            Computers.Add(new ComputerRowV2(k, _zone, now, RevokeComputerAsync));
     }
 
     private Task ReloadComputersAsync() =>
         RunAsync(async () => { var list = await _api.GetAsync<List<ApiKeyDto>>(ApiV2.Routes.AdminKeys); _ui(() => ShowComputers(list)); });
+
+    /// <summary>
+    /// 0.3.4: sahifaga qaytildi (qobiq chaqiradi) — «Kompyuterlar» qayta o'qiladi: holat (onlayn/oflayn) eskirmasin va turtki yetmagan
+    /// bo'lsa ham yangi ulangan agent/kompyuter ko'rinsin.
+    /// </summary>
+    public Task OnShownAgainAsync() => ReloadComputersAsync();
 
     /// <summary>Bekor qilish — tasdiq bilan (qaytarib bo'lmaydi: kalit 401, sessiyalari yopiladi; qayta ulash — yangi ulanish kodi).</summary>
     internal async Task RevokeComputerAsync(ComputerRowV2 row)

@@ -141,6 +141,76 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
         renamed.FullName.Should().Be("Нодир ака");
     }
 
+    /// <summary>
+    /// 0.3.4 (E3): avtomatik tabel kompyuterdan (sayt diapazonidan) mustaqil — asosiy (sayt 0) va JOIN qilingan (sayt 1) desktop ketma-ket
+    /// 5, 6 beradi (1000001 emas); 1..999 999 dan tashqaridagi raqam hisobga olinmaydi; oraliq tugasa — validatsiya xatosi.
+    /// </summary>
+    [Fact]
+    public async Task Auto_tabel_is_one_sequence_for_every_computer()
+    {
+        for (var i = 1; i <= 4; i++)
+            (await CreateAsync($"Sinov {i}")).TabelNo.Should().Be(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var code = await Ok<JoinCodeResponse>(await _admin.PostAsJsonAsync(Api.Routes.JoinCodes(_installation), new CreateJoinCodeRequest(ClientKind.Desktop), Api.Json));
+        var join = await Ok<JoinInstallationResponse>(await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
+            new JoinInstallationRequest(_installation, code.Code, "Kassa-PC"), Api.Json));
+        join.TabelBase.Should().Be(1_000_001, "v1 javobi o'zgarmagan — sayt 1");
+        var (secondBux, _) = await _server.LoginV2Async(join.ApiKey, "bux", "parol-123");
+
+        (await Ok<EmployeeV2Dto>(await secondBux.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Sinov 5"), Api.Json)))
+            .TabelNo.Should().Be("5", "1000001 emas — ikkinchi kompyuter ham umumiy ketma-ketlikdan");
+        (await CreateAsync("Sinov 6")).TabelNo.Should().Be("6");
+        (await CreateAsync("Sinov 7", tabel: "1000001")).TabelNo.Should().Be("1000001", "qo'lda berilgan raqam yo'li o'zgarmagan");
+        (await Ok<EmployeeV2Dto>(await secondBux.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Sinov 8"), Api.Json)))
+            .TabelNo.Should().Be("7", "oraliqdan tashqaridagi raqam hisobga olinmaydi");
+
+        (await CreateAsync("Sinov 9", tabel: "999999")).TabelNo.Should().Be("999999");
+        await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.Employees, new CreateEmployeeRequest("Sinov 10"), Api.Json),
+            HttpStatusCode.Conflict, ProblemCodes.Validation);
+        (await CreateAsync("Sinov 10", tabel: "8")).TabelNo.Should().Be("8", "qo'lda — bo'sh raqam");
+    }
+
+    /// <summary>
+    /// 0.3.4 (E4): Xodimlar'dan kiritilgan oklad (va qo'lda kunlik) — karta va ochiq oy qatori (R9 qatordagi tahrir kabi: kunlik ÷30
+    /// avtomatik, Jami qayta, audit «Oylik qatori · Oklad»); yopiq oy qatori o'zgarmaydi; qatordagi tahrir kartaga — avvalgidek.
+    /// </summary>
+    [Fact]
+    public async Task Salary_from_the_employee_card_reaches_open_period_lines_but_not_closed_ones()
+    {
+        var sep = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 9), Api.Json));
+        var nodir = await CreateAsync("Нодир", salary: 0);
+        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(sep.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
+        var oct = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        async Task<PayrollLineDto> LineAsync(PeriodDto p) => (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(p.Id)))).Lines.Single();
+        async Task<EmployeeV2Dto> PatchAsync(UpdateEmployeeRequest req)
+        {
+            var card = (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single();
+            return await Ok<EmployeeV2Dto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id), req with { RowVersion = card.RowVersion }, Api.Json));
+        }
+        var line = await LineAsync(oct);
+        line.MonthlySalary.Should().Be(0, "xodim oklad 0 bilan yaratilgan");
+        await Ok<LineUpdateResponse>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Line(oct.Id, nodir.Id), new UpdateLineRequest(DaysWorked: 20, RowVersion: line.RowVersion), Api.Json));
+
+        (await PatchAsync(new UpdateEmployeeRequest(MonthlySalary: 5_000_000))).Should()
+            .Match<EmployeeV2Dto>(e => e.MonthlySalary == 5_000_000 && e.DailyRate == 166_667);
+        (await LineAsync(oct)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 5_000_000 && l.DailyRate == 166_667 && !l.DailyRateIsManual
+                                                                   && l.Total == 20 * 166_667, "ochiq oy qatori ham (R9 kabi)");
+        (await LineAsync(sep)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 0 && l.DailyRate == 0, "yopiq oy o'zgarmaydi");
+        var audit = (await _bux.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?employeeId={nodir.Id}", Api.Json))!;
+        audit.Items.Should().Contain(a => a.Action == "PayrollLine.MonthlySalary" && a.UserLogin == "bux", "audit «Oylik qatori · Oklad»");
+
+        // Qo'lda kunlik (> 0) kartadan — ochiq qatorga ham; keyin oklad o'zgarsa qo'lda kunlik saqlanadi
+        await PatchAsync(new UpdateEmployeeRequest(DailyRate: 200_000));
+        (await LineAsync(oct)).Should().Match<PayrollLineDto>(l => l.DailyRate == 200_000 && l.DailyRateIsManual && l.Total == 4_000_000);
+        await PatchAsync(new UpdateEmployeeRequest(MonthlySalary: 6_000_000));
+        (await LineAsync(oct)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 6_000_000 && l.DailyRate == 200_000);
+        (await LineAsync(sep)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 0 && l.DailyRate == 0, "yopiq oy o'zgarmaydi");
+
+        // R9: qatordagi tahrir kartaga — avvalgidek
+        line = await LineAsync(oct);
+        await Ok<LineUpdateResponse>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Line(oct.Id, nodir.Id), new UpdateLineRequest(MonthlySalary: 7_000_000, RowVersion: line.RowVersion), Api.Json));
+        (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single().MonthlySalary.Should().Be(7_000_000);
+    }
+
     [Fact]
     public async Task Legacy_v1_put_creates_staff_and_open_period_line()
     {

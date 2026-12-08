@@ -99,6 +99,16 @@ internal sealed class ClientTopology : IAsyncDisposable
         return node;
     }
 
+    /// <summary>
+    /// 0.3.4: har agent — alohida kompyuter. Bitta jarayonda hammasining nomi «{MachineName} (agent)» — identifikatorsiz server ularni
+    /// shu kompyuterdan qayta ulanish deb bir-birining o'rniga bekor qilardi; shu JOIN oqimiga o'z identifikatori beriladi.
+    /// </summary>
+    private static async Task<T> JoinAsAnotherComputerAsync<T>(string name, Func<Task<T>> join)
+    {
+        using var _ = Oylik.Core.MachineIdentity.Use(_ => Oylik.Core.MachineIdentity.FromMachineGuid("sinov-" + name));
+        return await join();
+    }
+
     /// <summary>Agent: tray «Sozlamalar» mantig'i bilan JOIN (Kind=Agent) + terminal; keyin tick'lar qo'lda.</summary>
     public async Task<AgentNode> AddAgentAsync(DesktopNode main, string name, string terminalSerial, string terminalIp)
     {
@@ -111,7 +121,7 @@ internal sealed class ClientTopology : IAsyncDisposable
         HikTerminalClient TerminalClient(string url, string password) => new(url, "admin", password, new HttpClient(terminal));
         var model = new AgentSettingsModel(store, Clock, serverHttp: _ => Server.CreateClient(), terminalClientFactory: TerminalClient);
         var code = (await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.InstallationId, ClientKind.Agent)).Code;
-        var joined = await model.JoinAsync(null, Url, main.InstallationId.ToString(), code);
+        var joined = await JoinAsAnotherComputerAsync(name, () => model.JoinAsync(null, Url, main.InstallationId.ToString(), code));
         joined.Ok.Should().BeTrue($"{name} JOIN: {joined}");
         var saved = await model.SaveTerminalAsync(terminalIp, "pass", enabled: true, requireConfirm: false);
         saved.Ok.Should().BeTrue($"{name} terminal: {saved}");
@@ -145,7 +155,7 @@ internal sealed class ClientTopology : IAsyncDisposable
         HikTerminalClient TerminalClient(string url, string password) => new(url, "admin", password, new HttpClient(fakes[HikTerminalClient.NormalizeUrl(url)]));
         var model = new AgentSettingsModel(store, Clock, serverHttp: _ => Server.CreateClient(), terminalClientFactory: TerminalClient);
         var code = (await (await AdminClientAsync(main)).CreateJoinCodeAsync(main.InstallationId, ClientKind.Agent)).Code;
-        var joined = await model.JoinAsync(null, Url, main.InstallationId.ToString(), code);
+        var joined = await JoinAsAnotherComputerAsync(name, () => model.JoinAsync(null, Url, main.InstallationId.ToString(), code));
         joined.Ok.Should().BeTrue($"{name} JOIN: {joined}");
         foreach (var t in terminals)
         {

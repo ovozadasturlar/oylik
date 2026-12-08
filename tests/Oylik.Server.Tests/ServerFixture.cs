@@ -26,6 +26,13 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
     public const string RegistrationKey = "test-registration-key-0123456789abcdef"; // ≥ 32 belgi (B4 1d)
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "oylik-server-tests-" + Guid.NewGuid().ToString("N"));
 
+    /// <summary>
+    /// 0.3.4: testlar bitta jarayonda bir nechta «kompyuter»ni (2-zavod, 3-zavod, agentlar) taqlid qiladi — haqiqiy MachineGuid hammasiga
+    /// bir xil bo'lib, qayta ulanish qoidasi ularni bir-birining o'rniga bekor qilardi. Klientlar identifikatorsiz yuboradi (eski kalit
+    /// nom bo'yicha moslanadi); identifikator qoidasi JoinTests'da so'rovda aniq beriladi, klient yuborishi — Core.Tests'da.
+    /// </summary>
+    static TestServer() => Oylik.Core.MachineIdentity.Source = _ => null;
+
     public FakeClock Clock { get; } = new(new DateTimeOffset(2026, 10, 12, 8, 0, 0, TimeSpan.FromHours(5)));
 
     /// <summary>
@@ -59,6 +66,9 @@ public sealed class TestServer(string? postgres = null, bool? legacyDesktopSync 
             builder.UseSetting("ConnectionStrings:Oylik", postgres);
         }
         builder.UseSetting("Oylik:RegistrationKey", RegistrationKeySetting ?? RegistrationKey);
+        // 0.3.4: hub-presence fon taymeri haqiqiy vaqtda (30 s) — testda kutilmagan Devices turtkisi (birinchi aloqa) bermasin;
+        // testlar HubPresenceWatcher.TouchAsync'ni o'zi chaqiradi (Settings bilan qayta berilishi mumkin)
+        builder.UseSetting(HubPresenceWatcher.IntervalSecondsSetting, "3600");
         foreach (var (key, value) in Settings ?? new Dictionary<string, string>())
             builder.UseSetting(key, value);
         if (!DefaultRegistrationLimits)

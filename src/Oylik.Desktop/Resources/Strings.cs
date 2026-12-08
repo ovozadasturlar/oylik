@@ -320,8 +320,8 @@ public static partial class Strings
     }
     public static string SetupModeJoin => L("Mavjud o'rnatmaga ulanish", "Подключиться к существующей установке");
     public static string SetupModeJoinHint => L(
-        "Asosiy kompyuterda: Sozlamalar → «Ulanish kodi» → «Ulanish kodi yaratish» — Kompyuter ID va kodni shu yerga kiriting.",
-        "На основном компьютере: Настройки → «Код подключения» → «Создать код подключения» — введите сюда ID компьютера и код.");
+        "Asosiy kompyuterda: Sozlamalar → «Ulanish kodi» → «Kompyuter uchun kod» — Kompyuter ID va kodni shu yerga kiriting.",
+        "На основном компьютере: Настройки → «Код подключения» → «Код для компьютера» — введите сюда ID компьютера и код.");
     public static string SetupModeRegister => L("Yangi o'rnatma (ro'yxatdan o'tish)", "Новая установка (регистрация)");
     public static string SetupModeRegisterHint => L(
         "Birinchi kompyuter: server administratori bergan ro'yxatdan o'tish kaliti bilan.",
@@ -536,8 +536,8 @@ public static partial class Strings
     public static string LegendOff => L("dam kuni", "выходной");
     public static string SearchEmployee => L("Qidirish", "Поиск");
     public static string NoAttendance => L(
-        "Bu oyda davomat voqealari yo'q. Telefon bog'langach Keldi/Ketdi shu yerda ko'rinadi (Sozlamalar → Server va telefon).",
-        "В этом месяце отметок нет. После привязки телефона «Пришёл/Ушёл» появятся здесь (Настройки → Сервер и телефон).");
+        "Bu oyda davomat voqealari yo'q. Telefon bog'langach Keldi/Ketdi shu yerda ko'rinadi (Sozlamalar → Telefonlar).",
+        "В этом месяце отметок нет. После привязки телефона «Пришёл/Ушёл» появятся здесь (Настройки → Телефоны).");
     public static string CellNeedsConfirm => L("Tasdiqlash kerak: ochiq juftlik yoki yetim Ketdi", "Требует подтверждения: незакрытая пара или «Ушёл» без «Пришёл»");
     public static string CellInside => L("Hozir ichkarida", "Сейчас на месте");
     public static string HoursTip(decimal hours) => F($"{NumberText.Days(hours)} soat", $"{NumberText.Days(hours)} ч");
@@ -1147,7 +1147,10 @@ public static partial class Strings
     public static string ComputerKindDesktop => L("kompyuter", "компьютер");
     public static string ComputerKindAgent => L("agent", "агент");
     public static string ComputerCurrent => L("shu kompyuter", "этот компьютер");
-    public static string ComputerActive => L("faol", "активен");
+    public static string ComputerOnline => L("onlayn", "онлайн");
+    public static string ComputerOffline(DateTimeOffset lastSeen) =>
+        F($"oflayn · oxirgi aloqa {lastSeen:dd.MM HH:mm}", $"офлайн · последняя связь {lastSeen:dd.MM HH:mm}");
+    public static string ComputerOfflineNeverSeen => L("oflayn · hali ulanmagan", "офлайн · ещё не подключался");
     public static string ComputerRevoked => L("bekor qilingan", "отозван");
     public static string ComputerAdded(DateTimeOffset at) => F($"Qo'shilgan: {at:dd.MM.yyyy}", $"Добавлен: {at:dd.MM.yyyy}");
     public static string ComputerNeverSeen => L("hali ulanmagan", "ещё не подключался");

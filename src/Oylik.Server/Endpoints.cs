@@ -187,9 +187,10 @@ public static class Endpoints
     /// YANGI alohida ApiKey va shu mashinaning tabel diapazoni. Xatolar PairDevice kabi: 400/409/410 (+429 — limit).
     /// B4 (N1): limit InstallationId bo'yicha — o'rnatmaga daqiqasiga 5 kod tekshiruvi (kod tekshiruvidan OLDIN band qilinadi,
     /// muvaffaqiyatda qaytariladi), noma'lum o'rnatmalar — umumiy qo'pol chegara (<see cref="CodeAttemptLimiter"/>).
+    /// 0.3.4: shu kompyuterdan qayta ulanish dublikat yaratmaydi — <see cref="ReplacedKeysAsync"/> eski kalitlarni bekor qiladi.
     /// </summary>
     private static async Task<IResult> JoinInstallation(JoinInstallationRequest req, HttpContext http, ServerDb db, TimeProvider clock,
-        SyncNotifier sync, CodeAttemptLimiter limiter)
+        SyncNotifier sync, CodeAttemptLimiter limiter, HubConnections hub)
     {
         using var slot = limiter.TryEnter(); // parallel cheklov — DB'dan oldin (anonim to'lqin hovuzni to'ldirmasin)
         if (slot is null)
@@ -226,6 +227,21 @@ public static class Endpoints
                 : "Bu kod kompyuter uchun — agent uchun kod yarating.");
 
         match.UsedAt = now;
+        var machineId = ValidMachineId(req.MachineId);
+        var replaced = await ReplacedKeysAsync(db, installation.Id, kind, machineId, name, now);
+        foreach (var old in replaced)
+            db.AuditLog.Add(new AuditRecord
+            {
+                InstallationId = installation.Id,
+                At = now,
+                Machine = name,
+                IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+                Entity = "ApiKey",
+                EntityId = old.Id,
+                Field = "Replaced",
+                NewValue = V2.V2Audit.Clip($"{old.Name} ({old.Kind})"),
+                Comment = "shu kompyuterdan qayta ulanish",
+            });
         // Bosqich 5: agent xodim yaratmaydi (terminal raqamlari bilan import qiladi) — sayt/tabel diapazoni olmaydi (TabelBase 0).
         var siteIndex = 0;
         if (kind == ClientKind.Desktop)
@@ -243,11 +259,40 @@ public static class Endpoints
             SiteIndex = siteIndex,
             Kind = kind,
             CreatedAt = now,
+            MachineId = machineId,
         });
         await db.SaveChangesAsync();
         limiter.Succeeded(attempt); // muvaffaqiyat sanalmaydi
+        if (replaced.Count > 0)
+        {
+            hub.AbortKeys(replaced.Select(k => k.Id));
+            sync.Nudge(installation.Id, SyncTopic.Users); // eski kalit sessiyalari yopildi — Admin oynasidagi sessiyalar
+        }
         sync.Nudge(installation.Id, SyncTopic.Employees); // yangi zavod — umumiy ro'yxat (Bosqich 4)
+        sync.Nudge(installation.Id, SyncTopic.Devices); // 0.3.4: desktop «Kompyuterlar» darhol yangilansin
         return Results.Ok(new JoinInstallationResponse(installation.Id, apiKey, kind == ClientKind.Agent ? 0 : ApiKey.TabelBaseOf(siteIndex)));
+    }
+
+    /// <summary>JOIN'dagi kompyuter identifikatori: faqat [0-9a-f], 1–64 belgi; aks holda null (kalit nom bo'yicha moslanadi).</summary>
+    internal static string? ValidMachineId(string? value) =>
+        value is { Length: > 0 and <= ApiKey.MachineIdMaxLength } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ? value : null;
+
+    /// <summary>
+    /// 0.3.4: qayta ulanish eskisini almashtiradi — SHU o'rnatmadagi SHU turdagi faol kalitlar bekor qilinadi (AdminKeyEndpoints revoke
+    /// bilan bir xil: RevokedAt, sessiyalari yopiladi; hub ulanishini chaqiruvchi uzadi): kompyuter identifikatori bir xil, yoki
+    /// eski (identifikatorsiz) kalitning nomi bir xil (bo'sh joysiz, katta-kichik harfga qaramay). Boshqa o'rnatmalarga tegilmaydi —
+    /// begona o'rnatma kodi bilan birovning kalitini bekor qilib bo'lmaydi. Bekor qilinganlar kuzatiladi — SaveChanges chaqiruvchida.
+    /// </summary>
+    private static async Task<List<ApiKey>> ReplacedKeysAsync(ServerDb db, Guid installationId, ClientKind kind, string? machineId,
+        string name, DateTimeOffset now)
+    {
+        var active = await db.ApiKeys.AsNoTracking()
+            .Where(k => k.InstallationId == installationId && k.Kind == kind && k.RevokedAt == null)
+            .Select(k => new { k.Id, k.Name, k.MachineId }).ToListAsync();
+        var ids = active.Where(k => (machineId is not null && k.MachineId == machineId)
+                                    || (k.MachineId is null && string.Equals(k.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)))
+            .Select(k => k.Id).ToList();
+        return ids.Count == 0 ? [] : await ApiKeyAuth.RevokeAsync(db, ids, now);
     }
 
     private static async Task<IResult> CreatePairingCode(Guid id, HttpContext http, ServerDb db, TimeProvider clock)

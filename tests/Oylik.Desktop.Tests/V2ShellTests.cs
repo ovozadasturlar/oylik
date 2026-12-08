@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
@@ -32,9 +33,10 @@ public sealed class V2ShellTests : IAsyncLifetime
     private readonly List<Window> _windows = [];
     private string _apiKey = "";
     private string _password = "";
+    private Guid _installation;
     private bool _online = true;
 
-    public async Task InitializeAsync() => (_, _, _apiKey, _password) = await _server.RegisterV2Async();
+    public async Task InitializeAsync() => (_, _installation, _apiKey, _password) = await _server.RegisterV2Async();
 
     public async Task DisposeAsync()
     {
@@ -211,6 +213,42 @@ public sealed class V2ShellTests : IAsyncLifetime
         await SignInAsync(shell, "buxgalter", "5555-5555");
         shell.CurrentPage.Should().NotBeSameAs(page);
         shell.CurrentPageKind.Should().Be(V2Page.Payroll);
+    }
+
+    /// <summary>
+    /// 0.3.4 (E5a): Sozlamalarga qaytilganda «Kompyuterlar» qayta o'qiladi — turtki yetmagan bo'lsa ham (bu yerda hub umuman ulanmaydi)
+    /// yangi ulangan agent ko'rinadi; ilgari faqat Oylik.exe qayta ochilganda ko'rinardi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Settings_page_reloads_computers_when_shown_again()
+    {
+        var settings = Settings("PC-1");
+        var api = new OylikApi(settings, _server.Clock, _ => _server.CreateClient(), _ => new DeadHandler(), HttpTransportType.LongPolling);
+        _apis.Add(api);
+        var shell = Shell(api);
+        await shell.StartAsync();
+        await SignInAsync(shell, "admin", _password);
+        shell.Navigate(V2Page.Settings);
+        var page = (SettingsPageViewModel)shell.CurrentPage!;
+        await shell.FirstLoadAsync(V2Page.Settings);
+        page.Computers.Should().ContainSingle();
+        shell.Navigate(V2Page.Employees);
+
+        var admin = await AdminAsync();
+        var code = await admin.PostAsync<Oylik.Contracts.JoinCodeResponse>(Oylik.Contracts.Api.Routes.JoinCodes(_installation),
+            new Oylik.Contracts.CreateJoinCodeRequest(Oylik.Contracts.ClientKind.Agent));
+        (await _server.CreateClient().PostAsJsonAsync(Oylik.Contracts.Api.Routes.JoinInstallation,
+            new Oylik.Contracts.JoinInstallationRequest(_installation, code.Code, "Ombor (agent)", Oylik.Contracts.ClientKind.Agent),
+            Oylik.Contracts.Api.Json)).EnsureSuccessStatusCode();
+        await Task.Delay(300);
+        page.Computers.Should().ContainSingle("turtki yo'q — sahifa o'zi yangilanmaydi");
+
+        shell.Navigate(V2Page.Settings);
+        shell.CurrentPage.Should().BeSameAs(page);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (page.Computers.Count < 2 && DateTime.UtcNow < deadline)
+            await Task.Delay(50);
+        page.Computers.Select(c => c.Name).Should().Contain("Ombor (agent)", "qaytilganda qayta o'qildi");
     }
 
     /// <summary>

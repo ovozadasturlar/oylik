@@ -153,6 +153,112 @@ public sealed class JoinTests : IDisposable
         (await (await _server.AdminAsync(main)).PostAsync(Api.Routes.JoinCodes(otherId), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    // ---------- 0.3.4: shu kompyuterdan qayta ulanish dublikat kalit yaratmaydi ----------
+
+    private const string MachineA = "0123456789abcdef0123456789abcdef";
+    private const string MachineB = "fedcba9876543210fedcba9876543210";
+
+    private async Task<string> JoinKeyAsync(HttpClient main, Guid installationId, string name, string? machineId, ClientKind kind = ClientKind.Desktop)
+    {
+        var admin = await _server.AdminAsync(main, installationId);
+        var code = await Read<JoinCodeResponse>(await admin.PostAsJsonAsync(Api.Routes.JoinCodes(installationId), new CreateJoinCodeRequest(kind), Api.Json));
+        return (await Read<JoinInstallationResponse>(await _server.CreateClient().PostAsJsonAsync(Api.Routes.JoinInstallation,
+            new JoinInstallationRequest(installationId, code.Code, name, kind, machineId), Api.Json))).ApiKey;
+    }
+
+    private async Task<HttpStatusCode> StatusAsync(string apiKey) => (await Desktop(apiKey).GetAsync(Api.Routes.Employees)).StatusCode;
+
+    private async Task<List<ApiKey>> KeysAsync(Guid installationId)
+    {
+        using var scope = _server.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ServerDb>().ApiKeys.AsNoTracking().Where(k => k.InstallationId == installationId).ToListAsync();
+    }
+
+    /// <summary>
+    /// E2: bir kompyuter identifikatori bilan qayta JOIN — shu o'rnatmadagi shu turdagi eski kalit bekor (401, sessiyalari yopiladi,
+    /// audit «ApiKey Replaced»), yangisiga identifikator yoziladi. Boshqa tur (desktop ↔ agent), boshqa kompyuter va boshqa o'rnatma tegilmaydi.
+    /// </summary>
+    [Fact]
+    public async Task Rejoin_from_the_same_computer_revokes_its_old_key_of_that_kind_in_that_installation_only()
+    {
+        var (main, a) = await _server.RegisterAsync("Asosiy");
+        var (otherMain, b) = await _server.RegisterAsync("Boshqa korxona");
+
+        var desktop1 = await JoinKeyAsync(main, a, "Kassa-PC", MachineA);
+        var oldSession = await _server.AdminHttpAsync(desktop1, a);
+        oldSession.DefaultRequestHeaders.Add(Api.ApiKeyHeader, desktop1);
+        (await oldSession.GetAsync(Contracts.V2.ApiV2.Routes.Periods)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var agent1 = await JoinKeyAsync(main, a, "Kassa-PC (agent)", MachineA, ClientKind.Agent);
+        var ombor = await JoinKeyAsync(main, a, "Ombor-PC", MachineB);
+        var foreign = await JoinKeyAsync(otherMain, b, "Kassa-PC", MachineA);
+
+        var desktop2 = await JoinKeyAsync(main, a, "Kassa-PC yangi nom", MachineA);
+        (await StatusAsync(desktop1)).Should().Be(HttpStatusCode.Unauthorized, "shu kompyuterning eski desktop kaliti bekor");
+        (await oldSession.GetAsync(Contracts.V2.ApiV2.Routes.Periods)).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "eski kalit sessiyasi");
+        (await StatusAsync(desktop2)).Should().Be(HttpStatusCode.OK);
+        (await StatusAsync(agent1)).Should().Be(HttpStatusCode.OK, "desktop JOIN agent kalitiga tegmaydi");
+        (await StatusAsync(ombor)).Should().Be(HttpStatusCode.OK, "boshqa kompyuter");
+        (await StatusAsync(foreign)).Should().Be(HttpStatusCode.OK, "boshqa o'rnatma");
+
+        var agent2 = await JoinKeyAsync(main, a, "Kassa-PC (agent)", MachineA, ClientKind.Agent);
+        (await StatusAsync(agent1)).Should().Be(HttpStatusCode.Unauthorized, "agent ham almashadi");
+        (await StatusAsync(agent2)).Should().Be(HttpStatusCode.OK);
+        (await StatusAsync(desktop2)).Should().Be(HttpStatusCode.OK, "agent JOIN desktop kalitiga tegmaydi");
+
+        await JoinKeyAsync(otherMain, b, "Kassa-PC", MachineA);
+        (await StatusAsync(foreign)).Should().Be(HttpStatusCode.Unauthorized);
+        ((await StatusAsync(desktop2)), (await StatusAsync(agent2))).Should().Be((HttpStatusCode.OK, HttpStatusCode.OK), "B'dagi qayta ulanish A'ga tegmaydi");
+
+        var keys = await KeysAsync(a);
+        keys.Where(k => k.RevokedAt == null).Select(k => (k.Name, k.Kind, k.MachineId)).Should().BeEquivalentTo(new (string, ClientKind, string?)[]
+        {
+            ("Asosiy", ClientKind.Desktop, null), ("Kassa-PC yangi nom", ClientKind.Desktop, MachineA),
+            ("Kassa-PC (agent)", ClientKind.Agent, MachineA), ("Ombor-PC", ClientKind.Desktop, MachineB),
+        });
+        var replacedIds = keys.Where(k => k.RevokedAt != null).Select(k => k.Id).ToList();
+        using var scope = _server.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ServerDb>();
+        var audit = await db.AuditLog.AsNoTracking().Where(x => x.InstallationId == a && x.Entity == "ApiKey").ToListAsync();
+        audit.Should().HaveCount(2).And.OnlyContain(x => x.Field == "Replaced" && x.Comment == "shu kompyuterdan qayta ulanish");
+        audit.Select(x => x.EntityId).Should().BeEquivalentTo(replacedIds);
+        audit.Select(x => x.NewValue).Should().BeEquivalentTo(["Kassa-PC (Desktop)", "Kassa-PC (agent) (Agent)"]);
+        (await db.Sessions.AsNoTracking().Where(x => x.ApiKeyId != null && replacedIds.Contains(x.ApiKeyId.Value)).ToListAsync())
+            .Should().NotBeEmpty().And.OnlyContain(x => x.RevokedAt != null, "eski kalit sessiyalari yopilgan");
+    }
+
+    /// <summary>
+    /// E2: eski (identifikatorsiz) kalit nom bo'yicha almashadi — bo'sh joysiz, katta-kichik harfga qaramay, shu tur. Identifikatorli kalit
+    /// nom bo'yicha almashmaydi (boshqa kompyuter shu nomda bo'lishi mumkin). Yaroqsiz identifikator — saqlanmaydi (nom bo'yicha).
+    /// </summary>
+    [Fact]
+    public async Task Old_keys_without_machine_id_are_replaced_by_name_and_bad_machine_ids_are_ignored()
+    {
+        var (main, a) = await _server.RegisterAsync("Asosiy");
+        var old = await JoinKeyAsync(main, a, "Kassa-PC", null);
+        var oldAgent = await JoinKeyAsync(main, a, "Kassa-PC", null, ClientKind.Agent);
+        var otherName = await JoinKeyAsync(main, a, "Ombor-PC", null);
+
+        var withId = await JoinKeyAsync(main, a, "  kassa-pc ", MachineA);
+        (await StatusAsync(old)).Should().Be(HttpStatusCode.Unauthorized, "eski kalit nom bo'yicha almashdi");
+        (await StatusAsync(oldAgent)).Should().Be(HttpStatusCode.OK, "boshqa tur");
+        (await StatusAsync(otherName)).Should().Be(HttpStatusCode.OK, "boshqa nom");
+
+        var sameNameOtherPc = await JoinKeyAsync(main, a, "Kassa-PC", MachineB);
+        (await StatusAsync(withId)).Should().Be(HttpStatusCode.OK, "identifikatorli kalit nom bo'yicha almashmaydi");
+        (await StatusAsync(sameNameOtherPc)).Should().Be(HttpStatusCode.OK);
+
+        var oldClient = await JoinKeyAsync(main, a, "OMBOR-PC", null); // eski klient qayta ulandi
+        (await StatusAsync(otherName)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusAsync(oldClient)).Should().Be(HttpStatusCode.OK);
+
+        var bad = new[] { "ABCDEF0123456789", "xyz", new string('a', ApiKey.MachineIdMaxLength + 1), "" };
+        for (var i = 0; i < bad.Length; i++)
+            await JoinKeyAsync(main, a, $"Sinov-{i}", bad[i]);
+        (await KeysAsync(a)).Where(k => k.Name.StartsWith("Sinov-", StringComparison.Ordinal)).Should().HaveCount(bad.Length)
+            .And.OnlyContain(k => k.MachineId == null && k.RevokedAt == null);
+        (await KeysAsync(a)).Single(k => k.Name == "  kassa-pc ".Trim()).MachineId.Should().Be(MachineA);
+    }
+
     [Fact]
     public async Task Join_attempts_are_rate_limited()
     {

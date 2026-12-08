@@ -134,11 +134,12 @@ public sealed class ServerClient
 
     /// <summary>
     /// Bosqich 3: mavjud o'rnatmaga ulanish (kalitsiz) — o'z ApiKey'i va tabel diapazoni. Bosqich 5: <paramref name="kind"/> =
-    /// Agent — cheklangan agent kaliti (tabel diapazoni olmaydi, TabelBase = 0).
+    /// Agent — cheklangan agent kaliti (tabel diapazoni olmaydi, TabelBase = 0). 0.3.4: kompyuter identifikatori
+    /// (<see cref="Oylik.Core.MachineIdentity"/>, xeshlangan) avtomatik — server shu kompyuterning shu turdagi eski kalitini bekor qiladi.
     /// </summary>
     public Task<JoinInstallationResponse> JoinAsync(Guid installationId, string code, string name, ClientKind kind = ClientKind.Desktop) =>
         SendAsync<JoinInstallationResponse>(Request(HttpMethod.Post, Api.Routes.JoinInstallation,
-            new JoinInstallationRequest(installationId, code, name, kind)));
+            new JoinInstallationRequest(installationId, code, name, kind, Oylik.Core.MachineIdentity.Get())));
 
     /// <summary>Bosqich 3: xodimlar pull — <paramref name="updatedSince"/> (shu jumladan) dan keyin o'zgarganlar; null — hammasi.</summary>
     public Task<List<EmployeeDto>> GetEmployeesAsync(DateTimeOffset? updatedSince)

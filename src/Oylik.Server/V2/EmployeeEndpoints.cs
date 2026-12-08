@@ -128,8 +128,12 @@ public static class EmployeeEndpoints
             .Select(e => ToDto(ws, e, faces, events)).ToList());
     });
 
-    /// <summary>Tabel: berilgan (raqam, band emas) yoki shu kompyuter (sayt) diapazonidan keyingisi.</summary>
-    private static async Task<(int? Tabel, string? Error)> TabelAsync(PayrollWorkspace ws, V2Caller caller, string? requested, Guid? self = null)
+    /// <summary>
+    /// Tabel: berilgan (raqam, band emas) yoki keyingisi — <see cref="PayrollWorkspace.NextTabelNo"/> (1..999 999 dagi eng kattasi + 1, Excel importi bilan bir qoida).
+    /// 0.3.4: B'da hamma narsa serverda — kompyuter (sayt) diapazoni ishlatilmaydi (har desktop JOIN yangi sayt olardi va yangi xodim
+    /// 1000001 bo'lardi); oraliqdan tashqaridagi (eski sayt) raqamlar hisobga olinmaydi.
+    /// </summary>
+    private static (int? Tabel, string? Error) Tabel(PayrollWorkspace ws, string? requested, Guid? self = null)
     {
         if (!string.IsNullOrWhiteSpace(requested))
         {
@@ -139,10 +143,7 @@ public static class EmployeeEndpoints
                 return (null, $"Tabel {t} band.");
             return (t, null);
         }
-        var site = await ws.Db.ApiKeys.Where(k => k.Id == caller.ApiKeyId).Select(k => k.SiteIndex).FirstOrDefaultAsync();
-        var start = ApiKey.TabelBaseOf(site);
-        var end = start + 999_998;
-        return (ws.Staff.Select(e => e.TabelNo).Where(t => t >= start && t <= end).DefaultIfEmpty(start - 1).Max() + 1, null);
+        return ws.NextTabelNo() is { } next ? (next, null) : (null, PayrollWorkspace.AutoTabelExhausted);
     }
 
     /// <summary>3.1: yangi xodim — barcha ochiq oylarga ham (kun 0 dan).</summary>
@@ -157,7 +158,7 @@ public static class EmployeeEndpoints
                 return V2Results.Validation("Tarmoq topilmadi.");
             V2Limits.Money(req.MonthlySalary, "Oklad");
             V2Limits.Money(req.DailyRate, "Kunlik stavka");
-            var (tabel, error) = await TabelAsync(ws, caller, req.TabelNo);
+            var (tabel, error) = Tabel(ws, req.TabelNo);
             if (error is not null)
                 return V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.Validation, error);
 
@@ -174,7 +175,10 @@ public static class EmployeeEndpoints
             return Results.Ok(await DtoAsync(ws, employee));
         });
 
-    /// <summary>Karta: ism, izoh, tarmoq (ochiq oy qatorlari ham), faollik (faol bo'lsa ochiq oyga qator), hisob usuli, oklad/stavka (kelgusi oylar).</summary>
+    /// <summary>
+    /// Karta: ism, izoh, tarmoq (ochiq oy qatorlari ham), faollik (faol bo'lsa ochiq oyga qator), hisob usuli, oklad/stavka — 0.3.4: karta
+    /// va BARCHA ochiq oylardagi qatorlar (R9 qatordagi tahrir kabi; yopiq oylar o'zgarmaydi).
+    /// </summary>
     private static Task<IResult> UpdateEmployee(Guid id, UpdateEmployeeRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
         RunAsync(http, ws, write: true, async caller =>
         {
@@ -208,7 +212,7 @@ public static class EmployeeEndpoints
             }
             if (req.TabelNo is not null && req.TabelNo.Trim() != TabelText(employee.TabelNo))
             {
-                var (tabel, error) = await TabelAsync(ws, caller, req.TabelNo, employee.Id);
+                var (tabel, error) = Tabel(ws, req.TabelNo, employee.Id);
                 if (error is not null || tabel is null)
                     return V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.Validation, error ?? "Tabel raqami kerak.");
                 engine.Log("Employee", employee.Id, "TabelNo", TabelText(employee.TabelNo), TabelText(tabel.Value));
@@ -220,7 +224,7 @@ public static class EmployeeEndpoints
             if (req.CalcMode is { } mode)
                 engine.SetPayMode(employee, mode == CalcMode.Schedule ? Domain.PayMode.Schedule : Domain.PayMode.Daily, ws.Periods);
             if (req.MonthlySalary is { } salary)
-                engine.SetEmployeeSalary(employee, salary);
+                engine.SetEmployeeSalary(employee, salary, ws.Periods); // 0.3.4: karta + ochiq oylardagi qatorlar (R9 kabi)
             if (req.DailyRate is { } rate)
             {
                 if (rate == 0 && employee.DailyRateIsManual)
@@ -237,7 +241,7 @@ public static class EmployeeEndpoints
                         engine.ResetDailyRate(period, line!, employee);
                 }
                 else if (rate > 0)
-                    engine.SetEmployeeDailyRate(employee, rate);
+                    engine.SetEmployeeDailyRate(employee, rate, ws.Periods);
             }
             if (req.IsActive is { } active)
             {

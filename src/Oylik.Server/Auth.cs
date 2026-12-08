@@ -66,7 +66,7 @@ public sealed class AuthFilter(CallerKind allowed) : IEndpointFilter
                 var kind = apiKey.Kind == ClientKind.Agent ? CallerKind.Agent : CallerKind.Desktop;
                 if (!allowed.HasFlag(kind))
                     return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Bu kalit turiga ruxsat yo'q.");
-                await ApiKeyAuth.TouchAsync(db, apiKey, clock.GetUtcNow());
+                await ApiKeyAuth.TouchAsync(db, apiKey, clock.GetUtcNow(), http.RequestServices.GetRequiredService<SyncNotifier>());
                 caller = new Caller(apiKey.InstallationId, null, apiKey.Kind, apiKey.Id);
             }
         }
