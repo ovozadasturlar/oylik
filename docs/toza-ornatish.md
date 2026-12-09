@@ -123,7 +123,8 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
      ishlamaydi, to'siqsiz ulanadi).
    - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** (N) — foydalanuvchi qarori: o'tishgacha bo'lgan
      joriy oy tanishlari kerak bo'lmasa N = 0 (faqat hozirdan) yoki 1 (kechagi kun 00:00 dan); kerak bo'lsa — joriy oyning
-     1-sanasigacha kunlar (oyna boshi = bugungi sana − N kun, mahalliy 00:00; chegara 30). XAVF: avtomatik rejimda (tugmasiz) tarixiy tanishlarning turini server
+     1-sanasigacha kunlar: oyna boshi = bugungi sana − N kun, mahalliy 00:00 (misol: 10.12 da N = 9 → 1-dekabr 00:00 dan; 11.12 da
+     N = 10; chegara 30). XAVF: avtomatik rejimda (tugmasiz) tarixiy tanishlarning turini server
      tanlaydi — xodimning oynadagi birinchi tanishi Keldi deb olinadi; xodim o'sha yarim tunda ichkarida bo'lgan bo'lsa (tungi
      smena, kech ketish) uning juftlari birinchi uzun tanaffusgacha teskari. Mijozda yakshanba va tunda ham tanish bor — oynani
      «bo'sh» paytga qo'yib bo'lmaydi; nazorat — 2-bo'lim qabulidagi xodimma-xodim ko'rik va Davomatda qo'lda tuzatish. Oldingi oy
