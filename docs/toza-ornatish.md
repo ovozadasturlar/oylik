@@ -73,8 +73,12 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    --no-deps oylik-server` → `GET /api/health`: `status: ok`, `version: 0.3.5`; loglarda migratsiyalar xatosiz. `db` xizmatiga,
    jildga va compose faylining qolgan qismiga tegilmaydi.
 3. **[SSH] Eski o'rnatmalar kalitlarini bekor qilish** (har eski o'rnatma uchun): avval
-   `admin revoke-keys --installation <A> --dry-run` (sonlar: kompyuter, agent, telefon kalitlari) → foydalanuvchi tasdig'i →
-   `admin revoke-keys --installation <A>` → `admin list`: shu o'rnatmada faol kalit 0. Eski o'rnatmalar o'chirilmaydi (arxiv).
+   `admin revoke-keys --installation <A> --dry-run` (sonlar: kompyuter, agent, telefon kalitlari) → sonlar `admin list` dagi AYNAN
+   shu o'rnatma qatori (Id + nom) bilan solishtiriladi — chiqish o'rnatma nomini aytmaydi, noto'g'ri Id yopishtirilsa boshqa
+   (masalan, yangi) o'rnatma yopiladi → foydalanuvchi tasdig'i → `admin revoke-keys --installation <A>` → bir necha soniyadan keyin
+   yana `--dry-run`: HAMMASI 0 (kompyuter, agent, telefon, sessiya, ochiq kod — ochiq kod `admin list` da ko'rinmaydi; 0 bo'lmasa
+   o'sha paytda kimdir kod yaratgan/ulangan — haqiqiy buyruq qayta) → `admin list`: shu o'rnatmada kompyuter 0, agent 0, telefon 0.
+   Eski o'rnatmalar o'chirilmaydi (arxiv).
 4. **[SSH, so'ng ekran] Yangi o'rnatma** (asosiy kompyuterda, yangi `Oylik.exe`): ma'lumot papkasi (0-bo'lim 7-band) nusxalanadi
    (zaxira), undagi `server.json` bo'lsa — `server.json.eski-<sana>` ga o'zgartiriladi (o'chirilmaydi). Eski `Oylik.exe` va uning
    yorliqlari yangisi bilan almashtiriladi (eski exe qolsa — yangi bo'sh lokal baza ochadi, chalg'itadi). `Oylik.exe` o'rnatish ekranini ochadi →
