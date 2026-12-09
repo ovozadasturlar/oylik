@@ -678,6 +678,69 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
     }
 
+    /// <summary>
+    /// 0.3.5 (Fable ko'rigi 3): import (belgida terminal ismi) → oynadan yuz olish foydalanuvchini qayta yozadi, terminal ismni o'zicha
+    /// saqlaydi (bu yerda — katta harf) → belgidagi terminal ismi eskiradi. Desktopdagi keyingi qayta nomlash baribir terminalga yetadi:
+    /// imzodagi biz yozgan ism ham bizniki; yuz buyrug'idan keyin eskirgan terminal ismi belgida qolmaydi.
+    /// </summary>
+    [Fact]
+    public async Task Rename_reaches_the_terminal_after_import_and_a_face_capture()
+    {
+        using var bridge = Bridge();
+        _clock.Now = At(10);
+        _terminal.Users["7"] = ("Нодир Каримов", true);
+        (await bridge.TickAsync()).Import!.Added.Should().Be(1);
+        var nodir = _server.Employees.Single(e => e.TabelNo == "7").Id;
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[nodir].TerminalName.Should().Be("Нодир Каримов", "importda terminal ismi");
+
+        _terminal.NameTransform = n => n.ToUpperInvariant();
+        _terminal.CaptureJpeg = [0xFF, 0xD8, 7];
+        await new AgentSettingsModel(_store, _clock).EnqueueCommandAsync(TerminalCommandType.CaptureFace, nodir);
+        _clock.Now += TimeSpan.FromSeconds(10);
+        (await bridge.TickAsync()).CommandsRun.Should().Be(1);
+        _terminal.Users["7"].Name.Should().Be("НОДИР КАРИМОВ", "yuz olish ismni qayta yozdi");
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[nodir].TerminalName.Should().BeNull("eskirgan terminal ismi tozalandi");
+
+        var i = _server.Employees.FindIndex(e => e.Id == nodir);
+        _server.Employees[i] = _server.Employees[i] with { FullName = "Бахтиёр Каримов", UpdatedAt = _clock.Now };
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1, "o'zimiz yozgan yozuv — qayta nomlash erkin");
+        _terminal.Users["7"].Name.Should().Be("БАХТИЁР КАРИМОВ");
+        _terminal.Faces.Should().ContainKey("7", "yuz joyida");
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
+    }
+
+    /// <summary>
+    /// 0.3.5 (Fable ko'rigi 3): yuzli xodim import qilingan, desktopda qayta nomlandi, lekin yozuvdan keyin terminal ismini qayta o'qib
+    /// bo'lmadi — belgida importdagi (eskirgan) ism qoldi. Keyingi qayta nomlash baribir terminalga yetadi: imzodagi biz oxirgi yozgan ism
+    /// ham bizniki («terminalda boshqa odam» deb to'xtamaydi).
+    /// </summary>
+    [Fact]
+    public async Task Second_rename_reaches_the_terminal_when_the_name_read_back_failed()
+    {
+        using var bridge = Bridge();
+        _clock.Now = At(10);
+        _terminal.Users["7"] = ("Нодир Каримов", true);
+        _terminal.Faces["7"] = [0xFF, 0xD8, 0xFF, 7];
+        (await bridge.TickAsync()).Import!.Added.Should().Be(1);
+        var nodir = _server.Employees.Single(e => e.TabelNo == "7").Id;
+        var i = _server.Employees.FindIndex(e => e.Id == nodir);
+
+        _server.Employees[i] = _server.Employees[i] with { FullName = "Бахтиёр Каримов", UpdatedAt = _clock.Now };
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        _terminal.FailUserListAt = _terminal.UserLists + 2; // yozuvdan oldingi ro'yxat o'tadi, yozuvdan keyingisi — xato
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1);
+        _terminal.Users["7"].Name.Should().Be("Бахтиёр Каримов");
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[nodir].TerminalName.Should().Be("Нодир Каримов", "qayta o'qib bo'lmadi — eskirgan");
+
+        _server.Employees[i] = _server.Employees[i] with { FullName = "Бахтиёр Акбаров", UpdatedAt = _clock.Now };
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1, "o'zimiz yozgan yozuv — qayta nomlash erkin");
+        _terminal.Users["7"].Name.Should().Be("Бахтиёр Акбаров");
+        _terminal.Faces.Should().ContainKey("7", "yuz joyida");
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
+    }
+
     // ---------- 0.3.5 W: uzoq to'xtash — oradagi tanishlar jim yo'qolmaydi ----------
 
     /// <summary>
@@ -1814,6 +1877,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         /// <summary>G6-lite: to'liq foydalanuvchilar ro'yxati so'rovlari; terminal ismni saqlashda o'zgartirishi (kesish, belgilar).</summary>
         public int UserLists { get; private set; }
         public Func<string, string>? NameTransform { get; set; }
+        /// <summary>Shu tartib raqamli to'liq ro'yxat so'rovi (<see cref="UserLists"/>) 500 bilan qaytadi — bir martalik o'qish xatosi.</summary>
+        public int? FailUserListAt { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -1862,8 +1927,9 @@ public sealed class AgentBridgeTests : IAsyncLifetime
                     var no = byNo[0].GetProperty("employeeNo").GetString()!;
                     return Text(JsonSerializer.Serialize(new { UserInfoSearch = new { numOfMatches = Users.ContainsKey(no) ? 1 : 0 } }), "application/json");
                 }
-                UserLists++;
-                var all = Users.Select(u => new { employeeNo = u.Key, name = u.Value.Name, Valid = new { enable = u.Value.Enabled }, numOfFace = Faces.ContainsKey(u.Key) || FacedUsers.Contains(u.Key) ? 1 : 0 }).ToList();
+                if (++UserLists == FailUserListAt)
+                    return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("busy") };
+                var all =Users.Select(u => new { employeeNo = u.Key, name = u.Value.Name, Valid = new { enable = u.Value.Enabled }, numOfFace = Faces.ContainsKey(u.Key) || FacedUsers.Contains(u.Key) ? 1 : 0 }).ToList();
                 return Text(JsonSerializer.Serialize(new { UserInfoSearch = new { numOfMatches = all.Count, responseStatusStrg = "OK", UserInfo = all } }), "application/json");
             }
             if (path.EndsWith("/ISAPI/AccessControl/UserInfo/Record", StringComparison.Ordinal) || path.EndsWith("/ISAPI/AccessControl/UserInfo/Modify", StringComparison.Ordinal))

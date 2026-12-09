@@ -938,12 +938,13 @@ public sealed class AgentBridge(
 
     /// <summary>
     /// Terminaldagi ism bizniki: yozuvdan keyin terminal qaytargan / importdagi ism (<see cref="TerminalEmployee.TerminalName"/>) bilan
-    /// aynan teng; u yo'q bo'lsa (0.3.4 belgisi) — imzodagi biz yozgan ism bilan mos yoki uning boshi (terminal uzun ismni kesadi).
+    /// aynan teng YOKI imzodagi biz oxirgi yozgan ism bilan mos yoki uning boshi (terminal uzun ismni kesadi). Ikkalasi ham: terminal ismi
+    /// eskirgan bo'lishi mumkin (yozuvdan keyin qayta o'qib bo'lmadi; 0.3.4 belgisida yo'q) — imzo esa har yozuvda yangilanadi.
     /// </summary>
     private static bool IsOurs(string terminalName, TerminalEmployee? mark)
     {
-        if (mark?.TerminalName is { } ours)
-            return terminalName == ours;
+        if (mark?.TerminalName is { } ours && terminalName == ours)
+            return true;
         if (WrittenName(mark?.WrittenSignature) is not { } written)
             return false;
         var name = terminalName.Trim();
@@ -1312,6 +1313,16 @@ public sealed class AgentBridge(
         }
     }
 
+    /// <summary>
+    /// Yuz buyrug'i foydalanuvchini (ism bilan) qayta yozdi: imzo — yangi, terminal qaytargan ism esa noma'lum (eskisi — import/oldingi
+    /// yozuvdagi shakl) → tozalanadi; G6-lite tekshiruvi imzodagi ism bilan (<see cref="IsOurs"/>).
+    /// </summary>
+    private async Task MarkRewrittenAsync(string key, AgentEmployee e, CancellationToken ct)
+    {
+        await store.MarkTerminalWrittenAsync(key, e.Id, e.Signature, ct);
+        await store.MarkTerminalNameAsync(key, e.Id, null, ct);
+    }
+
     private async Task<string?> ExecuteAsync(IAgentServer? server, HikTerminalClient client, string key, TerminalCommandDto cmd, List<AgentEmployee> employees, CancellationToken ct)
     {
         AgentEmployee Employee()
@@ -1331,7 +1342,7 @@ public sealed class AgentBridge(
                 await client.UpsertUserAsync(e.EmployeeNo, e.FullName, e.IsActive, ct);
                 var jpeg = await client.CaptureFaceAsync(ct);
                 await client.UploadFaceAsync(e.EmployeeNo, jpeg, ct);
-                await store.MarkTerminalWrittenAsync(key, e.Id, e.Signature, ct);
+                await MarkRewrittenAsync(key, e, ct);
                 await store.MarkTerminalFaceAsync(key, e.Id, _clock.GetUtcNow(), ct);
                 return Convert.ToBase64String(jpeg);
             }
@@ -1343,7 +1354,7 @@ public sealed class AgentBridge(
                 var jpeg = Convert.FromBase64String(cmd.PayloadBase64);
                 await client.UpsertUserAsync(e.EmployeeNo, e.FullName, e.IsActive, ct);
                 await client.UploadFaceAsync(e.EmployeeNo, jpeg, ct);
-                await store.MarkTerminalWrittenAsync(key, e.Id, e.Signature, ct);
+                await MarkRewrittenAsync(key, e, ct);
                 await store.MarkTerminalFaceAsync(key, e.Id, _clock.GetUtcNow(), ct);
                 return null;
             }
