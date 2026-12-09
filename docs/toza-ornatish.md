@@ -47,8 +47,10 @@ Server CLI: `docker exec <konteyner> dotnet Oylik.Server.dll admin …` (chiqish
 7. **Ma'lumot papkalari:** har desktop kompyuterda Oylik ma'lumot papkasi aniqlanadi — `OYLIK_HOME` (Machine) o'rnatilgan bo'lsa o'sha,
    aks holda `%LOCALAPPDATA%\Oylik`. Agent uchun alohida neytral papka tanlanadi (masalan `<Oylik papkasi>\agent-data`) — desktop
    papkasi bilan bir xil EMAS.
-8. **Dev mashqida qo'shimcha:** xizmatni bir foydalanuvchi (Admin, SSH) `--home <papka>` bilan o'rnatadi, Sozlamalar'ni boshqa
-   (konsoldagi oddiy) foydalanuvchi ochadi va server/terminal qo'shadi — ishlashi tasdiqlanadi.
+8. **Dev mashqi (2026-12-09, o'tdi):** 1-bo'lim 5-qadam buyruqlari aynan — xizmat Admin (yuqori huquq) bilan o'rnatildi, tray va
+   Sozlamalar konsoldagi oddiy (yuqori huquqsiz) sessiyadan: server JOIN o'tdi, `agent.json`/`agent.secrets` tray yozdi (egasi —
+   konsol foydalanuvchisi), xizmat ularni o'qib serverdan xodimlarni oldi («Davom et» kutildi); jarayonlar — SYSTEM (0-sessiya) va
+   foydalanuvchi (1-sessiya). Topilma: Windows Home'da `query user` yo'q (pastda muqobil).
 
 ## 1. O'tish kuni (tartib)
 
@@ -98,12 +100,14 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Oylik Agent.lnk")
    $s.TargetPath = $exe; $s.Arguments = "--tray --home `"$agentHome`""; $s.WorkingDirectory = $exeDir; $s.Save()
    query user                                     # faqat konsol sessiyasi; boshqalari (ochiq qolgan RDP) — logoff <id>
+   # Windows Home'da `query` yo'q — o'rniga: Get-Process explorer -IncludeUserName | Select-Object UserName, SessionId
    ```
    `--home` MAJBURIY (berilmasa papka o'rnatayotgan foydalanuvchi profilidan yoki desktopning `OYLIK_HOME` idan olinadi).
    Qayta o'rnatish kerak bo'lsa — avval `--uninstall-service`. SSH sessiyasi xizmat bilan gaplasha olmaydi (pipe faqat interaktiv
    foydalanuvchiga) — sozlash faqat ekranda. Tray qulfi butun kompyuter uchun bitta: boshqa sessiyada ochiq tray bo'lsa, konsolda
    ikonka chiqmaydi — shuning uchun `query user`.
-   [ekran] Konsoldagi foydalanuvchi qayta kiradi (yoki yorliqni ochadi) → tray ikonka → «Sozlamalar…». Tekshiruv [SSH]:
+   [ekran] Konsoldagi foydalanuvchi qayta kiradi (yoki yorliqni ochadi) → tray ikonka; serverga ulanmagan agentda «Sozlamalar → Server»
+   o'zi ochiladi. Tekshiruv [SSH]:
    `Get-Process Oylik.Agent -IncludeUserName` — 2 jarayon: SYSTEM (xizmat) va konsol foydalanuvchisi (tray). Eski agent papkasi
    ISHLATILMAYDI (yangi, bo'sh agent bazasi). `agent.secrets` boshqa kompyuterda ochilmaydi — zaxiradan boshqa PC'da tiklansa server
    kaliti va terminal paroli qayta kiritiladi.
@@ -112,7 +116,8 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** = joriy oyning 1-sanasidan bugungacha kunlar + 1
      (oldingi oy oxirgi kunining dumi o'sha oyga tushadi — joriy oy hisobiga ta'sir qilmaydi; chegara 30 kun — o'tish oyning
      29-sanasidan kechikmasin). So'ng terminal qo'shiladi: manzil,
-     login, parol (foydalanuvchi teradi).
+     login, parol (foydalanuvchi teradi). Saqlashda agent terminalga ulanib seriyasini oladi — terminal javob bermasa saqlanmaydi
+     («Terminal javob bermadi»): 0-bo'lim 5-banddagi TCP tekshiruvi shu kompyuterdan.
    - Agent «Bu o'rnatmada xodim yo'q … «Davom et» bosilguncha boshlanmaydi» deb kutadi — shu paytgacha terminalga hech narsa
      yozilmaydi va o'chirilmaydi. **Terminal holatidagi foydalanuvchilar va yuzlar soni** (desktop → Sozlamalar → Terminallar)
      0-bo'lim 3-banddagi sonlar bilan solishtiriladi; mos bo'lmasa — to'xtash.
