@@ -122,6 +122,7 @@ public sealed class PayrollWorkspace
                       ?? await CreateSettingsAsync(installationId);
         Settings = ToAppSettings(SettingsRow);
         Staff = await Of(db.Staff).ToListAsync();
+        RetiredTabels = await LoadRetiredTabelsAsync();
         Periods = await Of(db.Periods).Include(p => p.Lines).ThenInclude(l => l.Advances).ToListAsync();
         Branches = await Of(db.Branches).ToListAsync();
         Schedules = (await Of(db.Schedules).ToListAsync()).ToDictionary(s => s.Id);
@@ -285,6 +286,8 @@ public sealed class PayrollWorkspace
         foreach (var x in _excused.Where(x => x.EmployeeId == e.Id).ToList()) Remove(x);
         db.Staff.Remove(e);
         Staff.Remove(e);
+        if (e.TabelNo > 0)
+            RetiredTabels.Add(e.TabelNo); // snapshot nofaol bo'ladi, tabelni saqlaydi
     }
 
     /// <summary>H14: telefon «Ichkarida» chegarasi — jadvalli xodimda smenadan; kunbayda null.</summary>
@@ -499,8 +502,30 @@ public sealed class PayrollWorkspace
     /// </summary>
     public int? NextTabelNo()
     {
-        var next = Staff.Select(e => e.TabelNo).Where(t => t is >= 1 and <= MaxAutoTabel).DefaultIfEmpty(0).Max() + 1;
+        var next = Staff.Select(e => e.TabelNo).Concat(RetiredTabels).Where(t => t is >= 1 and <= MaxAutoTabel).DefaultIfEmpty(0).Max() + 1;
         return next > MaxAutoTabel ? null : next;
+    }
+
+    /// <summary>
+    /// H1: o'chirilgan xodimlar (Staff'da yo'q, snapshot'i nofaol — v2 da o'chirilgan yoki import-legacy tombstone'i) tabellari. Snapshot
+    /// tabelni saqlaydi (agent shu raqam bilan foydalanuvchini terminaldan o'chiradi), shuning uchun raqam yangi xodimga berilmaydi —
+    /// aks holda agent bir tabelli ikki yozuvni (nofaol — o'chir, faol — yoz) tartibsiz bajarib, yangi xodimni terminaldan o'chirishi mumkin.
+    /// Staff'da yo'q FAOL snapshot (eski v1 xodimi, Staff hali yaratilmagan) — band emas.
+    /// </summary>
+    public HashSet<int> RetiredTabels { get; private set; } = [];
+
+    /// <summary>H1: tabel band — Staff'dagi (faol yoki nofaol) boshqa xodimda yoki o'chirilgan xodimda (<see cref="RetiredTabels"/>).</summary>
+    public bool TabelTaken(int tabel, Guid? self = null) => Staff.Any(e => e.TabelNo == tabel && e.Id != self) || RetiredTabels.Contains(tabel);
+
+    private async Task<HashSet<int>> LoadRetiredTabelsAsync()
+    {
+        var staffIds = Staff.Select(e => e.Id).ToHashSet();
+        var retired = await db.Employees.AsNoTracking()
+            .Where(e => e.InstallationId == InstallationId && !e.IsActive && e.TabelNo != null)
+            .Select(e => new { e.EmployeeId, e.TabelNo }).ToListAsync();
+        return retired.Where(e => !staffIds.Contains(e.EmployeeId))
+            .Select(e => int.TryParse(e.TabelNo!.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0)
+            .Where(t => t > 0).ToHashSet();
     }
 
     public void AddPeriod(Domain.PayrollPeriod period)

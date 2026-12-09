@@ -139,8 +139,10 @@ public static class EmployeeEndpoints
         {
             if (!int.TryParse(requested.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var t) || t <= 0)
                 return (null, "Tabel raqami musbat butun son bo'lsin.");
-            if (ws.Staff.Any(e => e.TabelNo == t && e.Id != self))
-                return (null, $"Tabel {t} band.");
+            if (ws.TabelTaken(t, self))
+                return (null, ws.Staff.Any(e => e.TabelNo == t && e.Id != self)
+                    ? $"Tabel {t} band."
+                    : $"Tabel {t} o'chirilgan xodimda edi — qayta berilmaydi (terminaldan o'chirilishi bilan to'qnashmasin). Boshqa raqam kiriting.");
             return (t, null);
         }
         return ws.NextTabelNo() is { } next ? (next, null) : (null, PayrollWorkspace.AutoTabelExhausted);

@@ -204,25 +204,43 @@ public static class TerminalV2Endpoints
                 return V2Results.Validation($"Terminal holati (DeviceId) hali yuborilmagan: {serial}");
         }
 
-        // Tabel → xodim (v1 nusxa — agent ham shuni ko'radi)
-        var snapshots = await db.Employees.AsNoTracking().Where(e => e.InstallationId == caller.InstallationId && e.TabelNo != null)
+        // Tabel → xodim (v1 nusxa — agent ham shuni ko'radi). H1: faqat FAOL va Staff'da mavjud (faol) xodim. O'chirilgan (Staff'da yo'q) va
+        // nofaol xodim snapshot'i tabelni SAQLAYDI (agent uni terminaldan o'chiradi), lekin tanishga mos kelmaydi — o'chirilganning tabeli
+        // yangi xodimga berilsa, tanish faqat yangisiga tushadi. Bir tabelda bir nechta faol xodim — jim tanlanmaydi: Unknown (sanab log).
+        // Staff umuman yo'q o'rnatma (0.2.0 dan yangilangan, hali v2 xodimi yo'q) — avvalgidek faol snapshot'lar.
+        var staff = await db.Staff.AsNoTracking()
+            .Where(e => EF.Property<Guid>(e, ServerDb.InstallationColumn) == caller.InstallationId)
+            .Select(e => new { e.Id, e.IsActive }).ToListAsync();
+        var activeStaff = staff.Where(e => e.IsActive).Select(e => e.Id).ToHashSet();
+        var snapshots = await db.Employees.AsNoTracking().Where(e => e.InstallationId == caller.InstallationId && e.TabelNo != null && e.IsActive)
             .Select(e => new { e.EmployeeId, e.TabelNo, e.MaxShiftMinutes }).ToListAsync();
-        var byTabel = new Dictionary<string, (Guid Id, int? MaxShift)>();
+        if (staff.Count > 0)
+            snapshots = snapshots.Where(s => activeStaff.Contains(s.EmployeeId)).ToList();
+        var byTabel = new Dictionary<string, List<(Guid Id, int? MaxShift)>>(StringComparer.Ordinal);
+        void Put(string key, (Guid Id, int? MaxShift) who)
+        {
+            if (!byTabel.TryGetValue(key, out var list))
+                byTabel[key] = list = [];
+            if (!list.Exists(x => x.Id == who.Id))
+                list.Add(who);
+        }
         foreach (var s in snapshots)
         {
-            byTabel.TryAdd(s.TabelNo!.Trim(), (s.EmployeeId, s.MaxShiftMinutes));
+            Put(s.TabelNo!.Trim(), (s.EmployeeId, s.MaxShiftMinutes));
             if (int.TryParse(s.TabelNo, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
-                byTabel.TryAdd("#" + n.ToString(CultureInfo.InvariantCulture), (s.EmployeeId, s.MaxShiftMinutes));
+                Put("#" + n.ToString(CultureInfo.InvariantCulture), (s.EmployeeId, s.MaxShiftMinutes));
         }
-        (Guid Id, int? MaxShift)? Resolve(string no)
+        // Avval aynan yozuv (masalan «01»), bo'lmasa raqam bo'yicha («1»). Bir nechta — null (Ambiguous).
+        List<(Guid Id, int? MaxShift)>? Candidates(string no)
         {
             var t = no.Trim();
-            if (byTabel.TryGetValue(t, out var hit))
-                return hit;
-            return int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && byTabel.TryGetValue("#" + n.ToString(CultureInfo.InvariantCulture), out hit)
-                ? hit
-                : null;
+            if (byTabel.TryGetValue(t, out var exact))
+                return exact;
+            return int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? byTabel.GetValueOrDefault("#" + n.ToString(CultureInfo.InvariantCulture)) : null;
         }
+        (Guid Id, int? MaxShift)? Resolve(string no) => Candidates(no) is [var single] ? single : null;
+        bool Ambiguous(string no) => Candidates(no) is { Count: > 1 };
+        var ambiguous = 0;
 
         var accepted = new List<long>();
         var acceptedEmployees = new HashSet<Guid>(); // N3: qayta hisob shu xodimlar bo'yicha
@@ -271,6 +289,8 @@ public static class TerminalV2Endpoints
                 {
                     seen.Remove((serial, tap.SerialNo, tap.OccurredAt.UtcTicks)); // yozilmaydi: xodim keyin qo'shilsa qayta yuboriladi
                     unknown.Add(tap.SerialNo);
+                    if (Ambiguous(tap.EmployeeNo))
+                        ambiguous++;
                     continue;
                 }
                 var terminal = terminals[serial];
@@ -331,6 +351,9 @@ public static class TerminalV2Endpoints
             gate.Lock.Release();
         }
 
+        if (ambiguous > 0) // faqat son — ism va tabel yozilmaydi
+            http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Oylik.Server.TerminalTaps")
+                .LogWarning("{Count} ta tanish olinmadi: tabel bir nechta faol xodimda (Unknown) — xodimlar tabelini tekshiring", ambiguous);
         if (accepted.Count > 0)
         {
             sync.Nudge(caller.InstallationId, SyncTopic.Events, lastSeq);

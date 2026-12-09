@@ -487,7 +487,7 @@ public static class PayrollEndpoints
             var byTabel = ws.Staff.GroupBy(e => e.TabelNo).ToDictionary(g => g.Key, g => g.ToList());
             var used = new HashSet<Guid>();
             var newNames = new HashSet<string>(Domain.NameComparer.Instance);
-            var usedTabels = ws.Staff.Select(e => e.TabelNo).ToHashSet();
+            var usedTabels = ws.Staff.Select(e => e.TabelNo).Concat(ws.RetiredTabels).ToHashSet(); // H1: o'chirilganlarniki ham band
             int created = 0, updated = 0, written = 0, skipped = 0;
             var warnings = new List<string>();
 
