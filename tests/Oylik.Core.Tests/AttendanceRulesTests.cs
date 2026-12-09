@@ -296,6 +296,24 @@ public class AttendanceRulesTests
         AttendanceRules.FindDuplicateTap(existing, Emp, AttendanceEventType.In, At(12, 8, 3)).Should().BeNull();
     }
 
+    /// <summary>F1: tur tanlanadigan tanish uchun — 2 daqiqa ichidagi har qanday turdagi (bekor qilinmagan) eng so'nggi voqea.</summary>
+    [Fact]
+    public void F1_recent_event_of_any_type_within_two_minutes()
+    {
+        var keldi = In(At(12, 8, 2));
+        var ketdi = Out(At(12, 8, 3));
+        var existing = new[] { keldi, ketdi };
+
+        AttendanceRules.FindRecentEvent(existing, Emp, At(12, 8, 4)).Should().Be(ketdi, "tur farqi yo'q");
+        AttendanceRules.FindRecentEvent(existing, Emp, At(12, 8, 2).AddSeconds(30)).Should().Be(ketdi, "ikkalasi oynada — eng so'nggisi");
+        AttendanceRules.FindRecentEvent(existing, Emp, At(12, 8, 1)).Should().Be(keldi, "oldinroq kelgan tanish ham (oyna ikki tomonga; 08:03 — roppa-rosa 2 daqiqa, kirmaydi)");
+        AttendanceRules.FindRecentEvent(existing, Emp, At(12, 8, 5)).Should().BeNull("2 daqiqa — oynadan tashqari");
+        AttendanceRules.FindRecentEvent(existing, Guid.NewGuid(), At(12, 8, 3)).Should().BeNull();
+
+        ketdi.IsVoided = true;
+        AttendanceRules.FindRecentEvent(existing, Emp, At(12, 8, 3)).Should().Be(keldi, "bekor qilingani hisobga olinmaydi");
+    }
+
     [Fact]
     public void A11_manual_event_and_void_are_audited_and_reason_is_required()
     {

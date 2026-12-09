@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Oylik.Contracts;
 using Oylik.Contracts.V2;
 using Oylik.Data.Sync;
@@ -87,6 +89,15 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
         var res = await agent.PostAsJsonAsync(ApiV2.Routes.TerminalTaps, taps.ToList(), Api.Json);
         res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
         return (await res.Content.ReadFromJsonAsync<PostTapsResponse>(Api.Json))!;
+    }
+
+    /// <summary>Tanish qatori: natija va (o'tkazilgan bo'lsa) qaysi voqeaga bog'langani.</summary>
+    private async Task<(TapResult Result, Guid? EventId)> TapRowAsync(string serial, long serialNo)
+    {
+        using var scope = _server.Services.CreateScope();
+        var row = await scope.ServiceProvider.GetRequiredService<ServerDb>().TerminalTaps.AsNoTracking()
+            .SingleAsync(t => t.InstallationId == _installation && t.TerminalSerial == serial && t.SerialNo == serialNo);
+        return (row.Result, row.EventId);
     }
 
     private async Task<List<ServerEventDto>> EventsAsync(Guid employeeId)
@@ -186,6 +197,43 @@ public sealed class TerminalsV2Tests : IAsyncLifetime
         // Avtomatik, Ketdi unutilgan (ochiq Keldi 16 soatdan eski) — ertasi tanish yangi Keldi (A4: birinchisi «Tasdiqlash kerak»)
         await PostTapsAsync(_agent, Tap("SN-AUTO", _nodir, At(10, 8)), Tap("SN-AUTO", _nodir, At(11, 8)));
         (await EventsAsync(_nodir.Id)).Select(e => e.Type).Should().Equal(AttendanceType.In, AttendanceType.In);
+    }
+
+    /// <summary>
+    /// F1: tur tanlanadigan yo'lda (avtomatik; tugma rejimida tugma bosilmagan) 2 daqiqa ichidagi ikkinchi yuz tanishi «Ketdi» bo'lmaydi —
+    /// o'tkaziladi (xodimning har qanday turdagi, har qanday manbadan voqeasi). Bosilgan tugma va Kirish/Chiqish rejimi — A10 (bir tur).
+    /// </summary>
+    [Fact]
+    public async Task Second_tap_within_two_minutes_is_skipped_when_the_terminal_picks_the_type()
+    {
+        // 08:00:00, 08:00:10 (o'tkaziladi), 18:00:00 → Keldi, Ketdi
+        var (a1, a2, a3) = (Tap("SN-AUTO", _olim, At(12, 8)), Tap("SN-AUTO", _olim, At(12, 8, 0, 10)), Tap("SN-AUTO", _olim, At(12, 18)));
+        var r = await PostTapsAsync(_agent, a1, a2, a3);
+        r.Accepted.Should().Equal(a1.SerialNo, a3.SerialNo);
+        r.Skipped.Should().Equal(a2.SerialNo);
+        var olimEvents = await EventsAsync(_olim.Id);
+        olimEvents.Select(e => e.Type).Should().Equal(AttendanceType.In, AttendanceType.Out);
+        (await TapRowAsync("SN-AUTO", a2.SerialNo)).Should().Be((TapResult.Skipped, (Guid?)olimEvents[0].Id), "o'tkazilgan tanish — 08:00 Keldi'ga bog'langan");
+
+        // Ikki terminal: avtomatik 08:00:00 va tugmasiz 08:01:00 → bitta Keldi
+        var (b1, b2) = (Tap("SN-AUTO", _sanjar, At(12, 8)), Tap("SN-BTN", _sanjar, At(12, 8, 1)));
+        r = await PostTapsAsync(_agent, b1, b2);
+        (r.Accepted.Single(), r.Skipped.Single()).Should().Be((b1.SerialNo, b2.SerialNo));
+        (await EventsAsync(_sanjar.Id)).Select(e => e.Type).Should().Equal(AttendanceType.In);
+
+        // 08:00 va 08:03 — oynadan tashqari: Keldi, Ketdi
+        await PostTapsAsync(_agent, Tap("SN-AUTO", _sardor, At(12, 8)), Tap("SN-AUTO", _sardor, At(12, 8, 3)));
+        (await EventsAsync(_sardor.Id)).Select(e => e.Type).Should().Equal(AttendanceType.In, AttendanceType.Out);
+
+        // Boshqa manba (qo'lda Keldi 08:00) — avtomatik tanish 08:01 o'tkaziladi; bosilgan tugma (Ketdi) 08:01:30 — yoziladi (A10 bir tur)
+        (await _bux.PostAsJsonAsync(ApiV2.Routes.AttendanceEvents, new CreateManualEventRequest(_nodir.Id, AttendanceType.In, At(12, 8), "qo'lda"), Api.Json))
+            .EnsureSuccessStatusCode();
+        var (c1, c2) = (Tap("SN-AUTO", _nodir, At(12, 8, 1)), Tap("SN-BTN", _nodir, At(12, 8, 1, 30), "checkOut"));
+        r = await PostTapsAsync(_agent, c1, c2);
+        (r.Accepted.Single(), r.Skipped.Single()).Should().Be((c2.SerialNo, c1.SerialNo));
+        var nodirEvents = await EventsAsync(_nodir.Id);
+        nodirEvents.Select(e => e.Type).Should().Equal(AttendanceType.In, AttendanceType.Out);
+        (await TapRowAsync("SN-AUTO", c1.SerialNo)).Should().Be((TapResult.Skipped, (Guid?)nodirEvents[0].Id), "qo'lda Keldi'ga bog'langan");
     }
 
     [Fact]

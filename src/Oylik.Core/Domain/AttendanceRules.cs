@@ -317,6 +317,16 @@ public static class AttendanceRules
         existing.Where(e => !e.IsVoided && e.EmployeeId == employeeId && e.Type == type && (at - e.OccurredAt).Duration() < DuplicateTapWindow)
             .OrderByDescending(e => e.OccurredAt)
             .FirstOrDefault();
+
+    /// <summary>
+    /// F1: tur tanlanadigan (avtomatik) tanish uchun — xodimning <see cref="DuplicateTapWindow"/> ichidagi har qanday turdagi bekor
+    /// qilinmagan voqeasi (har qanday manbadan). Bor bo'lsa tanish o'tkaziladi: aks holda 2 daqiqa ichidagi ikkinchi yuz tanishi
+    /// avtomatik ravishda «Ketdi» bo'lib qolardi.
+    /// </summary>
+    public static AttendanceEvent? FindRecentEvent(IEnumerable<AttendanceEvent> existing, Guid employeeId, DateTimeOffset at) =>
+        existing.Where(e => !e.IsVoided && e.EmployeeId == employeeId && (at - e.OccurredAt).Duration() < DuplicateTapWindow)
+            .OrderByDescending(e => e.OccurredAt)
+            .FirstOrDefault();
 }
 
 /// <summary>A11: desktopda qo'lda tuzatish. Audit yozuvlarini <see cref="Audit"/> ga yig'adi.</summary>

@@ -315,6 +315,16 @@ public static class TerminalV2Endpoints
                     continue;
                 }
 
+                // F1: tur tanlanadigan yo'l (avtomatik; tugma rejimida tugma bosilmagan) — 2 daqiqa ichida xodimning har qanday voqeasi bor
+                // bo'lsa tanish o'tkaziladi (ikkinchi tanish «Ketdi» bo'lib qolmasin). Kirish/Chiqish rejimi va bosilgan tugma — A10 (bir tur).
+                if ((terminal.Mode == TerminalMode.Auto || (terminal.Mode == TerminalMode.Button && FromButton(tap.ButtonStatus) is null))
+                    && Domain.AttendanceRules.FindRecentEvent(domain, employee.Id, tap.OccurredAt) is { } recent)
+                {
+                    row.Result = TapResult.Skipped;
+                    row.EventId = recent.Id;
+                    skipped.Add(tap.SerialNo);
+                    continue;
+                }
                 var type = Decide(terminal.Mode, tap, employee.Id, employee.MaxShift, domain);
                 if (Domain.AttendanceRules.FindDuplicateTap(domain, employee.Id, type == AttendanceType.In ? Domain.AttendanceEventType.In : Domain.AttendanceEventType.Out,
                         tap.OccurredAt) is { } near)

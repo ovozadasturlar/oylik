@@ -513,7 +513,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         // 2) Server qaytdi, lekin Retry-After hali o'tmadi — serverga birorta so'rov yo'q; terminal o'qiladi, tanishlar outbox'da.
         maintenance.TapsDown = maintenance.StatusDown = false;
         _server.Clock.Advance(TimeSpan.FromSeconds(30));
-        _terminal.Events.Add((3, "1", _server.Clock.GetUtcNow().AddMinutes(-1)));
+        _terminal.Events.Add((3, "1", _server.Clock.GetUtcNow().AddMinutes(-3))); // 4-voqeadan > 2 daqiqa oldin (F1: 2 daqiqa ichidagi tanish Skipped)
         var requests = maintenance.Requests;
         tick = await bridge.TickAsync();
         maintenance.Requests.Should().Be(requests, "pauzada serverga murojaat yo'q");
