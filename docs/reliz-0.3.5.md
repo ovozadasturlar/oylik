@@ -10,6 +10,7 @@ Server, desktop va APK (v13) yangilanadi; agent o'zgarmagan.
 | «Kompyuterlar»: faqat faol kalitlar; bekor qilinganlar — yig'ilgan «Bekor qilinganlar · N». «Telefonlar»: faqat faol; uzilganlar — «Uzilganlar · N» | Desktop | — |
 | Terminal qatorlari (agent terminali, «Terminal (ko'chirilgan)») «Telefonlar»da ko'rinmaydi va u yerdan uzilmaydi (409); Davomat manba nomi o'zgarmaydi | Contracts, Server, Desktop | api-v2 |
 | Chap menyuda belgilar qaytdi — v1 dagi aynan o'sha belgilar (Bugun — eshik), chizig'i band matni rangida (faol/yorug'/qorong'i) | Desktop | — |
+| Telefonni «Uzish» auditga yoziladi (`Device · Deactivated` — kim, kompyuter, IP; faqat faoldan uzilganda, takror bosish yozuv bermaydi). Audit sahifasida telefon va kompyuter kaliti voqealari 3 tilda tushunarli ibora (avval xom nom, kalit bekor qilinishi esa noto'g'ri «Seans yopildi») | Server, Desktop | — |
 
 Yangilashdan keyin: v12 va eski APK identifikator yubormaydi — ularning eski qatorlari o'zi almashmaydi (bir marta qo'lda «Uzish»);
 v13 bilan qayta bog'langan telefon keyin dublikat yaratmaydi. Telefon zavod sozlamalariga qaytarilsa identifikator o'zgaradi — eski

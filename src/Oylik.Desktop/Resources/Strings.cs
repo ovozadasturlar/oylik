@@ -957,13 +957,23 @@ public static partial class Strings
         "Session" => L("Seans", "Сеанс"),
         "Installation" => L("O'rnatma", "Установка"),
         "TerminalCommand" => L("Terminal", "Терминал"),
+        "Device" => L("Telefon", "Телефон"),
+        "ApiKey" => L("Kompyuter kaliti", "Ключ компьютера"),
         _ => entity,
     };
 
-    /// <summary>B2.7: server <c>Action</c> = «Entity.Field» → «Xodim · Oklad».</summary>
-    public static string AuditActionV2(string action) => action.Split('.', 2) is [var entity, var field]
-        ? $"{AuditEntityV2(entity)} · {AuditField(field)}"
-        : action;
+    /// <summary>
+    /// B2.7: server <c>Action</c> = «Entity.Field» → «Xodim · Oklad». 0.3.5: telefon va kompyuter kaliti voqealari — bitta tushunarli ibora
+    /// (xom «Device · Deactivated» yoki noto'g'ri «Seans yopildi» chiqmaydi).
+    /// </summary>
+    public static string AuditActionV2(string action) => action switch
+    {
+        "Device.Deactivated" => L("Telefon uzildi", "Телефон отвязан"),
+        "Device.Replaced" => L("Telefon qayta bog'landi (eskisi uzildi)", "Телефон привязан заново (старый отвязан)"),
+        "ApiKey.Revoked" => L("Kompyuter kaliti bekor qilindi", "Ключ компьютера отозван"),
+        "ApiKey.Replaced" => L("Kompyuter qayta ulandi (eski kaliti bekor qilindi)", "Компьютер подключён заново (старый ключ отозван)"),
+        _ => action.Split('.', 2) is [var entity, var field] ? $"{AuditEntityV2(entity)} · {AuditField(field)}" : action,
+    };
     public static string AuditWho => L("Kim", "Кто");
     public static string AuditWhere => L("Qayerdan", "Откуда");
     public static string AuditEmployee => L("Xodim", "Сотрудник");

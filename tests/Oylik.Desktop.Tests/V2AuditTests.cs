@@ -23,6 +23,8 @@ public sealed class V2AuditTests : IAsyncLifetime
     private readonly TestServer _server = new();
     private readonly List<OylikApi> _apis = [];
     private string _apiKey = "";
+    private HttpClient _desktop = null!;
+    private Guid _installation;
     private string _password = "";
     private OylikApi _admin = null!;
     private OylikApi _bux = null!;
@@ -32,7 +34,7 @@ public sealed class V2AuditTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        (_, _, _apiKey, _password) = await _server.RegisterV2Async();
+        (_desktop, _installation, _apiKey, _password) = await _server.RegisterV2Async();
         _admin = await ApiAsync("admin", _password, "admin-pc");
         await _admin.PostAsync<UserDto>(ApiV2.Routes.Users, new CreateUserRequest("buxgalter", "Санжар", UserRole.Buxgalter, "5555-5555"));
         _bux = await ApiAsync("buxgalter", "5555-5555", "kassa-pc");
@@ -75,6 +77,49 @@ public sealed class V2AuditTests : IAsyncLifetime
         await page.LoadAsync();
         page.Error.Should().BeNull();
         return page;
+    }
+
+    /// <summary>0.3.5: telefonni uzish Audit'da — «Telefon uzildi», kim va qaysi kompyuterdan, uzilgan telefon nomi; takror uzish — bitta yozuv.</summary>
+    [AvaloniaFact]
+    public async Task Phone_deactivation_is_shown_once_in_audit()
+    {
+        var (_, deviceId) = await _server.PairAsync(_desktop, _installation, "Sinov telefon");
+        (await _admin.DeactivateDeviceAsync(deviceId)).IsActive.Should().BeFalse();
+        (await _admin.DeactivateDeviceAsync(deviceId)).IsActive.Should().BeFalse("takror bosish — o'sha javob");
+
+        var page = await PageAsync();
+        var row = page.Items.Should().ContainSingle(r => r.Dto.Action == "Device.Deactivated").Subject;
+        (row.What, row.Who, row.Where, row.Change).Should().Be(("Telefon uzildi", "admin", "Korxona", "— → Sinov telefon"));
+    }
+
+    /// <summary>
+    /// 0.3.5: telefon va kompyuter kaliti voqealari 3 tilda bitta tushunarli ibora — xom «Device · Deactivated» yoki kalit uchun noto'g'ri
+    /// «Seans yopildi» emas.
+    /// </summary>
+    [Theory]
+    [InlineData("uz-Latn", "Telefon uzildi", "Telefon qayta bog'landi (eskisi uzildi)")]
+    [InlineData("uz-Cyrl", "Telefon uzildi", "Telefon qayta bog'landi (eskisi uzildi)")] // kirill — lotindan o'giriladi
+    [InlineData("ru", "Телефон отвязан", "Телефон привязан заново (старый отвязан)")]
+    public void Phone_and_computer_key_events_have_readable_labels(string lang, string deactivated, string replaced)
+    {
+        Strings.SetLanguage(UiLanguages.Parse(lang));
+        try
+        {
+            if (lang == "uz-Cyrl")
+                (deactivated, replaced) = (UzCyrillic.FromLatin(deactivated), UzCyrillic.FromLatin(replaced));
+            var labels = new[] { "Device.Deactivated", "Device.Replaced", "ApiKey.Revoked", "ApiKey.Replaced" }.Select(Strings.AuditActionV2).ToList();
+            labels.Take(2).Should().Equal(deactivated, replaced);
+            labels.Should().OnlyHaveUniqueItems()
+                .And.NotContain(l => l.Contains("Device") || l.Contains("ApiKey") || l.Contains("Deactivated") || l.Contains("Replaced") || l.Contains("Revoked"),
+                    "xom nom chiqmaydi");
+            labels[2].Should().NotContain(Strings.AuditField("Revoked"), "kalit bekor qilish — seans emas");
+            if (lang != "uz-Latn")
+                labels.Should().OnlyContain(l => !l.Any(c => char.IsAsciiLetter(c)), $"{lang}: tarjima qilingan");
+        }
+        finally
+        {
+            Strings.SetLanguage(UiLanguage.UzLatn);
+        }
     }
 
     [AvaloniaFact]

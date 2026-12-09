@@ -418,20 +418,27 @@ public static class Endpoints
     /// <summary>0.3.5: terminal qatorini telefon kabi uzib bo'lmaydi — u agentdan boshqariladi (uzish voqealarni to'xtatmas edi ham).</summary>
     public const string TerminalNotDeactivatable = "Terminal qurilmasini bu yerda uzib bo'lmaydi — u agent sozlamalarida (Terminallar) boshqariladi.";
 
-    private static async Task<IResult> DeactivateDevice(Guid id, HttpContext http, ServerDb db, SyncNotifier sync)
+    /// <summary>
+    /// Telefonni uzish (token yaroqsiz). 0.3.5: haqiqatda faoldan uzilganda audit «Device · Deactivated» (kim, kompyuter, IP — sessiyadan).
+    /// Shart bilan UPDATE: takror yoki parallel bosish ikkinchi yozuv bermaydi. Terminal qatori — 409 (audit yo'q).
+    /// </summary>
+    private static async Task<IResult> DeactivateDevice(Guid id, HttpContext http, ServerDb db, SyncNotifier sync, TimeProvider clock)
     {
         var caller = Caller.Get(http);
-        var device = await db.Devices.FirstOrDefaultAsync(d => d.Id == id && d.InstallationId == caller.InstallationId);
+        var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id && d.InstallationId == caller.InstallationId);
         if (device is null)
             return Problem(StatusCodes.Status404NotFound, "Qurilma topilmadi.");
         if (TerminalDevices.IsTerminal(device))
             return Problem(StatusCodes.Status409Conflict, TerminalNotDeactivatable);
-        if (device.IsActive)
+        if (device.IsActive
+            && await db.Devices.Where(d => d.Id == id && d.InstallationId == caller.InstallationId && d.IsActive)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.IsActive, false)) > 0)
         {
-            device.IsActive = false;
+            V2.V2Audit.Add(db, V2.V2Caller.Get(http), clock.GetUtcNow(), "Device", device.Id, "Deactivated", null, device.Name);
             await db.SaveChangesAsync();
             sync.Nudge(caller.InstallationId, SyncTopic.Devices);
         }
+        device.IsActive = false;
         return Results.Ok(ToDto(device));
     }
 

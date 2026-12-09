@@ -145,9 +145,47 @@ public sealed class DeviceReplaceTests : IDisposable
         }
         devices = (await DevicesAsync(desktop, installation)).ToDictionary(d => d.Id);
         (devices[migrated].IsActive, devices[retired].IsActive).Should().Be((true, false), "terminal qatorlari o'zgarmaydi");
+        (await DbAsync(db => db.AuditLog.AsNoTracking().CountAsync(a => a.InstallationId == installation && a.Entity == "Device")))
+            .Should().Be(0, "rad etilgan uzish audit yozmaydi");
 
         var dto = (await (await admin.PostAsync(Api.Routes.DeactivateDevice(phoneId), null)).Content.ReadFromJsonAsync<DeviceDto>(Api.Json))!;
         (dto.IsActive, dto.IsTerminal).Should().Be((false, false), "telefon — avvalgidek uziladi");
         (await StatusAsync(phone)).Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>
+    /// 0.3.5: telefonni uzish auditga yoziladi — «Device · Deactivated», kim (login), qaysi kompyuterdan; faqat haqiqatda faoldan
+    /// uzilganda (takror bosish ikkinchi yozuv bermaydi). Boshqa o'rnatmaning telefoni — 404, audit yo'q.
+    /// </summary>
+    [Fact]
+    public async Task Deactivating_a_phone_is_audited_once_with_the_user()
+    {
+        var (desktop, installation) = await _server.RegisterAsync();
+        var (phone, phoneId) = await PairAsync(desktop, installation, "Qorovul-1 (eski)", PhoneA);
+        var (_, otherId) = await PairAsync(desktop, installation, "Qorovul-2", PhoneB);
+        var admin = await _server.AdminAsync(desktop, installation);
+        _server.Clock.Advance(TimeSpan.FromMinutes(5));
+        var at = _server.Clock.GetUtcNow();
+
+        var first = await admin.PostAsync(Api.Routes.DeactivateDevice(phoneId), null);
+        first.StatusCode.Should().Be(HttpStatusCode.OK, await first.Content.ReadAsStringAsync());
+        (await first.Content.ReadFromJsonAsync<DeviceDto>(Api.Json))!.IsActive.Should().BeFalse();
+        (await StatusAsync(phone)).Should().Be(HttpStatusCode.Unauthorized);
+
+        _server.Clock.Advance(TimeSpan.FromMinutes(1));
+        var again = await admin.PostAsync(Api.Routes.DeactivateDevice(phoneId), null);
+        again.StatusCode.Should().Be(HttpStatusCode.OK, "takror bosish — xato emas");
+        (await again.Content.ReadFromJsonAsync<DeviceDto>(Api.Json))!.IsActive.Should().BeFalse();
+
+        var (otherDesktop, otherInstallation) = await _server.RegisterAsync("Boshqa korxona");
+        (await (await _server.AdminAsync(otherDesktop, otherInstallation)).PostAsync(Api.Routes.DeactivateDevice(otherId), null))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound, "boshqa o'rnatmaning telefoni");
+
+        var audit = await DbAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Entity == "Device").ToListAsync());
+        var record = audit.Should().ContainSingle("takror bosish va boshqa o'rnatma yozuv bermaydi").Subject;
+        record.Should().Match<AuditRecord>(a => a.InstallationId == installation && a.EntityId == phoneId && a.Field == "Deactivated"
+            && a.OldValue == null && a.NewValue == "Qorovul-1 (eski)" && a.UserLogin == "admin" && a.UserId != null
+            && a.Machine != null && a.Machine.Length > 0 && a.At == at);
+        (await DevicesAsync(desktop, installation)).Single(d => d.Id == otherId).IsActive.Should().BeTrue();
     }
 }
