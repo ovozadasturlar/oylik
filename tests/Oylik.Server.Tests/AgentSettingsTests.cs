@@ -616,6 +616,108 @@ public sealed class AgentSettingsTests : IAsyncLifetime
 
     /// <summary>So'rovlarni sanaydi va qaysi hostga ketganini eslab qoladi — manzil almashuvi tekshiruvi uchun.</summary>
     /// <summary>
+    /// 0.3.5 F6 qabul testi — mijozda toza o'rnatma, manba terminal: bo'sh o'rnatma (0 xodim) + yangi agent (terminalsiz) → JOIN tekshiruvsiz →
+    /// terminal (12 foydalanuvchi yuzi bilan, 1 tasi ismsiz; eski va yangi tanishlar) qo'shiladi → «Davom et»gacha terminalga hech narsa
+    /// yozilmaydi/o'chirilmaydi → «Davom et» → serverda 11 xodim (tabel = EmployeeNo, ism — terminaldagi), yuzlari serverga ko'chadi,
+    /// terminalda 12 yuz JOYIDA (UploadFace/yuz o'chirish/foydalanuvchi o'chirish yo'q, ismlar qayta yozilmaydi), faqat N kunlik tanishlar
+    /// yetadi; keyingi tick'larda ham tegilmaydi; desktopda 1, 2, 7 nofaol qilinsa — faqat o'sha uchtasi terminaldan o'chadi.
+    /// </summary>
+    [Fact]
+    public async Task Clean_install_takes_people_and_faces_from_the_terminal_without_touching_it()
+    {
+        var (main, installationId) = await _server.RegisterAsync(); // 0 xodim
+        var url = _http.BaseAddress!.ToString();
+        var mainKey = main.DefaultRequestHeaders.GetValues(Api.ApiKeyHeader).First();
+        var desktop = new ServerClient(url, mainKey, await _server.AdminHttpAsync(mainKey));
+        var now = _server.Clock.GetUtcNow();
+        for (var i = 1; i <= 12; i++)
+        {
+            var no = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _terminal.Users[no] = (i == 12 ? "" : $"Sinov Xodim {i}", true);
+            _terminal.Faces.Add(no);
+        }
+        _terminal.FilterByTime = true;
+        _terminal.Events.Add((1, "1", now.AddDays(-10)));
+        _terminal.Events.Add((2, "2", now.AddDays(-5)));
+        _terminal.Events.Add((3, "1", now.AddDays(-2)));
+        _terminal.Events.Add((4, "2", now.AddDays(-1)));
+        _terminal.Events.Add((5, "3", now.AddHours(-2)));
+        var users = _terminal.Users.ToDictionary(u => u.Key, u => u.Value);
+
+        var model = Model();
+        await model.LoadAsync();
+        var join = await model.JoinAsync(null, url, installationId.ToString(), await JoinCodeAsync(main, installationId));
+        join.Outcome.Should().Be(AgentJoinOutcome.Joined, join.Error);
+        join.Check.Should().BeNull("bo'sh agent — moslik tekshiruvi (G3) yo'q");
+        (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false, initialLookBackDays: 3)).Ok.Should().BeTrue();
+
+        using var bridge = Bridge();
+        for (var i = 0; i < 3; i++)
+        {
+            await bridge.TickAsync();
+            _server.Clock.Advance(TimeSpan.FromSeconds(10));
+        }
+        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeTrue("o'rnatmada xodim yo'q — «Davom et» kutiladi");
+        AssertTerminalUntouched("«Davom et»dan oldin");
+        (await main.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!.Should().BeEmpty();
+
+        await model.ConfirmImportAsync();
+        for (var i = 0; i < 4; i++)
+        {
+            (await bridge.TickAsync()).ServerError.Should().BeNull();
+            _server.Clock.Advance(Api.TerminalStatusInterval);
+        }
+        var employees = (await main.GetFromJsonAsync<List<EmployeeDto>>(Api.Routes.Employees, Api.Json))!;
+        employees.Should().HaveCount(11, "ismsiz foydalanuvchi import qilinmaydi");
+        employees.Select(e => (e.TabelNo, e.FullName)).Should().BeEquivalentTo(users.Where(u => u.Value.Name.Length > 0).Select(u => ((string?)u.Key, u.Value.Name)));
+        foreach (var e in employees)
+            (await desktop.GetFaceAsync(e.Id))!.JpegBase64.Should().Be(Convert.ToBase64String(FakeHikTerminal.JpegOf(e.TabelNo!)), "yuz terminaldan serverga ko'chdi");
+        var events = (await main.GetFromJsonAsync<EventsPageResponse>($"{Api.Routes.Events}?sinceSeq=0&limit=100", Api.Json))!.Events;
+        events.Should().HaveCount(3, "faqat 3 kunlik tanishlar");
+        events.Should().OnlyContain(e => e.OccurredAt >= now.AddDays(-3));
+        AssertTerminalUntouched("importdan keyin");
+
+        for (var i = 0; i < 3; i++)
+        {
+            _server.Clock.Advance(TimeSpan.FromMinutes(6)); // xodimlar xavfsizlik ritmi — qayta pull
+            await bridge.TickAsync();
+        }
+        AssertTerminalUntouched("keyingi tick'larda");
+
+        var off = employees.Where(e => e.TabelNo is "1" or "2" or "7").Select(e => e with { IsActive = false }).ToArray();
+        await TestServer.PutEmployeesAsync(main, off);
+        _server.Clock.Advance(TimeSpan.FromMinutes(6));
+        await bridge.TickAsync();
+        _terminal.UserDeletes.Should().BeEquivalentTo(["1", "2", "7"], "faqat nofaol qilinganlar");
+        _terminal.Users.Keys.Should().BeEquivalentTo(users.Keys.Except(["1", "2", "7"]), "ismsiz 12 ham joyida");
+        _terminal.Faces.Should().HaveCount(9);
+        _terminal.FaceUploads.Should().Be(0);
+        _terminal.FaceDeletes.Should().Be(0);
+        _terminal.UserWrites.Where(no => !_terminal.Users.GetValueOrDefault(no).Equals(users[no])).Should().BeEmpty("qolganlarning ismi o'sha");
+
+        // G6-lite (c): import qilingan (belgida terminal ismi) xodim desktopda qayta nomlansa — terminalda yangi ism, yuz joyida.
+        var third = employees.Single(e => e.TabelNo == "3");
+        await TestServer.PutEmployeesAsync(main, third with { FullName = "Sinov Xodim Uchinchi" });
+        _server.Clock.Advance(TimeSpan.FromMinutes(6));
+        await bridge.TickAsync();
+        _terminal.Users["3"].Should().Be(("Sinov Xodim Uchinchi", true));
+        _terminal.Faces.Should().Contain("3");
+        _terminal.FaceUploads.Should().Be(0);
+        _terminal.FaceDeletes.Should().Be(0);
+        _terminal.UserDeletes.Should().BeEquivalentTo(["1", "2", "7"]);
+
+        void AssertTerminalUntouched(string when)
+        {
+            _terminal.UserDeletes.Should().BeEmpty(when);
+            _terminal.FaceUploads.Should().Be(0, when);
+            _terminal.FaceDeletes.Should().Be(0, when);
+            _terminal.UserWrites.Where(no => !_terminal.Users.GetValueOrDefault(no).Equals(users[no])).Should().BeEmpty($"{when}: ism qayta yozilmaydi (yozilsa — aynan o'sha)");
+            _terminal.Users.Should().BeEquivalentTo(users, when);
+            _terminal.Faces.Should().HaveCount(12, when);
+        }
+    }
+
+    /// <summary>
     /// 0.3.4 A4 + E2 (haqiqiy server): shu kompyuter (bir xil identifikator) shu o'rnatmaga agent sifatida yangi kod bilan qayta ulanadi —
     /// server eski agent kalitini bekor qiladi. Ulanish shu agentning tick'i davomida bo'ladi: tick'ning so'rovlari eski kalit bilan ketib
     /// 401 oladi — bu eskirgan xato ko'rsatilmaydi, keyingi tick yangi kalit bilan xatosiz. Eski kalit nusxasi bilan qolgan boshqa agent

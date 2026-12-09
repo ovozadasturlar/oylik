@@ -283,9 +283,11 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _terminal.Users.Should().ContainKey("1");
         _terminal.Faces["1"].Should().Equal(jpeg);
 
-        // Belgilar tozalansa (yangi qurilma): birinchi yozuvda serverdagi yangi yuz versiyasi ketadi.
+        // Belgilar tozalansa (yangi qurilma — yuzsiz): birinchi yozuvda serverdagi yangi yuz versiyasi ketadi.
+        // (Terminalda yuz bor bo'lsa — 0.3.5 F6: ustiga yozilmaydi, First_write_keeps_a_face_already_on_the_terminal.)
         var newer = new byte[] { 0xFF, 0xD8, 7 };
         _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String(newer), _clock.Now.AddMinutes(1));
+        _terminal.Faces.Clear();
         await _store.ResetTerminalMarksAsync(FakeTerminal.Serial);
         _clock.Now += TimeSpan.FromSeconds(10);
         (await bridge.TickAsync()).EmployeesWritten.Should().Be(1);
@@ -458,6 +460,218 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _clock.Now += TimeSpan.FromSeconds(10);
         await bridge.TickAsync();
         _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsLookBack);
+    }
+
+    // ---------- 0.3.5 F6: birinchi yozuvda terminaldagi yuz saqlanadi ----------
+
+    /// <summary>
+    /// F6: shu terminalga birinchi yozuv (belgi yo'q), lekin dastlabki import EMAS (kursor bor — masalan boshqa o'rnatmaga qayta ulangach):
+    /// terminalda yuz bo'lsa — ustiga yozilmaydi (UploadFace avval o'chiradi; rad etilsa odam yuzsiz qolardi), faqat serverdagi versiya bilan
+    /// belgilanadi; yuz yo'q bo'lsa — yuklanadi. Agent bu yuz versiyasini boshqa terminalga yozgan bo'lsa ham (kesh biladi) — o'sha qoida.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task First_write_keeps_a_face_already_on_the_terminal(bool terminalHasFace, bool agentKnowsTheFace)
+    {
+        var serverJpeg = new byte[] { 0xFF, 0xD8, 9, 9 };
+        var terminalJpeg = new byte[] { 0xFF, 0xD8, 1, 1 };
+        var version = _clock.Now.AddDays(-1);
+        _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String(serverJpeg), version);
+        _terminal.Users["1"] = ("Олим ака", true);
+        if (terminalHasFace)
+            _terminal.Faces["1"] = terminalJpeg;
+        await _store.SetCursorAsync(TerminalConfig.KeyOf("", TerminalUrl), 5); // tarix allaqachon o'qilgan — dastlabki import emas
+        if (agentKnowsTheFace)
+        {
+            await _store.UpsertEmployeesAsync(_server.Employees);
+            await _store.MarkFaceWrittenAsync(Olim, version); // boshqa terminalga yozilgan
+        }
+
+        using var bridge = Bridge();
+        var tick = await bridge.TickAsync();
+        tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
+        (await Cursor()).Should().Be(5);
+        _terminal.Users["1"].Name.Should().Be("Олим ака");
+        if (terminalHasFace)
+        {
+            _terminal.FaceUploads.Should().Be(0, "terminaldagi yuz ustiga yozilmaydi");
+            _terminal.Faces["1"].Should().Equal(terminalJpeg);
+        }
+        else
+        {
+            _terminal.FaceUploads.Should().Be(1);
+            _terminal.Faces["1"].Should().Equal(serverJpeg);
+        }
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[Olim].FaceWrittenAt.Should().Be(version, "belgilandi — keyingi tick qayta urinmaydi");
+
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await bridge.TickAsync();
+        _terminal.FaceUploads.Should().Be(terminalHasFace ? 0 : 1);
+    }
+
+    // ---------- 0.3.5 G6-lite: terminaldagi mavjud foydalanuvchini jim buzmaslik ----------
+
+    private const string ForeignName = "Boshqa Odam";
+
+    /// <summary>
+    /// G6-lite (b): terminalda shu tabelda BOSHQA odam (ismi serverdagiga mos emas, yozuv bizniki emas — belgi yo'q) va yuzi bor —
+    /// yozilmaydi, yuzi ham; terminal holatida (LastError) va logda ismsiz ochiq yozuv. Holat oralig'igacha ro'yxat qayta so'ralmaydi.
+    /// </summary>
+    [Fact]
+    public async Task Another_person_with_a_face_on_the_terminal_is_not_overwritten()
+    {
+        _server.Faces[Olim] = new EmployeeFaceDto(Olim, Convert.ToBase64String([0xFF, 0xD8, 5, 5]), _clock.Now.AddDays(-1));
+        _terminal.Users["1"] = (ForeignName, true);
+        _terminal.FacedUsers.Add("1");
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        var tick = await bridge.TickAsync();
+        tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
+        tick.EmployeesWritten.Should().Be(0);
+        _terminal.Users["1"].Name.Should().Be(ForeignName, "jim buzilmadi");
+        _terminal.FaceUploads.Should().Be(0);
+        var notice = "tabel 1: terminaldagi ism boshqa — tegilmadi";
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().Be(notice);
+        log.Should().ContainSingle(l => l.Contains(notice)).Which.Should().NotContain(ForeignName).And.NotContain("Олим");
+
+        var lists = _terminal.UserLists;
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await bridge.TickAsync();
+        _terminal.UserLists.Should().Be(lists, "ma'lum to'qnashuv — har 10 s ro'yxat so'ralmaydi");
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().Be(notice, "hal qilinmaguncha ko'rinadi");
+        log.Should().ContainSingle(l => l.Contains(notice), "takror log yo'q");
+
+        // PushAll — admin ongli buyrug'i (tasdiq): yoziladi, belgi yangilanadi, yozuv yo'qoladi.
+        _server.Pending.Add(Cmd(TerminalCommandType.PushAll, null));
+        _clock.Now += TimeSpan.FromSeconds(10);
+        (await bridge.TickAsync()).CommandsRun.Should().Be(1);
+        _terminal.Users["1"].Name.Should().Be("Олим ака");
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[Olim].TerminalName.Should().Be("Олим ака");
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await bridge.TickAsync();
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
+    }
+
+    /// <summary>
+    /// G6-lite: to'qnashuv EMAS — (1) terminaldagi ism serverdagi bilan bir odam (kirill/lotin — NameMatch): yoziladi, yuzi joyida;
+    /// (2) terminal foydalanuvchisi yuzsiz: hozirgidek qayta yoziladi.
+    /// </summary>
+    [Theory]
+    [InlineData("Olim aka", true)]
+    [InlineData(ForeignName, false)]
+    public async Task Same_person_or_a_faceless_user_on_the_terminal_is_written(string terminalName, bool hasFace)
+    {
+        _terminal.Users["1"] = (terminalName, true);
+        if (hasFace)
+            _terminal.FacedUsers.Add("1");
+        using var bridge = Bridge();
+        var tick = await bridge.TickAsync();
+        tick.EmployeesWritten.Should().Be(1);
+        _terminal.Users["1"].Name.Should().Be("Олим ака");
+        _terminal.FaceUploads.Should().Be(0);
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[Olim].TerminalName.Should().Be("Олим ака", "terminal qaytargan ism belgida");
+    }
+
+    /// <summary>
+    /// G6-lite (a, c): desktopda qayta nomlash terminalga yetadi, yuz joyida (yuklash/o'chirish yo'q) — terminal ismni o'zgartirib saqlasa
+    /// ham (ʻ → ?): belgida terminal QAYTARGAN ism, keyingi tekshiruvda u bilan solishtiriladi — soxta «boshqa ism» yo'q.
+    /// </summary>
+    [Fact]
+    public async Task Rename_reaches_the_terminal_even_when_it_stores_the_name_differently()
+    {
+        _server.Employees[0] = _server.Employees[0] with { FullName = "Gʻulom Karimov" };
+        _terminal.NameTransform = n => n.Replace('ʻ', '?');
+        using var bridge = Bridge();
+        await bridge.TickAsync();
+        _terminal.Users["1"].Name.Should().Be("G?ulom Karimov");
+        _terminal.FacedUsers.Add("1"); // yuz terminalda qo'lda olindi
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[Olim].TerminalName.Should().Be("G?ulom Karimov");
+
+        _server.Employees[0] = _server.Employees[0] with { FullName = "Gʻulom Karimov Aka", UpdatedAt = _clock.Now };
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        var tick = await bridge.TickAsync();
+        tick.EmployeesWritten.Should().Be(1, "o'zimiz yozgan yozuv — qayta nomlash erkin");
+        _terminal.Users["1"].Name.Should().Be("G?ulom Karimov Aka");
+        _terminal.FacedUsers.Should().Contain("1", "yuz joyida");
+        _terminal.FaceUploads.Should().Be(0);
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
+    }
+
+    /// <summary>
+    /// G6-lite: biz yozgan xodim nofaol qilindi, lekin terminalda shu tabelga endi BOSHQA odam yuzi bilan yozilgan — o'chirilmaydi
+    /// (server ismi — agent keshidagi oxirgi ism). O'zimiz yozgan (ism o'sha) — o'chadi.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Deactivated_employee_is_deleted_only_if_the_terminal_still_has_our_person(bool replacedOnTerminal)
+    {
+        using var bridge = Bridge();
+        await bridge.TickAsync();
+        _terminal.Users["1"].Name.Should().Be("Олим ака");
+        if (replacedOnTerminal)
+            _terminal.Users["1"] = (ForeignName, true);
+        _terminal.FacedUsers.Add("1");
+
+        _server.Employees[0] = _server.Employees[0] with { IsActive = false, UpdatedAt = _clock.Now };
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        await bridge.TickAsync();
+        if (replacedOnTerminal)
+        {
+            _terminal.Users["1"].Name.Should().Be(ForeignName, "boshqa odam o'chirilmadi");
+            _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().Be("tabel 1: terminaldagi ism boshqa — tegilmadi");
+        }
+        else
+        {
+            _terminal.Users.Should().NotContainKey("1", "o'zimizniki — o'chdi");
+            _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
+        }
+    }
+
+    /// <summary>
+    /// G6-lite: biz yozgan tabelga terminalda keyin BOSHQA odam yuzi bilan yozildi, serverda xodimimiz yuzi yo'q — yuz importi (3d) uning
+    /// yuzini xodimimizga KO'CHIRMAYDI (aks holda boshqa odam yuzi serverga, u yerdan boshqa terminallarga ketadi), ochiq ogohlantirish.
+    /// </summary>
+    [Fact]
+    public async Task Another_persons_face_is_not_copied_to_our_employee()
+    {
+        using var bridge = Bridge();
+        await bridge.TickAsync();
+        _terminal.Users["1"] = (ForeignName, true);
+        _terminal.Faces["1"] = [0xFF, 0xD8, 0xFF, 9];
+
+        _clock.Now += bridge.Options.StatusInterval;
+        await bridge.TickAsync();
+        _server.Faces.Should().NotContainKey(Olim, "boshqa odam yuzi xodimimizga ko'chmadi");
+        (await _store.GetTerminalMarksAsync(FakeTerminal.Serial))[Olim].FaceWrittenAt.Should().BeNull("«terminalda bor» deb belgilanmadi");
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().Be("tabel 1: terminaldagi ism boshqa — tegilmadi");
+        _terminal.Users["1"].Name.Should().Be(ForeignName);
+
+        _clock.Now += TimeSpan.FromSeconds(10); // 3d oralig'i ichida ham ogohlantirish turadi
+        await bridge.TickAsync();
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().Be("tabel 1: terminaldagi ism boshqa — tegilmadi");
+    }
+
+    /// <summary>G6-lite: 0.3.4 belgisi (terminal ismi yo'q) — imzodagi biz yozgan ism (yoki uning kesilgan boshi) bizniki: qayta nomlash o'tadi.</summary>
+    [Fact]
+    public async Task Rename_after_upgrade_uses_the_name_in_the_old_mark()
+    {
+        _terminal.NameTransform = n => n.Length > 6 ? n[..6] : n; // terminal kesadi
+        using var bridge = Bridge();
+        await bridge.TickAsync();
+        _terminal.Users["1"].Name.Should().Be("Олим а");
+        await _store.MarkTerminalNameAsync(FakeTerminal.Serial, Olim, null); // 0.3.4 bazasi: faqat imzo
+        _terminal.FacedUsers.Add("1");
+
+        _server.Employees[0] = _server.Employees[0] with { FullName = "Олимжон", UpdatedAt = _clock.Now };
+        _clock.Now += bridge.Options.EmployeesSafetyInterval;
+        (await bridge.TickAsync()).EmployeesWritten.Should().Be(1);
+        _terminal.Users["1"].Name.Should().Be("Олимжо");
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
     }
 
     // ---------- 0.3.5 W: uzoq to'xtash — oradagi tanishlar jim yo'qolmaydi ----------
@@ -1567,6 +1781,11 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         public bool FilterByTime { get; set; }
         public string? AttendanceMode { get; private set; }
         public byte[] CaptureJpeg { get; set; } = [0xFF, 0xD8];
+        /// <summary>F6: FaceDataRecord (yuz yuklash) chaqiriqlari soni.</summary>
+        public int FaceUploads { get; private set; }
+        /// <summary>G6-lite: to'liq foydalanuvchilar ro'yxati so'rovlari; terminal ismni saqlashda o'zgartirishi (kesish, belgilar).</summary>
+        public int UserLists { get; private set; }
+        public Func<string, string>? NameTransform { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -1615,6 +1834,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
                     var no = byNo[0].GetProperty("employeeNo").GetString()!;
                     return Text(JsonSerializer.Serialize(new { UserInfoSearch = new { numOfMatches = Users.ContainsKey(no) ? 1 : 0 } }), "application/json");
                 }
+                UserLists++;
                 var all = Users.Select(u => new { employeeNo = u.Key, name = u.Value.Name, Valid = new { enable = u.Value.Enabled }, numOfFace = Faces.ContainsKey(u.Key) || FacedUsers.Contains(u.Key) ? 1 : 0 }).ToList();
                 return Text(JsonSerializer.Serialize(new { UserInfoSearch = new { numOfMatches = all.Count, responseStatusStrg = "OK", UserInfo = all } }), "application/json");
             }
@@ -1622,7 +1842,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
             {
                 using var q = JsonDocument.Parse(body);
                 var u = q.RootElement.GetProperty("UserInfo");
-                Users[u.GetProperty("employeeNo").GetString()!] = (u.GetProperty("name").GetString()!, u.GetProperty("Valid").GetProperty("enable").GetBoolean());
+                var name = u.GetProperty("name").GetString()!;
+                Users[u.GetProperty("employeeNo").GetString()!] = (NameTransform?.Invoke(name) ?? name, u.GetProperty("Valid").GetProperty("enable").GetBoolean());
                 return Text("{}", "application/json");
             }
             if (path.EndsWith("/ISAPI/AccessControl/UserInfo/Delete", StringComparison.Ordinal))
@@ -1667,6 +1888,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
                 var json = parts.Single(p => p.Headers.Contains("application/json"));
                 var fpid = JsonDocument.Parse(json.Body).RootElement.GetProperty("FPID").GetString()!;
                 Faces[fpid] = parts.Single(p => p.Headers.Contains("image/jpeg")).Body;
+                FaceUploads++;
                 return Text("{\"statusCode\":1,\"statusString\":\"ok\"}", "application/json");
             }
             if (path.EndsWith("/ISAPI/AccessControl/CaptureFaceData", StringComparison.Ordinal))

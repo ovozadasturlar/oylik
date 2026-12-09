@@ -20,7 +20,7 @@ public sealed class AgentState
     /// 5 — Bosqich 8 §2–3: xom tanishlar outbox'i (<see cref="AgentTap"/>, eski jo'natilmagan voqealar ko'chadi), har terminal uchun
     /// yozuv/yuz belgilari (<see cref="TerminalEmployee"/>), kursor Epoch, lokal buyruqda terminal kaliti.
     /// Hammasi ALTER TABLE/CREATE TABLE bilan — kesh va kursorlar tozalanmaydi.
-    /// 0.3.5 W: <see cref="TerminalCursor.PolledAt"/> — versiya OSHIRILMADI: nullable ustun, eski agent (0.3.4) uni e'tiborsiz qoldiradi;
+    /// 0.3.5 W: <see cref="TerminalCursor.PolledAt"/>, G6-lite: <see cref="TerminalEmployee.TerminalName"/> — versiya OSHIRILMADI: nullable ustun, eski agent (0.3.4) uni e'tiborsiz qoldiradi;
     /// versiya oshsa eski agentga qaytilganda baza «yangiroq» deb qayta yaratilib kursorlar yo'qolardi (30 kunlik qayta import).
     /// </summary>
     public const int CurrentSchemaVersion = 5;
@@ -103,6 +103,12 @@ public sealed class TerminalEmployee
     public Guid EmployeeId { get; set; }
     public string? WrittenSignature { get; set; }
     public DateTimeOffset? FaceWrittenAt { get; set; }
+    /// <summary>
+    /// 0.3.5 G6-lite: terminaldagi ism — biz yozgandan keyin terminal qaytargani (kesishi, kirill/apostrofni o'zgartirishi mumkin) yoki
+    /// importda terminalda bo'lgani. Terminaldagi joriy ism shunga teng bo'lsa — yozuv bizniki (qayta nomlash erkin). null — bilinmaydi
+    /// (0.3.4 belgisi: <see cref="WrittenSignature"/> dagi ism ishlatiladi).
+    /// </summary>
+    public string? TerminalName { get; set; }
 }
 
 /// <summary>Server javobi (PostTapsResponse) bo'yicha tanish natijasi.</summary>
@@ -816,6 +822,18 @@ public sealed class AgentStore : IDisposable
             await db.SaveChangesAsync(ct);
         }, ct);
 
+    /// <summary>G6-lite: terminaldagi ism (yozuvdan keyin o'qilgan / importdagi); null — foydalanuvchi terminaldan o'chirildi.</summary>
+    public Task MarkTerminalNameAsync(string terminalKey, Guid employeeId, string? name, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            var row = await db.TerminalEmployees.FindAsync([terminalKey, employeeId], ct);
+            if (row is null)
+                db.TerminalEmployees.Add(new TerminalEmployee { TerminalKey = terminalKey, EmployeeId = employeeId, TerminalName = name });
+            else
+                row.TerminalName = name;
+            await db.SaveChangesAsync(ct);
+        }, ct);
+
     /// <param name="version">null — yuz belgisi tozalanadi (terminaldan o'chirildi).</param>
     public Task MarkTerminalFaceAsync(string terminalKey, Guid employeeId, DateTimeOffset? version, CancellationToken ct = default) =>
         RunAsync(async db =>
@@ -847,7 +865,7 @@ public sealed class AgentStore : IDisposable
             var existing = await db.TerminalEmployees.Where(t => t.TerminalKey == newKey).Select(t => t.EmployeeId).ToListAsync(ct);
             db.TerminalEmployees.RemoveRange(rows);
             foreach (var r in rows.Where(r => !existing.Contains(r.EmployeeId)))
-                db.TerminalEmployees.Add(new TerminalEmployee { TerminalKey = newKey, EmployeeId = r.EmployeeId, WrittenSignature = r.WrittenSignature, FaceWrittenAt = r.FaceWrittenAt });
+                db.TerminalEmployees.Add(new TerminalEmployee { TerminalKey = newKey, EmployeeId = r.EmployeeId, WrittenSignature = r.WrittenSignature, FaceWrittenAt = r.FaceWrittenAt, TerminalName = r.TerminalName });
             await db.SaveChangesAsync(ct);
         }, ct);
 
@@ -1022,6 +1040,7 @@ public sealed class AgentStore : IDisposable
         ("Commands", "TerminalKey", "ALTER TABLE \"Commands\" ADD COLUMN \"TerminalKey\" TEXT NULL;"),
         ("TerminalCursors", "Epoch", "ALTER TABLE \"TerminalCursors\" ADD COLUMN \"Epoch\" INTEGER NOT NULL DEFAULT 0;"),
         ("TerminalCursors", "PolledAt", "ALTER TABLE \"TerminalCursors\" ADD COLUMN \"PolledAt\" INTEGER NULL;"),
+        ("TerminalEmployees", "TerminalName", "ALTER TABLE \"TerminalEmployees\" ADD COLUMN \"TerminalName\" TEXT NULL;"),
     ];
 
     /// <summary>Keyin qo'shilgan jadvallar — eski bazada CREATE TABLE IF NOT EXISTS (EF modeli bilan bir xil ustunlar).</summary>

@@ -158,6 +158,13 @@ public sealed class AgentBridge(
         /// <summary>W: «N kun uzilish — … o'qilmadi» (terminal holatida <see cref="GapNoticeUntil"/> gacha).</summary>
         public string? GapNotice;
         public DateTimeOffset GapNoticeUntil;
+        /// <summary>G6-lite: terminaldagi boshqa odam (xodim Id → o'zgarish kaliti) — tegilmadi; holat oralig'ida qayta tekshiriladi.</summary>
+        public readonly Dictionary<Guid, string> Conflicts = [];
+        public DateTimeOffset ConflictsCheckedAt = DateTimeOffset.MinValue;
+        /// <summary>G6-lite: «tabel 1, 12: terminaldagi ism boshqa — tegilmadi» (terminal holatida).</summary>
+        public string? ConflictNotice;
+        /// <summary>G6-lite: yuz importi (3d) boshqa odam deb o'tkazgan tabellar — keyingi 3d gacha ogohlantirishda.</summary>
+        public List<int> FaceImportConflicts = [];
         public int? ClockDriftSec;
         public bool DriftWarned;
         /// <summary>Avtomatik tuzatish qachon bo'ldi (kuniga bir marta).</summary>
@@ -681,7 +688,6 @@ public sealed class AgentBridge(
             var cursorRow = await store.GetCursorRowAsync(key, ct);
             var cursor = cursorRow?.LastSerialNo ?? 0;
             var initial = cursor == 0 && !rt.InitialImported;
-            var terminalFaced = initial ? FacedTabels(await client.ListUsersAsync(ct)).ToHashSet() : null;
             if (employees.Count == 0 || initial)
                 employees = await store.GetEmployeesAsync(ct);
 
@@ -700,15 +706,40 @@ public sealed class AgentBridge(
 
             // 3b. Xodimlar → terminal (har terminal o'z belgilari): yangi/o'zgargan — yoziladi, nofaol — o'chiriladi, yuz — serverdan.
             var marks = await store.GetTerminalMarksAsync(key, ct);
-            foreach (var e in employees.Where(e => e.TabelNo > 0))
+            var pending = employees.Where(e => e.TabelNo > 0).Select(e => (Employee: e, Mark: marks.GetValueOrDefault(e.Id)))
+                .Where(x => NeedsWrite(x.Employee, x.Mark) || NeedsFace(x.Employee, x.Mark)).ToList();
+            // Yozuv bor — terminal foydalanuvchilari shu tick'da bir marta o'qiladi (har xodimga alohida so'rov emas):
+            // F6 — birinchi yozuvda yuzi borlarning yuzi ustiga yozilmaydi; G6-lite — terminaldagi boshqa odamning (boshqa ism, yuzli)
+            // yozuvi jim buzilmaydi. Faqat ma'lum (o'zgarmagan) to'qnashuvlar qolgan bo'lsa — holat oralig'igacha qayta o'qilmaydi.
+            var recheck = now >= rt.ConflictsCheckedAt + _options.StatusInterval;
+            var listed = pending.Any(x => recheck || rt.Conflicts.GetValueOrDefault(x.Employee.Id) != ConflictKey(x.Employee))
+                ? await client.ListUsersAsync(ct)
+                : null;
+            var onTerminal = listed is null ? null : ByTabel(listed);
+            IReadOnlySet<int>? terminalFaced = listed is null ? null : FacedTabels(listed).ToHashSet();
+            if (onTerminal is not null)
             {
-                marks.TryGetValue(e.Id, out var mark);
-                if (!NeedsWrite(e, mark) && !NeedsFace(e, mark))
+                rt.Conflicts.Clear();
+                rt.ConflictsCheckedAt = now;
+            }
+            var foreign = new List<int>();
+            var renamed = new List<AgentEmployee>();
+            foreach (var (e, mark) in pending)
+            {
+                if (onTerminal is null ? rt.Conflicts.ContainsKey(e.Id) : IsForeign(e, mark, onTerminal.GetValueOrDefault(e.TabelNo)))
+                {
+                    rt.Conflicts[e.Id] = ConflictKey(e);
+                    foreign.Add(e.TabelNo); // yozilmaydi, o'chirilmaydi, yuzi ham — admin hal qiladi (yoki PushAll)
                     continue;
+                }
                 try
                 {
                     if (await WriteEmployeeAsync(client, server, key, e, mark, ct, terminalFaced))
+                    {
                         written++;
+                        if (e.IsActive)
+                            renamed.Add(e);
+                    }
                 }
                 catch (TerminalException ex)
                 {
@@ -721,6 +752,7 @@ public sealed class AgentBridge(
             }
             if (written > 0)
                 _log($"Terminalga yozildi ({terminal.Name}): {written} xodim");
+            await ReadBackNamesAsync(client, key, renamed, terminal.Name, ct);
 
             // 3d. Foydalanuvchilar ro'yxati (holat: yuz soni) + import + yuz importi — holat oralig'ida bir; voqealardan OLDIN.
             if (initial || now >= rt.NextStatusAt)
@@ -746,7 +778,9 @@ public sealed class AgentBridge(
                         import = await ImportAsync(server, key, users, employees, now, terminal.Name, ct);
                         if (import is { Added: > 0 })
                             employees = await store.GetEmployeesAsync(ct);
-                        facesImported = await ImportFacesAsync(server, client, key, users, employees, terminal.Name, ct);
+                        var faceForeign = new List<int>();
+                        facesImported = await ImportFacesAsync(server, client, key, users, employees, terminal.Name, faceForeign, ct);
+                        rt.FaceImportConflicts = faceForeign;
                     }
                     catch (Exception ex) when (IsNetworkError(ex) && !ct.IsCancellationRequested)
                     {
@@ -754,6 +788,13 @@ public sealed class AgentBridge(
                     }
                 }
             }
+
+            // G6-lite: ochiq ogohlantirish — yozuv (3b) va yuz importi (3d, oraliqda bir) to'qnashuvlari birga, ismsiz.
+            foreign.AddRange(rt.FaceImportConflicts);
+            var notice = foreign.Count == 0 ? null : ForeignNotice(foreign);
+            if (notice != rt.ConflictNotice && notice is not null)
+                _log($"Terminal ({terminal.Name}): {notice}");
+            rt.ConflictNotice = notice;
 
             // 3c. Voqealar → xom tanishlar (qaror serverda). Dastlabki import (kursor 0) — agent.json initialLookBackDays, faqat server bilan.
             if (awaitingConfirm)
@@ -850,11 +891,91 @@ public sealed class AgentBridge(
         return _options.EventsMaxLookBack;
     }
 
-    /// <summary>Terminal holati (server, LastError): ulanish xatosi va W uzilish yozuvi (muddati o'tmagan bo'lsa) — birga, qisqa.</summary>
+    /// <summary>Terminal holati (server, LastError): ulanish xatosi, G6-lite to'qnashuvi va W uzilish yozuvi (muddati o'tmagan) — birga, qisqa.</summary>
     private static string? LastErrorOf(TerminalRuntime rt, DateTimeOffset now)
     {
-        var gap = rt.GapNotice is not null && now < rt.GapNoticeUntil ? rt.GapNotice : null;
-        return rt.Error is null ? gap : gap is null ? rt.Error : $"{rt.Error}; {gap}";
+        var parts = new[] { rt.Error, rt.ConflictNotice, rt.GapNotice is not null && now < rt.GapNoticeUntil ? rt.GapNotice : null }.Where(p => p is not null).ToList();
+        return parts.Count == 0 ? null : string.Join("; ", parts);
+    }
+
+    // ---------- 0.3.5 G6-lite: terminaldagi mavjud foydalanuvchini jim buzmaslik ----------
+
+    /// <summary>Terminal foydalanuvchilari tabel bo'yicha (raqam bo'lmagani o'tkaziladi; takror — birinchisi).</summary>
+    private static Dictionary<int, TerminalUser> ByTabel(IReadOnlyList<TerminalUser> users)
+    {
+        var result = new Dictionary<int, TerminalUser>();
+        foreach (var u in users)
+            if (int.TryParse(u.EmployeeNo, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var t) && t > 0)
+                result.TryAdd(t, u);
+        return result;
+    }
+
+    /// <summary>To'qnashuv o'zgarmaganini bilish uchun: xodim ma'lumoti (imzo) va yuz versiyasi.</summary>
+    private static string ConflictKey(AgentEmployee e) => $"{e.Signature}|{e.FaceUpdatedAt?.UtcTicks}";
+
+    /// <summary>
+    /// G6-lite: terminaldagi shu tabelli foydalanuvchi BOSHQA odam — yozilmaydi/o'chirilmaydi: yuzi bor (yuzsizni qayta yozish zarar
+    /// qilmaydi), yozuv bizniki emas (terminaldagi ism biz oxirgi yozgan/importda ko'rgan ismga teng emas yoki belgi yo'q) va ism
+    /// serverdagisiga (nofaol/o'chirilgan xodimda — agent keshidagi oxirgi ism) <see cref="Oylik.Core.Domain.NameMatch"/> bo'yicha mos emas.
+    /// </summary>
+    private static bool IsForeign(AgentEmployee e, TerminalEmployee? mark, TerminalUser? onTerminal) =>
+        onTerminal is { HasFace: true } u && !IsOurs(u.Name, mark) && !Oylik.Core.Domain.NameMatch.Same(u.Name, e.FullName);
+
+    /// <summary>
+    /// Terminaldagi ism bizniki: yozuvdan keyin terminal qaytargan / importdagi ism (<see cref="TerminalEmployee.TerminalName"/>) bilan
+    /// aynan teng; u yo'q bo'lsa (0.3.4 belgisi) — imzodagi biz yozgan ism bilan mos yoki uning boshi (terminal uzun ismni kesadi).
+    /// </summary>
+    private static bool IsOurs(string terminalName, TerminalEmployee? mark)
+    {
+        if (mark?.TerminalName is { } ours)
+            return terminalName == ours;
+        if (WrittenName(mark?.WrittenSignature) is not { } written)
+            return false;
+        var name = terminalName.Trim();
+        return Oylik.Core.Domain.NameMatch.Same(name, written) || (name.Length > 0 && written.StartsWith(name, StringComparison.Ordinal));
+    }
+
+    /// <summary>Imzo «tabel|ism|faol» dan ism (<see cref="AgentEmployee.Signature"/>); yo'q/buzuq — null.</summary>
+    private static string? WrittenName(string? signature)
+    {
+        if (signature is null)
+            return null;
+        var first = signature.IndexOf('|');
+        var last = signature.LastIndexOf('|');
+        return first >= 0 && last > first ? signature[(first + 1)..last] : null;
+    }
+
+    /// <summary>«tabel 1, 12: terminaldagi ism boshqa — tegilmadi» (ismsiz; ko'p bo'lsa qisqartiriladi).</summary>
+    private static string ForeignNotice(List<int> tabels)
+    {
+        const int shown = 10;
+        var sorted = tabels.Distinct().Order().ToList();
+        var list = string.Join(", ", sorted.Take(shown)) + (sorted.Count > shown ? $" va yana {sorted.Count - shown}" : "");
+        return $"tabel {list}: terminaldagi ism boshqa — tegilmadi";
+    }
+
+    /// <summary>
+    /// G6-lite: yozilgan xodimlarning terminal saqlagan ismi (kesilgan/o'zgartirilgan bo'lishi mumkin) belgiga — keyingi qayta nomlashda
+    /// o'zimizniki deb taniladi. Bir marta ro'yxat; o'qib bo'lmasa — keyingi yozuvda (imzodagi ism zaxira).
+    /// </summary>
+    private async Task ReadBackNamesAsync(HikTerminalClient client, string key, List<AgentEmployee> written, string terminalName, CancellationToken ct)
+    {
+        if (written.Count == 0)
+            return;
+        IReadOnlyList<TerminalUser> users;
+        try
+        {
+            users = await client.ListUsersAsync(ct);
+        }
+        catch (TerminalException ex)
+        {
+            _log($"Terminaldagi ismlarni o'qib bo'lmadi ({terminalName}): {ex.Message}");
+            return;
+        }
+        var byTabel = ByTabel(users);
+        foreach (var e in written)
+            if (byTabel.TryGetValue(e.TabelNo, out var u))
+                await store.MarkTerminalNameAsync(key, e.Id, u.Name, ct);
     }
 
     private static bool NeedsWrite(AgentEmployee e, TerminalEmployee? mark) =>
@@ -1007,7 +1128,8 @@ public sealed class AgentBridge(
     /// Xodimni terminalga yozadi (kerak bo'lsa) va yuzini qaytaradi: birinchi yozuv (belgi yo'q) yoki yuz versiyasi eskirgan bo'lsa —
     /// serverdan yuz olinadi va yuklanadi (server bo'lmasa — faqat xodim). Nofaol xodim terminaldan o'chiriladi. true — xodim yozildi/o'chirildi.
     /// </summary>
-    /// <param name="terminalFaced">Tiklashda: terminalda yuzi bor tabellar — birinchi yozuvda ularning yuzi ustiga yozilmaydi (null — tekshirilmaydi).</param>
+    /// <param name="terminalFaced">Terminalda yuzi bor tabellar — shu terminalga birinchi yozuvda (belgi yo'q) ularning yuzi ustiga yozilmaydi,
+    /// faqat serverdagi versiya bilan belgilanadi (F6); null — tekshirilmaydi (PushAll — admin ongli ravishda hammasini qayta yozadi).</param>
     private async Task<bool> WriteEmployeeAsync(HikTerminalClient client, IAgentServer? server, string key, AgentEmployee e, TerminalEmployee? mark,
         CancellationToken ct, IReadOnlySet<int>? terminalFaced = null)
     {
@@ -1020,6 +1142,7 @@ public sealed class AgentBridge(
                 await client.DeleteUserAsync(e.EmployeeNo, ct); // nofaol — hamma terminaldan o'chadi (yuzi bilan)
                 await store.MarkTerminalWrittenAsync(key, e.Id, e.Signature, ct);
                 await store.MarkTerminalFaceAsync(key, e.Id, null, ct);
+                await store.MarkTerminalNameAsync(key, e.Id, null, ct);
                 wrote = true;
             }
             return wrote;
@@ -1035,8 +1158,9 @@ public sealed class AgentBridge(
             var face = await server.GetFaceAsync(e.Id, ct);
             if (face is not null && (mark?.FaceWrittenAt is null || mark.FaceWrittenAt < face.UpdatedAt))
             {
-                // Tiklash: terminalda yuz allaqachon bor (eski agent yozgan) — qayta yuklanmaydi, faqat belgilanadi.
-                var keepTerminalFace = firstWrite && !NeedsFace(e, mark) && terminalFaced?.Contains(e.TabelNo) == true;
+                // F6: birinchi yozuvda terminalda yuz allaqachon bor (eski agent / boshqa o'rnatma / qo'lda yozilgan) — qayta yuklanmaydi
+                // (UploadFace avval o'chiradi: terminal rasmni rad etsa odam yuzsiz qolardi), faqat belgilanadi; keyingi yuz versiyasi yoziladi.
+                var keepTerminalFace = firstWrite && terminalFaced?.Contains(e.TabelNo) == true;
                 if (!keepTerminalFace)
                     await client.UploadFaceAsync(e.EmployeeNo, Convert.FromBase64String(face.JpegBase64), ct);
                 await store.MarkTerminalFaceAsync(key, e.Id, face.UpdatedAt, ct);
@@ -1057,15 +1181,23 @@ public sealed class AgentBridge(
     /// Tiklash: terminalda yuzi bor, shu terminal uchun hali yuz belgisi yo'q xodim — serverda yuz yo'q bo'lsa terminaldan yuklab serverga
     /// qo'yiladi (birinchi topilgan terminaldan); bor bo'lsa faqat belgilanadi. Har xodim bir marta; terminal xatosi — keyingi oraliqda qayta.
     /// </summary>
+    /// <param name="foreign">G6-lite: terminalda shu tabelda BOSHQA odam (<see cref="IsForeign"/>) — uning yuzi xodimimizga
+    /// ko'chirilmaydi va «terminalda bor» deb belgilanmaydi (aks holda boshqa odam yuzi serverga, u yerdan boshqa terminallarga ketadi).</param>
     private async Task<int> ImportFacesAsync(IAgentServer server, HikTerminalClient client, string key, IReadOnlyList<TerminalUser> users,
-        List<AgentEmployee> employees, string terminalName, CancellationToken ct)
+        List<AgentEmployee> employees, string terminalName, List<int> foreign, CancellationToken ct)
     {
         var faced = FacedTabels(users).ToHashSet();
+        var onTerminal = ByTabel(users);
         var (byTabel, _) = AgentAttendance.IndexByTabel(employees);
         var marks = await store.GetTerminalMarksAsync(key, ct);
         var copied = 0;
         foreach (var e in byTabel.Values.Where(e => faced.Contains(e.TabelNo) && marks.GetValueOrDefault(e.Id)?.FaceWrittenAt is null))
         {
+            if (IsForeign(e, marks.GetValueOrDefault(e.Id), onTerminal.GetValueOrDefault(e.TabelNo)))
+            {
+                foreign.Add(e.TabelNo);
+                continue;
+            }
             var existing = await server.GetFaceAsync(e.Id, ct);
             if (existing is not null)
             {
@@ -1102,6 +1234,7 @@ public sealed class AgentBridge(
         var known = (await store.GetEmployeesAsync(ct)).Where(e => e.TabelNo > 0).Select(e => e.TabelNo).ToHashSet(); // parallel terminal qo'shgan bo'lishi mumkin
         var seen = new HashSet<int>();
         var toCreate = new List<EmployeeDto>();
+        var terminalNames = new Dictionary<string, string>(StringComparer.Ordinal);
         var existing = 0;
         var skipped = 0;
         foreach (var u in users)
@@ -1123,6 +1256,7 @@ public sealed class AgentBridge(
                 continue;
             }
             toCreate.Add(new EmployeeDto(Guid.NewGuid(), u.Name.Trim(), null, true, now, null, tabel.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            terminalNames[tabel.ToString(System.Globalization.CultureInfo.InvariantCulture)] = u.Name;
         }
         if (toCreate.Count > 0)
         {
@@ -1130,9 +1264,13 @@ public sealed class AgentBridge(
             if (put.Skipped > 0)
                 _log($"Server {put.Skipped} ta tabelni qabul qilmadi (band yoki mavjud) — keyingi pull'da aniqlanadi");
             await store.UpsertEmployeesAsync(toCreate, ct);
-            // Shu terminalda allaqachon bor — qayta yozilmaydi (boshqa terminallarga oddiy yo'l bilan yoziladi).
+            // Shu terminalda allaqachon bor — qayta yozilmaydi (boshqa terminallarga oddiy yo'l bilan yoziladi). G6-lite: terminaldagi ism
+            // belgiga — keyingi qayta nomlash (desktopda) o'zimizniki deb o'tadi.
             foreach (var d in toCreate)
+            {
                 await store.MarkTerminalWrittenAsync(key, d.Id, new AgentEmployee { TabelNo = ServerClient.ParseTabelNo(d.TabelNo) ?? 0, FullName = d.FullName, IsActive = true }.Signature, ct);
+                await store.MarkTerminalNameAsync(key, d.Id, terminalNames[d.TabelNo!], ct);
+            }
             _log($"Terminaldan xodim importi ({terminalName}): yangi {toCreate.Count}, bor {existing}, o'tkazildi {skipped}");
             _employeesDue = true; // server Id/UpdatedAt bilan qaytaradi
         }
@@ -1200,18 +1338,24 @@ public sealed class AgentBridge(
                 await client.DeleteUserAsync(e.EmployeeNo, ct);
                 await store.MarkTerminalWrittenAsync(key, e.Id, e.Signature, ct); // o'zgarmaguncha qayta yozilmaydi
                 await store.MarkTerminalFaceAsync(key, e.Id, null, ct);
+                await store.MarkTerminalNameAsync(key, e.Id, null, ct);
                 return null;
             }
             case TerminalCommandType.PushAll:
             {
+                // Admin ongli buyrug'i — G6-lite to'qnashuvi e'tiborsiz (bu tasdiq): hammasi yoziladi, belgilar (terminal ismi bilan) yangilanadi.
                 await store.ResetTerminalMarksAsync(key, ct);
                 var faces = 0;
-                foreach (var e in employees.Where(x => x.TabelNo > 0 && x.IsActive))
+                var active = employees.Where(x => x.TabelNo > 0 && x.IsActive).ToList();
+                foreach (var e in active)
                 {
                     await WriteEmployeeAsync(client, server, key, e, null, ct);
                     if ((await store.GetTerminalMarksAsync(key, ct)).GetValueOrDefault(e.Id)?.FaceWrittenAt is not null)
                         faces++;
                 }
+                await ReadBackNamesAsync(client, key, active, key, ct);
+                RuntimeOf(key).Conflicts.Clear();
+                RuntimeOf(key).FaceImportConflicts = [];
                 return $"{employees.Count(x => x.TabelNo > 0 && x.IsActive)}/{faces}";
             }
             case TerminalCommandType.SetMode:

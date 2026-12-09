@@ -24,6 +24,16 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
     public Dictionary<string, (string Name, bool Enabled)> Users { get; } = [];
     public HashSet<string> Faces { get; } = [];
     public List<(long Serial, string EmployeeNo, DateTimeOffset Time)> Events { get; } = [];
+    /// <summary>0.3.5: haqiqiy terminal kabi faqat so'ralgan oraliqdagi voqealar (standart — hammasi, eski testlar uchun).</summary>
+    public bool FilterByTime { get; set; }
+    /// <summary>0.3.5: terminalga yozuvlar — foydalanuvchi yozildi (Record/Modify), o'chirildi; yuz yuklandi / o'chirildi (FDSearch/Delete).</summary>
+    public List<string> UserWrites { get; } = [];
+    public List<string> UserDeletes { get; } = [];
+    public int FaceUploads { get; private set; }
+    public int FaceDeletes { get; private set; }
+
+    /// <summary>Yuzi bor foydalanuvchi rasmi (FDSearch → /LOCALS/pic) — har tabelga o'z JPEG baytlari.</summary>
+    public static byte[] JpegOf(string employeeNo) => [0xFF, 0xD8, 0xFF, .. Encoding.ASCII.GetBytes(employeeNo)];
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
@@ -50,7 +60,14 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
             return Text($"<DeviceInfo><model>DS-TEST</model><serialNumber>{SerialNo}</serialNumber><firmwareVersion>V1</firmwareVersion><deviceName>T</deviceName></DeviceInfo>", "application/xml");
         if (path.EndsWith("/ISAPI/AccessControl/AcsEvent", StringComparison.Ordinal))
         {
-            var list = Events.Select(e => new { serialNo = e.Serial, employeeNoString = e.EmployeeNo, name = "X", time = e.Time.ToString("yyyy-MM-ddTHH:mm:sszzz") }).ToList();
+            DateTimeOffset from, to;
+            using (var q = JsonDocument.Parse(body))
+            {
+                var cond = q.RootElement.GetProperty("AcsEventCond");
+                from = DateTimeOffset.Parse(cond.GetProperty("startTime").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+                to = DateTimeOffset.Parse(cond.GetProperty("endTime").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+            }
+            var list = Events.Where(e => !FilterByTime || (e.Time >= from && e.Time <= to)).Select(e => new { serialNo = e.Serial, employeeNoString = e.EmployeeNo, name = "X", time = e.Time.ToString("yyyy-MM-ddTHH:mm:sszzz") }).ToList();
             return Text(JsonSerializer.Serialize(new { AcsEvent = new { numOfMatches = list.Count, responseStatusStrg = "OK", InfoList = list } }), "application/json");
         }
         if (path.EndsWith("/ISAPI/AccessControl/UserInfo/Search", StringComparison.Ordinal))
@@ -69,6 +86,7 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
         {
             using var q = JsonDocument.Parse(body);
             var u = q.RootElement.GetProperty("UserInfo");
+            UserWrites.Add(u.GetProperty("employeeNo").GetString()!);
             Users[u.GetProperty("employeeNo").GetString()!] = (u.GetProperty("name").GetString()!, u.GetProperty("Valid").GetProperty("enable").GetBoolean());
             return Text("{}", "application/json");
         }
@@ -78,6 +96,7 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
             foreach (var e in q.RootElement.GetProperty("UserInfoDelCond").GetProperty("EmployeeNoList").EnumerateArray())
             {
                 var no = e.GetProperty("employeeNo").GetString()!;
+                UserDeletes.Add(no);
                 Users.Remove(no);
                 Faces.Remove(no);
             }
@@ -97,7 +116,19 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
             return Text("{}", "application/json");
         }
         if (path.EndsWith("/ISAPI/Intelligent/FDLib/FDSearch/Delete", StringComparison.Ordinal))
+        {
+            FaceDeletes++;
             return Text("{}", "application/json");
+        }
+        if (path.EndsWith("/ISAPI/Intelligent/FDLib/FDSearch", StringComparison.Ordinal))
+        {
+            var fpid = JsonDocument.Parse(body).RootElement.GetProperty("FPID").GetString()!;
+            return Faces.Contains(fpid)
+                ? Text(JsonSerializer.Serialize(new { numOfMatches = 1, MatchList = new[] { new { FPID = fpid, faceURL = $"/LOCALS/pic/{fpid}.jpg" } } }), "application/json")
+                : Text(JsonSerializer.Serialize(new { numOfMatches = 0 }), "application/json");
+        }
+        if (path.StartsWith("/LOCALS/pic/", StringComparison.Ordinal))
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(JpegOf(Path.GetFileNameWithoutExtension(path))) };
         if (path.EndsWith("/ISAPI/Intelligent/FDLib/FaceDataRecord", StringComparison.Ordinal))
         {
             // multipart: JSON qismida FPID — oddiy qidiruv yetadi (rasm baytlari tekshirilmaydi).
@@ -105,6 +136,7 @@ internal sealed class FakeHikTerminal : HttpMessageHandler
             var i = raw.IndexOf("\"FPID\":\"", StringComparison.Ordinal);
             var fpid = raw.Substring(i + 8, raw.IndexOf('"', i + 8) - i - 8);
             Faces.Add(fpid);
+            FaceUploads++;
             return Text("{\"statusCode\":1,\"statusString\":\"ok\"}", "application/json");
         }
         return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent(path) };
