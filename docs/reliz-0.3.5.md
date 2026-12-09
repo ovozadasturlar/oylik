@@ -15,6 +15,8 @@ Server, desktop, agent va APK (v14) yangilanadi. Eski ma'lumotsiz o'tish (manba 
 | Agent uzoq to'xtasa yoki terminal tarmoqdan uzilsa oradagi tanishlar yo'qolmaydi: o'qish oynasi oxirgi muvaffaqiyatli o'qishdan beri (+1 soat, 35 kungacha); undan uzoq bo'lsa terminal holatida «N kun uzilish — <sana> dan oldingi tanishlar o'qilmadi» (7 kun) | Agent | agent |
 | Agent: `agent.json` avvaldan bo'lsa ham eski agent bazasidagi o'qish joyi (kursor) va yo'q terminal paroli ko'chadi — terminal tarixi qayta yuborilmaydi; terminal ro'yxatdan o'chirilib qayta qo'shilsa (o'sha qurilma) davom etadi | Agent | agent |
 | Ism solishtirish (birlashtirish tekshiruvi): harf, bo'shliq, apostrof turlari, o'zbek kirill↔lotin, «ye/e» va «iy/i» imlo farqi, so'z tartibi farq qilmaydi; q/k, x/h, o'/u — boshqa ism | Core, Server | — |
+| O'chirilgan xodimning tabel raqami qayta berilmaydi (avtomatik, qo'lda — 409, Excel importi ham), terminal tanishi unga ham, boshqa xodimga ham tushmaydi; agent uni terminaldan yuzi bilan o'chira oladi | Server | — |
+| Excel oyini qayta import qilish avansni ikkilantirmaydi: qatordagi «Excel'dan» avansi fayldagi summaga yangilanadi (0 — o'chadi, audit), qo'lda kiritilgan avansga tegilmaydi; avvalgi importlar qoldirgan takrorlar bittaga yig'iladi | Core, Server | — |
 | TZ R9 o'zgardi: oklad/kunlik o'zgarishi faqat joriy kalendar oydan boshlab — kartada o'zgarsa joriy va keyingi ochiq oylar, o'tgan oy qatorida o'zgarsa faqat o'sha qator (kod — keyingi satr) | TZ | TZ R9 |
 
 Yangilashdan keyin: v12 va eski APK identifikator yubormaydi — ularning eski qatorlari o'zi almashmaydi (bir marta qo'lda «Uzish»);
