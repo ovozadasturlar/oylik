@@ -255,13 +255,16 @@ public static partial class Strings
     public static string ExcelScheduleCommentV2(Contracts.V2.ExportRowDto row) => F(
         $"Soatbay: ishlangan {HoursMinutes(row.WorkedMinutes)}, stavka {NumberText.Money(row.HourlyRate ?? 0)} so'm/soat",
         $"Почасово: отработано {HoursMinutes(row.WorkedMinutes)}, ставка {NumberText.Money(row.HourlyRate ?? 0)} сум/час");
-    /// <summary>B4 (2d): «oy sifatida» — mavjud xodim kartasi o'zgarmaydi; «faqat xodimlar» — karta yangilanadi.</summary>
+    /// <summary>
+    /// B4 (2d) + R9.3: «oy sifatida» — o'tgan oy fayli kartani o'zgartirmaydi, joriy/keyingi oy — karta va keyingi ochiq oylar ham;
+    /// «faqat xodimlar» — karta yangilanadi. X: ism — kirill/lotin, harf, bo'shliq va so'z tartibi farqsiz (NameMatch).
+    /// </summary>
     public static string ImportLinkNotePeriod => L(
-        "Bir xil ismli xodim (harf katta-kichikligi va bo'shliqlar farqsiz) mavjudiga bog'lanadi. Uning kartasi o'zgarmaydi — oklad va stavka faqat shu oy qatoriga yoziladi.",
-        "Сотрудник с таким же именем (без учёта регистра и пробелов) связывается с существующим. Его карточка не меняется — оклад и ставка записываются только в строку этого месяца.");
+        "Bir xil ismli xodim mavjudiga bog'lanadi (kirill/lotin, harf katta-kichikligi, bo'shliq va so'z tartibi farqsiz). O'tgan oy fayli kartani o'zgartirmaydi — oklad va stavka faqat shu oy qatoriga; joriy yoki keyingi oy fayli kartani va keyingi ochiq oylarni ham yangilaydi.",
+        "Сотрудник с таким же именем связывается с существующим (без учёта кириллицы/латиницы, регистра, пробелов и порядка слов). Файл прошлого месяца карточку не меняет — оклад и ставка только в строку этого месяца; файл текущего или следующего месяца обновляет и карточку, и следующие открытые месяцы.");
     public static string ImportLinkNoteEmployees => L(
-        "Bir xil ismli xodim (harf katta-kichikligi va bo'shliqlar farqsiz) mavjudiga bog'lanadi — kartasidagi oklad va stavka fayldagiga yangilanadi.",
-        "Сотрудник с таким же именем (без учёта регистра и пробелов) связывается с существующим — оклад и ставка в карточке обновляются из файла.");
+        "Bir xil ismli xodim mavjudiga bog'lanadi (kirill/lotin, harf katta-kichikligi, bo'shliq va so'z tartibi farqsiz) — kartasidagi oklad va stavka fayldagiga yangilanadi.",
+        "Сотрудник с таким же именем связывается с существующим (без учёта кириллицы/латиницы, регистра, пробелов и порядка слов) — оклад и ставка в карточке обновляются из файла.");
     public static string ImportDoneV2(Contracts.V2.ImportResponse r)
     {
         var text = F(

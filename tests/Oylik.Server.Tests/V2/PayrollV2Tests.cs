@@ -148,10 +148,14 @@ public abstract class PayrollV2Scenarios : IAsyncLifetime
         var conflict = await ProblemAsync(stale, HttpStatusCode.Conflict, ProblemCodes.RowConflict);
         conflict.Current!.Value.Deserialize<LineUpdateResponse>(Api.Json)!.Line.MonthlySalary.Should().Be(8_000_000);
 
-        // Qayta import (bor xodimlar) — qator yangilanadi, yaratish yo'q; karta o'zgarmaydi (B4 2d)
+        // Qayta import (bor xodimlar) — qator yangilanadi, yaratish yo'q. R9.3 (0.3.5): oktabr — joriy oy (soat 12.10), shuning uchun
+        // qatordagi tahrir kabi karta ham yangilanadi (avval B4 2d: «karta o'zgarmaydi»; o'tgan oy importi uchun u saqlanadi —
+        // ImportMatchV2Tests.Old_month_file_does_not_change_the_employee_card_but_employees_only_does).
         var again = await ImportAsync(2026, 10, new ImportRowDto("олим ака (тест)", 9_000_000, 300_000, 20));
-        again.Should().Match<ImportResponse>(x => x.EmployeesCreated == 0 && x.EmployeesUpdated == 0 && x.LinesWritten == 1);
+        again.Should().Match<ImportResponse>(x => x.EmployeesCreated == 0 && x.EmployeesUpdated == 1 && x.LinesWritten == 1);
         (await PageAsync(period.Id)).Lines.Single(l => l.EmployeeId == olim.EmployeeId).Total.Should().Be(6_000_000);
+        (await _buxgalter.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees, Api.Json))!.Single(e => e.Id == olim.EmployeeId)
+            .Should().Match<EmployeeV2Dto>(e => e.MonthlySalary == 9_000_000 && e.DailyRate == 300_000 && !e.DailyRateIsManual, "joriy oy importi — karta ham");
     }
 
     /// <summary>TZ 5.7 «faqat xodimlar»: yangi xodim va karta (oklad/stavka) — oy, qator, avans yozilmaydi; ochiq oy bo'lsa ham.</summary>

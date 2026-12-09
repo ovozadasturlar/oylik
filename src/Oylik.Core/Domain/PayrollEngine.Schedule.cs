@@ -84,18 +84,21 @@ public sealed partial class PayrollEngine
         return assignment;
     }
 
-    /// <summary>4.3: hisob usuli — karta va ochiq oylardagi qatorlar (R9 kabi), yopiq oylar o'zgarmaydi.</summary>
+    /// <summary>4.3: hisob usuli — karta va joriy oydan boshlab ochiq oylardagi qatorlar (R9 kabi); o'tgan va yopiq oylar o'zgarmaydi.</summary>
     public void SetPayMode(Employee employee, PayMode mode, IEnumerable<PayrollPeriod> periods)
     {
+        // R9 (0.3.5): karta va joriy oy hamda keyingi ochiq oylar qatorlari; joriy oydan oldingi oy (qayta ochilgan bo'lsa ham) va
+        // yopiq oylar qatori o'z usulida qoladi — Jami'si (H10) o'zgarmaydi.
+        var lines = OpenLinesFrom(employee, periods, CurrentMonth);
         if (employee.PayMode != mode)
         {
-            Log("Employee", employee.Id, "PayMode", employee.PayMode.ToString(), mode.ToString());
+            Log("Employee", employee.Id, "PayMode", employee.PayMode.ToString(), mode.ToString(), MonthsNote(lines.Select(x => x.Period)));
             employee.PayMode = mode;
             employee.UpdatedAt = Now;
         }
-        foreach (var period in periods.Where(p => !p.IsClosed))
+        foreach (var (period, line) in lines)
         {
-            if (period.FindLine(employee.Id) is { } line && line.PayMode != mode)
+            if (line.PayMode != mode)
             {
                 Log("PayrollLine", line.Id, "PayMode", line.PayMode.ToString(), mode.ToString(), period.Key.DisplayName);
                 line.PayMode = mode;

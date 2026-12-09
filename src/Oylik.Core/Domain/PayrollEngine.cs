@@ -214,56 +214,186 @@ public sealed partial class PayrollEngine(AppSettings settings, TimeProvider clo
         line.DaysWorked = days;
     }
 
-    /// <summary>R9 + R1: qatordagi Oklad — shu oy nusxasi va xodim kartasi yangilanadi.</summary>
-    public void SetMonthlySalary(PayrollPeriod period, PayrollLine line, Employee employee, long salary)
+    /// <summary>
+    /// R9.2 + R1: qatordagi Oklad. Qator oyi joriy oydan (<see cref="CurrentMonth"/>) oldin — faqat shu qator (kunligi avtomatik bo'lsa
+    /// ÷N qayta hisoblanadi; karta va boshqa oylar o'zgarmaydi). Joriy oy yoki keyin — qator, karta va <paramref name="periods"/> dagi
+    /// keyingi ochiq oylar qatorlari (kartaga ergashadi).
+    /// </summary>
+    public void SetMonthlySalary(PayrollPeriod period, PayrollLine line, Employee employee, long salary, IEnumerable<PayrollPeriod>? periods = null)
     {
         period.EnsureOpen();
         EnsureAmount(salary, allowZero: true);
-        if (line.MonthlySalary == salary && employee.MonthlySalary == salary)
-            return;
-
-        Log("PayrollLine", line.Id, "MonthlySalary", NumberText.Money(line.MonthlySalary), NumberText.Money(salary));
-        line.MonthlySalary = salary;
-        if (employee.MonthlySalary != salary)
-            Log("Employee", employee.Id, "MonthlySalary", NumberText.Money(employee.MonthlySalary), NumberText.Money(salary));
-        employee.SetMonthlySalary(salary, settings.DaysInMonth);
-        employee.UpdatedAt = Now;
-
-        if (!employee.DailyRateIsManual && line.DailyRate != employee.DailyRate)
+        if (period.Key < CurrentMonth)
         {
-            Log("PayrollLine", line.Id, "DailyRate", NumberText.Money(line.DailyRate), NumberText.Money(employee.DailyRate), "avtomatik (÷" + settings.DaysInMonth + ")");
-            line.DailyRate = employee.DailyRate;
+            SetPastLineSalary(period, line, salary);
+            return;
         }
+        var later = OpenLinesFrom(employee, periods ?? [], period.Key.Next());
+        SetCardSalary(employee, salary, MonthsNote([period, .. later.Select(x => x.Period)]));
+        FollowCard(line, employee, null);
+        foreach (var (p, l) in later)
+            FollowCard(l, employee, p.Key.DisplayName);
     }
 
-    /// <summary>R9 + R1: Kunlik qo'lda — DailyRateIsManual = true.</summary>
-    public void SetDailyRate(PayrollPeriod period, PayrollLine line, Employee employee, long dailyRate)
+    /// <summary>
+    /// R9.2 + R1: qatordagi Kunlik qo'lda. O'tgan oy — faqat shu qator; joriy oy yoki keyin — qator, karta (DailyRateIsManual = true)
+    /// va keyingi ochiq oylar qatorlari.
+    /// </summary>
+    public void SetDailyRate(PayrollPeriod period, PayrollLine line, Employee employee, long dailyRate, IEnumerable<PayrollPeriod>? periods = null)
     {
         period.EnsureOpen();
         EnsureAmount(dailyRate, allowZero: true);
-        if (line.DailyRate == dailyRate && employee.DailyRate == dailyRate && employee.DailyRateIsManual)
+        if (period.Key < CurrentMonth)
+        {
+            if (line.DailyRate != dailyRate)
+            {
+                Log("PayrollLine", line.Id, "DailyRate", NumberText.Money(line.DailyRate), NumberText.Money(dailyRate), "qo'lda — " + PastNote(period));
+                line.DailyRate = dailyRate;
+            }
             return;
+        }
+        var later = OpenLinesFrom(employee, periods ?? [], period.Key.Next());
+        SetCardDailyRate(employee, dailyRate, MonthsNote([period, .. later.Select(x => x.Period)]));
+        FollowCard(line, employee, null);
+        foreach (var (p, l) in later)
+            FollowCard(l, employee, p.Key.DisplayName);
+    }
 
-        Log("PayrollLine", line.Id, "DailyRate", NumberText.Money(line.DailyRate), NumberText.Money(dailyRate), "qo'lda");
-        line.DailyRate = dailyRate;
-        if (employee.DailyRate != dailyRate)
-            Log("Employee", employee.Id, "DailyRate", NumberText.Money(employee.DailyRate), NumberText.Money(dailyRate), "qo'lda");
+    /// <summary>
+    /// Kunlikni qayta avtomatik (Oklad ÷ DaysInMonth). R9: o'tgan oy — faqat shu qator (o'z okladidan); joriy oy yoki keyin — karta
+    /// va shu hamda keyingi ochiq oylar qatorlari.
+    /// </summary>
+    public void ResetDailyRate(PayrollPeriod period, PayrollLine line, Employee employee, IEnumerable<PayrollPeriod>? periods = null)
+    {
+        period.EnsureOpen();
+        if (period.Key < CurrentMonth)
+        {
+            var auto = PayrollMath.DailyRate(line.MonthlySalary, settings.DaysInMonth);
+            if (line.DailyRate != auto)
+            {
+                Log("PayrollLine", line.Id, "DailyRate", NumberText.Money(line.DailyRate), NumberText.Money(auto), "avtomatik — " + PastNote(period));
+                line.DailyRate = auto;
+            }
+            return;
+        }
+        var later = OpenLinesFrom(employee, periods ?? [], period.Key.Next());
+        ResetCardDailyRate(employee, MonthsNote([period, .. later.Select(x => x.Period)]));
+        FollowCard(line, employee, null);
+        foreach (var (p, l) in later)
+            FollowCard(l, employee, p.Key.DisplayName);
+    }
+
+    // ---------- R9 (0.3.5): oklad/kunlik o'zgarishi — joriy oydan boshlab ----------
+
+    /// <summary>
+    /// R9: joriy oy — soat zonasidagi (serverda o'rnatma zonasi, <c>PayrollWorkspace</c>) kalendar oy; eng yangi ochiq oy emas.
+    /// </summary>
+    public MonthKey CurrentMonth
+    {
+        get
+        {
+            var local = clock.GetLocalNow();
+            return new MonthKey(local.Year, local.Month);
+        }
+    }
+
+    /// <summary>R9: xodimning <paramref name="from"/> oyidan (shu oy kiradi) boshlab ochiq oylardagi qatorlari, oy tartibida.</summary>
+    private static List<(PayrollPeriod Period, PayrollLine Line)> OpenLinesFrom(Employee employee, IEnumerable<PayrollPeriod> periods, MonthKey from) =>
+        periods.Where(p => !p.IsClosed && p.Key >= from).OrderBy(p => p.Key)
+            .Select(p => (Period: p, Line: p.FindLine(employee.Id))).Where(x => x.Line is not null).Select(x => (x.Period, x.Line!)).ToList();
+
+    /// <summary>R9: karta audit izohi — o'zgarish qaysi oylar qatorlariga tushdi.</summary>
+    private string MonthsNote(IEnumerable<PayrollPeriod> months)
+    {
+        var names = months.Select(p => p.Key.DisplayName).ToList();
+        return names.Count > 0
+            ? "R9: karta va " + string.Join(", ", names)
+            : $"R9: faqat karta ({CurrentMonth.DisplayName} va keyingi ochiq oylarda qator yo'q)";
+    }
+
+    private static string PastNote(PayrollPeriod period) => $"R9: faqat {period.Key.DisplayName} qatori (o'tgan oy, karta o'zgarmaydi)";
+
+    private string AutoNote => "avtomatik (÷" + settings.DaysInMonth + ")";
+
+    /// <summary>R9.2: o'tgan oy qatorining Okladi — kunligi avtomatik edi (eski oklad ÷N ga teng) bo'lsa qayta hisoblanadi.</summary>
+    private void SetPastLineSalary(PayrollPeriod period, PayrollLine line, long salary, string? comment = null)
+    {
+        if (line.MonthlySalary == salary)
+            return;
+        var note = comment ?? PastNote(period);
+        var wasAuto = line.DailyRate == PayrollMath.DailyRate(line.MonthlySalary, settings.DaysInMonth);
+        Log("PayrollLine", line.Id, "MonthlySalary", NumberText.Money(line.MonthlySalary), NumberText.Money(salary), note);
+        line.MonthlySalary = salary;
+        var auto = PayrollMath.DailyRate(salary, settings.DaysInMonth);
+        if (wasAuto && line.DailyRate != auto)
+        {
+            Log("PayrollLine", line.Id, "DailyRate", NumberText.Money(line.DailyRate), NumberText.Money(auto), AutoNote + " — " + note);
+            line.DailyRate = auto;
+        }
+    }
+
+    private void SetCardSalary(Employee employee, long salary, string note)
+    {
+        var before = (employee.MonthlySalary, employee.DailyRate);
+        if (employee.MonthlySalary != salary)
+            Log("Employee", employee.Id, "MonthlySalary", NumberText.Money(employee.MonthlySalary), NumberText.Money(salary), note);
+        employee.SetMonthlySalary(salary, settings.DaysInMonth);
+        if (before != (employee.MonthlySalary, employee.DailyRate))
+            employee.UpdatedAt = Now;
+    }
+
+    private void SetCardDailyRate(Employee employee, long dailyRate, string note)
+    {
+        if (employee.DailyRate == dailyRate && employee.DailyRateIsManual)
+            return;
+        Log("Employee", employee.Id, "DailyRate", NumberText.Money(employee.DailyRate), NumberText.Money(dailyRate), "qo'lda — " + note);
         employee.SetDailyRateManual(dailyRate);
         employee.UpdatedAt = Now;
     }
 
-    /// <summary>Kunlikni qayta avtomatik (Oklad ÷ DaysInMonth) qilish.</summary>
-    public void ResetDailyRate(PayrollPeriod period, PayrollLine line, Employee employee)
+    private void ResetCardDailyRate(Employee employee, string note)
     {
-        period.EnsureOpen();
+        if (!employee.DailyRateIsManual)
+            return;
         employee.ResetDailyRateToAuto(settings.DaysInMonth);
         employee.UpdatedAt = Now;
-        Log("Employee", employee.Id, "DailyRateIsManual", "true", "false");
+        Log("Employee", employee.Id, "DailyRateIsManual", "true", "false", note);
+    }
+
+    /// <summary>R9: joriy oy va keyingi ochiq oy qatori kartaga ergashadi — Oklad va Kunlik (qo'lda yoki ÷N) kartadagidek.</summary>
+    private void FollowCard(PayrollLine line, Employee employee, string? month)
+    {
+        if (line.MonthlySalary != employee.MonthlySalary)
+        {
+            Log("PayrollLine", line.Id, "MonthlySalary", NumberText.Money(line.MonthlySalary), NumberText.Money(employee.MonthlySalary), month);
+            line.MonthlySalary = employee.MonthlySalary;
+        }
         if (line.DailyRate != employee.DailyRate)
         {
-            Log("PayrollLine", line.Id, "DailyRate", NumberText.Money(line.DailyRate), NumberText.Money(employee.DailyRate), "avtomatik");
+            var kind = employee.DailyRateIsManual ? "qo'lda" : AutoNote;
+            Log("PayrollLine", line.Id, "DailyRate", NumberText.Money(line.DailyRate), NumberText.Money(employee.DailyRate),
+                month is null ? kind : $"{kind} — {month}");
             line.DailyRate = employee.DailyRate;
         }
+    }
+
+    /// <summary>
+    /// R9.3: Excel oy importi qatorni yozgach — qator oyi joriy oy yoki keyin bo'lsa karta (fayldagi Kunlik oklad ÷N dan farq qilsa —
+    /// qo'lda) va keyingi ochiq oylar qatorlari, 2-band kabi; o'tgan oy — hech narsa (faqat qator). Karta o'zgardimi — qaytaradi.
+    /// </summary>
+    public bool CardFollowsImportedLine(PayrollPeriod period, PayrollLine line, Employee employee, IEnumerable<PayrollPeriod> periods)
+    {
+        if (period.Key < CurrentMonth)
+            return false;
+        var before = (employee.MonthlySalary, employee.DailyRate, employee.DailyRateIsManual);
+        var later = OpenLinesFrom(employee, periods, period.Key.Next());
+        var note = MonthsNote([period, .. later.Select(x => x.Period)]) + " (Excel'dan)";
+        SetCardSalary(employee, line.MonthlySalary, note);
+        if (line.DailyRate != employee.DailyRate)
+            SetCardDailyRate(employee, line.DailyRate, note);
+        foreach (var (p, l) in later)
+            FollowCard(l, employee, p.Key.DisplayName);
+        return before != (employee.MonthlySalary, employee.DailyRate, employee.DailyRateIsManual);
     }
 
     public void SetNote(PayrollPeriod period, PayrollLine line, string? note)
@@ -412,32 +542,37 @@ public sealed partial class PayrollEngine(AppSettings settings, TimeProvider clo
     }
 
     /// <summary>
-    /// 0.3.4 (R9 + R1): Xodimlar kartasidan Oklad — karta va xodimning BARCHA ochiq oylardagi qatorlari, qatordagi tahrir
-    /// (<see cref="SetMonthlySalary"/>) bilan bir xil: kunlik qo'lda bo'lmasa — Oklad ÷ N avtomatik, Jami qayta hisoblanadi, audit
-    /// «Oylik qatori · Oklad». Yopiq oylar o'zgarmaydi; ochiq oyda qatori yo'q — faqat karta.
+    /// R9.1 + R1: Xodimlar kartasidan Oklad — karta va joriy oy (<see cref="CurrentMonth"/>) hamda undan keyingi ochiq oylardagi
+    /// qatorlari (kunlik qo'lda bo'lmasa — Oklad ÷ N, Jami qayta hisoblanadi). Joriy oydan oldingi oylar (ochiq/qayta ochilgan bo'lsa
+    /// ham) va yopiq oylar o'zgarmaydi; joriy oy davri yo'q — faqat karta. Karta audit izohi — qaysi oylar.
     /// </summary>
     public void SetEmployeeSalary(Employee employee, long salary, IEnumerable<PayrollPeriod> periods)
     {
-        var open = OpenLines(employee, periods);
-        if (open.Count == 0)
-            SetEmployeeSalary(employee, salary);
-        foreach (var (period, line) in open)
-            SetMonthlySalary(period, line, employee, salary);
+        EnsureAmount(salary, allowZero: true);
+        var lines = OpenLinesFrom(employee, periods, CurrentMonth);
+        SetCardSalary(employee, salary, MonthsNote(lines.Select(x => x.Period)));
+        foreach (var (p, l) in lines)
+            FollowCard(l, employee, p.Key.DisplayName);
     }
 
-    /// <summary>0.3.4 (R9 + R1): kartadan qo'lda Kunlik — karta va BARCHA ochiq oylardagi qatorlari (<see cref="SetDailyRate"/> kabi).</summary>
+    /// <summary>R9.1 + R1: kartadan qo'lda Kunlik — karta va joriy oydan boshlab ochiq oylardagi qatorlari (<see cref="SetEmployeeSalary(Employee, long, IEnumerable{PayrollPeriod})"/> kabi).</summary>
     public void SetEmployeeDailyRate(Employee employee, long dailyRate, IEnumerable<PayrollPeriod> periods)
     {
-        var open = OpenLines(employee, periods);
-        if (open.Count == 0)
-            SetEmployeeDailyRate(employee, dailyRate);
-        foreach (var (period, line) in open)
-            SetDailyRate(period, line, employee, dailyRate);
+        EnsureAmount(dailyRate, allowZero: true);
+        var lines = OpenLinesFrom(employee, periods, CurrentMonth);
+        SetCardDailyRate(employee, dailyRate, MonthsNote(lines.Select(x => x.Period)));
+        foreach (var (p, l) in lines)
+            FollowCard(l, employee, p.Key.DisplayName);
     }
 
-    private static List<(PayrollPeriod Period, PayrollLine Line)> OpenLines(Employee employee, IEnumerable<PayrollPeriod> periods) =>
-        periods.Where(p => !p.IsClosed).Select(p => (Period: p, Line: p.FindLine(employee.Id)))
-            .Where(x => x.Line is not null).Select(x => (x.Period, x.Line!)).ToList();
+    /// <summary>R9.1: kartadan Kunlik avtomatikka (Oklad ÷ N) — karta va joriy oydan boshlab ochiq oylardagi qatorlari.</summary>
+    public void ResetEmployeeDailyRate(Employee employee, IEnumerable<PayrollPeriod> periods)
+    {
+        var lines = OpenLinesFrom(employee, periods, CurrentMonth);
+        ResetCardDailyRate(employee, MonthsNote(lines.Select(x => x.Period)));
+        foreach (var (p, l) in lines)
+            FollowCard(l, employee, p.Key.DisplayName);
+    }
 
     // ---------- Tarmoqlar (3.9) ----------
 

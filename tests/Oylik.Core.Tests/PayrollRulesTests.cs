@@ -412,6 +412,144 @@ public class PayrollRulesTests
         sepLine.DailyRate.Should().Be(200_000);
     }
 
+    // ----- R9 (0.3.5): joriy oydan boshlab -----
+
+    /// <summary>Sentyabr→dekabr ketma-ket yopiladi (dekabr ochiq); <paramref name="now"/> — soat (joriy oy).</summary>
+    private (PayrollEngine engine, Employee employee, List<PayrollPeriod> periods) Chain(DateTimeOffset now, int lastMonth = 12)
+    {
+        var engine = NewEngine();
+        var employee = engine.CreateEmployee("Sinov Xodim", 6_000_000);
+        var periods = new List<PayrollPeriod> { engine.CreatePeriod(new MonthKey(2026, 9), [employee], []) };
+        while (periods[^1].Key < new MonthKey(lastMonth > 12 ? 2027 : 2026, lastMonth > 12 ? lastMonth - 12 : lastMonth))
+        {
+            var last = periods[^1];
+            engine.Close(last, null, [employee], periods).NextPeriod.Should().BeNull("qarz yo'q — keyingi oy alohida ochiladi");
+            periods.Add(engine.CreatePeriod(last.Key.Next(), [employee], periods));
+        }
+        _clock.Now = now;
+        return (engine, employee, periods);
+    }
+
+    private static PayrollLine LineOf(List<PayrollPeriod> periods, int year, int month, Employee e) =>
+        periods.Single(p => p.Key == new MonthKey(year, month)).FindLine(e.Id)!;
+
+    private static readonly DateTimeOffset December10 = new(2026, 12, 10, 10, 0, 0, TimeSpan.FromHours(5));
+
+    [Fact]
+    public void R9_card_salary_reaches_the_current_month_but_not_a_reopened_earlier_one()
+    {
+        var (engine, employee, periods) = Chain(December10);
+        engine.Reopen(periods[0], periods).Reopened.Should().HaveCount(3, "sentyabr, oktabr, noyabr qayta ochildi");
+        periods.Should().OnlyContain(p => !p.IsClosed);
+
+        engine.SetEmployeeSalary(employee, 9_000_000, periods);
+
+        (employee.MonthlySalary, employee.DailyRate).Should().Be((9_000_000L, 300_000L));
+        LineOf(periods, 2026, 12, employee).Should().Match<PayrollLine>(l => l.MonthlySalary == 9_000_000 && l.DailyRate == 300_000);
+        foreach (var m in new[] { 9, 10, 11 })
+            LineOf(periods, 2026, m, employee).Should().Match<PayrollLine>(l => l.MonthlySalary == 6_000_000 && l.DailyRate == 200_000,
+                "joriy oydan oldingi oy — ochiq bo'lsa ham o'zgarmaydi");
+        engine.Audit.Should().ContainSingle(a => a.Entity == "Employee" && a.Field == "MonthlySalary")
+            .Which.Comment.Should().Be("R9: karta va Dekabr 2026");
+
+        engine.SetEmployeeDailyRate(employee, 250_000, periods);
+        LineOf(periods, 2026, 12, employee).DailyRate.Should().Be(250_000);
+        LineOf(periods, 2026, 11, employee).DailyRate.Should().Be(200_000);
+        engine.ResetEmployeeDailyRate(employee, periods);
+        (employee.DailyRateIsManual, LineOf(periods, 2026, 12, employee).DailyRate, LineOf(periods, 2026, 11, employee).DailyRate)
+            .Should().Be((false, 300_000L, 200_000L));
+    }
+
+    [Fact]
+    public void R9_past_month_row_edit_changes_only_that_row()
+    {
+        var (engine, employee, periods) = Chain(December10);
+        engine.Reopen(periods[0], periods);
+        var sep = periods[0];
+        var sepLine = sep.FindLine(employee.Id)!;
+
+        engine.SetMonthlySalary(sep, sepLine, employee, 7_500_000, periods);
+
+        (sepLine.MonthlySalary, sepLine.DailyRate).Should().Be((7_500_000L, 250_000L), "avtomatik kunlik ÷30 — shu qatorda");
+        (employee.MonthlySalary, employee.DailyRate, employee.DailyRateIsManual).Should().Be((6_000_000L, 200_000L, false), "karta o'zgarmaydi");
+        LineOf(periods, 2026, 12, employee).MonthlySalary.Should().Be(6_000_000, "dekabr o'zgarmaydi");
+        engine.Audit.Should().NotContain(a => a.Entity == "Employee" && a.Field != "Created");
+        engine.Audit.Should().Contain(a => a.EntityId == sepLine.Id && a.Field == "MonthlySalary"
+                                           && a.Comment == "R9: faqat Sentyabr 2026 qatori (o'tgan oy, karta o'zgarmaydi)");
+
+        engine.SetDailyRate(sep, sepLine, employee, 180_000, periods);
+        sepLine.DailyRate.Should().Be(180_000);
+        employee.DailyRateIsManual.Should().BeFalse("o'tgan oy kunligi kartaga o'tmaydi");
+        engine.SetMonthlySalary(sep, sepLine, employee, 9_000_000, periods);
+        sepLine.DailyRate.Should().Be(180_000, "qatorda qo'lda kunlik (oklad ÷30 emas) — saqlanadi");
+        engine.ResetDailyRate(sep, sepLine, employee, periods);
+        sepLine.DailyRate.Should().Be(300_000, "qator okladi ÷30");
+        LineOf(periods, 2026, 12, employee).DailyRate.Should().Be(200_000);
+    }
+
+    [Fact]
+    public void R9_current_month_row_edit_updates_the_card_and_later_open_months()
+    {
+        var (engine, employee, periods) = Chain(December10, lastMonth: 13);
+        engine.Reopen(periods.Single(p => p.Key == new MonthKey(2026, 12)), periods);
+        var dec = periods.Single(p => p.Key == new MonthKey(2026, 12));
+
+        engine.SetMonthlySalary(dec, dec.FindLine(employee.Id)!, employee, 9_000_000, periods);
+
+        employee.MonthlySalary.Should().Be(9_000_000);
+        LineOf(periods, 2027, 1, employee).Should().Match<PayrollLine>(l => l.MonthlySalary == 9_000_000 && l.DailyRate == 300_000, "keyingi ochiq oy");
+        LineOf(periods, 2026, 11, employee).MonthlySalary.Should().Be(6_000_000, "yopiq");
+        engine.Audit.Should().ContainSingle(a => a.Entity == "Employee" && a.Field == "MonthlySalary")
+            .Which.Comment.Should().Be("R9: karta va Dekabr 2026, Yanvar 2027");
+
+        engine.SetDailyRate(dec, dec.FindLine(employee.Id)!, employee, 250_000, periods);
+        (employee.DailyRate, employee.DailyRateIsManual, LineOf(periods, 2027, 1, employee).DailyRate).Should().Be((250_000L, true, 250_000L));
+        var jan = periods.Single(p => p.Key == new MonthKey(2027, 1));
+        engine.SetMonthlySalary(jan, jan.FindLine(employee.Id)!, employee, 10_000_000, periods);
+        (employee.MonthlySalary, LineOf(periods, 2026, 12, employee).MonthlySalary).Should().Be((10_000_000L, 9_000_000L), "keyingi oy qatori — karta, oldingisi emas");
+    }
+
+    [Fact]
+    public void R9_card_only_when_the_current_month_has_no_period_yet()
+    {
+        var (engine, employee, periods) = Chain(new DateTimeOffset(2027, 1, 2, 9, 0, 0, TimeSpan.FromHours(5)));
+
+        engine.SetEmployeeSalary(employee, 9_000_000, periods);
+
+        employee.MonthlySalary.Should().Be(9_000_000);
+        LineOf(periods, 2026, 12, employee).MonthlySalary.Should().Be(6_000_000, "dekabr — o'tgan oy (joriy — yanvar, davri yo'q)");
+        engine.Audit.Should().ContainSingle(a => a.Entity == "Employee" && a.Field == "MonthlySalary")
+            .Which.Comment.Should().Be("R9: faqat karta (Yanvar 2027 va keyingi ochiq oylarda qator yo'q)");
+        engine.Close(periods[^1], null, [employee], periods);
+        engine.CreatePeriod(new MonthKey(2027, 1), [employee], periods).FindLine(employee.Id)!.MonthlySalary.Should().Be(9_000_000, "yanvar kartadan");
+    }
+
+    [Fact]
+    public void R9_card_change_keeps_the_carried_debt()
+    {
+        var (engine, employee, sep, _) = SeptemberWithDebt();
+        var oct = engine.Close(sep, null, [employee]).NextPeriod!;
+        var octLine = oct.FindLine(employee.Id)!;
+        var debt = octLine.Advances.Single(a => a.Kind == AdvanceKind.CarryOverDebt);
+        engine.SetDaysWorked(oct, octLine, 10);
+
+        engine.SetEmployeeSalary(employee, 9_000_000, [sep, oct]);
+
+        octLine.Total.Should().Be(3_000_000);
+        octLine.Advances.Should().ContainSingle().Which.Should().BeSameAs(debt);
+        octLine.Remainder.Should().Be(3_000_000 - debt.Amount);
+        sep.FindLine(employee.Id)!.MonthlySalary.Should().Be(6_000_000);
+    }
+
+    [Theory]
+    [InlineData("2026-11-30T19:00:00Z", 12)] // 1-dekabr 00:00 Toshkent
+    [InlineData("2026-11-30T18:59:59Z", 11)]
+    public void R9_current_month_is_the_local_calendar_month(string utc, int month)
+    {
+        _clock.Now = DateTimeOffset.Parse(utc, System.Globalization.CultureInfo.InvariantCulture);
+        NewEngine().CurrentMonth.Should().Be(new MonthKey(2026, month));
+    }
+
     // ----- R10 -----
 
     [Fact]

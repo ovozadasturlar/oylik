@@ -20,6 +20,7 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
     private HttpClient _qorovul = null!;
     private HttpClient _desktopKey = null!;
     private Guid _installation;
+    private string _apiKey = "";
 
     // FakeClock: 2026-10-12 (dushanba) 08:00 +05
     private static DateTimeOffset At(int day, int hour, int minute = 0) => new(2026, 10, day, hour, minute, 0, TimeSpan.FromHours(5));
@@ -29,6 +30,7 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
         var (desktop, id, apiKey, password) = await _server.RegisterV2Async();
         _desktopKey = desktop;
         _installation = id;
+        _apiKey = apiKey;
         (_admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
         foreach (var (login, role) in new[] { ("bux", UserRole.Buxgalter), ("rahbar", UserRole.Rahbar), ("qorovul", UserRole.Qorovul) })
             (await _admin.PostAsJsonAsync(ApiV2.Routes.Users, new CreateUserRequest(login, login, role, "parol-123"), Api.Json)).EnsureSuccessStatusCode();
@@ -69,34 +71,37 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
     private async Task<EventV2Dto> ManualAsync(Guid employeeId, AttendanceType type, DateTimeOffset at, string? note = "qo'lda") =>
         await Ok<EventV2Dto>(await _bux.PostAsJsonAsync(ApiV2.Routes.AttendanceEvents, new CreateManualEventRequest(employeeId, type, at, note), Api.Json));
 
-    /// <summary>R1/R9: qo'lda kunlik belgisi ikkala DTO'da; xodim PATCH DailyRate=0 — karta va ochiq oy qatori avtoga, yopiq oy o'zgarmaydi.</summary>
+    /// <summary>
+    /// R1/R9: qo'lda kunlik belgisi ikkala DTO'da; xodim PATCH DailyRate=0 — karta va ochiq oy qatori avtoga, yopiq oy o'zgarmaydi.
+    /// 0.3.5 (R9): joriy oy (oktabr; soat 12.10) qatoridagi kunlik kartaga o'tadi — avval sentyabr qatori edi (endi o'tgan oy, faqat qator).
+    /// </summary>
     [Fact]
     public async Task Manual_daily_rate_flag_and_reset_to_auto()
     {
-        var sep = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 9), Api.Json));
+        var oct = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
         var nodir = await CreateAsync("Нодир", salary: 6_000_000);
         nodir.DailyRateIsManual.Should().BeFalse();
-        var line = (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(sep.Id)))).Lines.Single();
-        var manual = await Ok<LineUpdateResponse>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Line(sep.Id, nodir.Id),
+        var line = (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(oct.Id)))).Lines.Single();
+        var manual = await Ok<LineUpdateResponse>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Line(oct.Id, nodir.Id),
             new UpdateLineRequest(DailyRate: 250_000, DaysWorked: 10, RowVersion: line.RowVersion), Api.Json));
         manual.Line.DailyRateIsManual.Should().BeTrue();
         var card = (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single();
         (card.DailyRate, card.DailyRateIsManual).Should().Be((250_000L, true));
 
-        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(sep.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
-        var oct = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
-        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(oct.Id)))).Lines.Single()
+        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(oct.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
+        var nov = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 11), Api.Json));
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(nov.Id)))).Lines.Single()
             .Should().Match<PayrollLineDto>(l => l.DailyRate == 250_000 && l.DailyRateIsManual);
-        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(sep.Id)))).Lines.Single().DailyRateIsManual
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(oct.Id)))).Lines.Single().DailyRateIsManual
             .Should().BeFalse("yopiq oy qatori — nusxa, belgi ko'rsatilmaydi");
 
         card = (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single();
         var reset = await Ok<EmployeeV2Dto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id),
             new UpdateEmployeeRequest(DailyRate: 0, RowVersion: card.RowVersion), Api.Json));
         (reset.DailyRate, reset.DailyRateIsManual).Should().Be((200_000L, false), "6 000 000 ÷ 30");
-        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(oct.Id)))).Lines.Single()
-            .Should().Match<PayrollLineDto>(l => l.DailyRate == 200_000 && !l.DailyRateIsManual, "ochiq oy qatori ham avtoga");
-        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(sep.Id)))).Lines.Single().DailyRate
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(nov.Id)))).Lines.Single()
+            .Should().Match<PayrollLineDto>(l => l.DailyRate == 200_000 && !l.DailyRateIsManual, "keyingi ochiq oy qatori ham avtoga");
+        (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(oct.Id)))).Lines.Single().DailyRate
             .Should().Be(250_000, "yopiq oy o'zgarmaydi");
     }
 
@@ -209,6 +214,76 @@ public sealed class EmployeesAttendanceV2Tests : IAsyncLifetime
         line = await LineAsync(oct);
         await Ok<LineUpdateResponse>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Line(oct.Id, nodir.Id), new UpdateLineRequest(MonthlySalary: 7_000_000, RowVersion: line.RowVersion), Api.Json));
         (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single().MonthlySalary.Should().Be(7_000_000);
+    }
+
+    /// <summary>
+    /// R9 (0.3.5): oklad o'zgarishi o'rnatma zonasidagi joriy oydan boshlab. Noyabr qayta ochilgan, dekabr ochiq. 30.11 18:59:59 UTC
+    /// (Toshkentda 23:59:59) — joriy noyabr: noyabr qatoridagi tahrir → karta va dekabr ham. Bir soniyadan keyin (1-dekabr 00:00
+    /// Toshkent) — joriy dekabr: karta → faqat dekabr; noyabr qatoridagi tahrir — faqat o'sha qator (karta va dekabr o'zgarmaydi).
+    /// Audit izohida oylar.
+    /// </summary>
+    [Fact]
+    public async Task Salary_changes_start_from_the_current_month_of_the_installation_zone()
+    {
+        var nov = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 11), Api.Json));
+        var nodir = await CreateAsync("Нодир", salary: 6_000_000);
+        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(nov.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
+        var dec = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 12), Api.Json));
+        (await _admin.PostAsync(ApiV2.Routes.ReopenPeriod(nov.Id), null)).EnsureSuccessStatusCode();
+
+        _server.Clock.Now = new DateTimeOffset(2026, 11, 30, 18, 59, 59, TimeSpan.Zero);
+        var (bux, _) = await _server.LoginV2Async(_apiKey, "bux", "parol-123");
+        async Task<PayrollLineDto> LineAsync(PeriodDto p) => (await Ok<PayrollPageDto>(await bux.GetAsync(ApiV2.Routes.Period(p.Id)))).Lines.Single();
+        async Task SalaryAsync(long salary)
+        {
+            var card = (await Ok<List<EmployeeV2Dto>>(await bux.GetAsync(ApiV2.Routes.Employees))).Single();
+            await Ok<EmployeeV2Dto>(await bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id), new UpdateEmployeeRequest(MonthlySalary: salary, RowVersion: card.RowVersion), Api.Json));
+        }
+        async Task<List<string?>> NotesAsync() => (await bux.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?employeeId={nodir.Id}", Api.Json))!
+            .Items.Where(a => a.Action == "Employee.MonthlySalary").Select(a => a.Target).ToList();
+
+        var first = await LineAsync(nov);
+        await Ok<LineUpdateResponse>(await bux.PatchAsJsonAsync(ApiV2.Routes.Line(nov.Id, nodir.Id),
+            new UpdateLineRequest(MonthlySalary: 7_000_000, RowVersion: first.RowVersion), Api.Json));
+        (await Ok<List<EmployeeV2Dto>>(await bux.GetAsync(ApiV2.Routes.Employees))).Single().MonthlySalary.Should().Be(7_000_000, "joriy oy — noyabr: qator kartaga");
+        (await LineAsync(dec)).MonthlySalary.Should().Be(7_000_000, "keyingi ochiq oy");
+        (await NotesAsync()).Should().Equal("R9: karta va Noyabr 2026, Dekabr 2026");
+
+        _server.Clock.Advance(TimeSpan.FromSeconds(1)); // 1-dekabr 00:00 Toshkent (UTC 30.11 19:00)
+        await SalaryAsync(9_000_000);
+        (await LineAsync(dec)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 9_000_000 && l.DailyRate == 300_000, "joriy oy — dekabr");
+        (await LineAsync(nov)).MonthlySalary.Should().Be(7_000_000, "noyabr — o'tgan oy, ochiq bo'lsa ham");
+        (await NotesAsync()).Should().HaveCount(2).And.Contain("R9: karta va Dekabr 2026");
+
+        var novLine = await LineAsync(nov);
+        await Ok<LineUpdateResponse>(await bux.PatchAsJsonAsync(ApiV2.Routes.Line(nov.Id, nodir.Id),
+            new UpdateLineRequest(MonthlySalary: 7_500_000, RowVersion: novLine.RowVersion), Api.Json));
+        (await LineAsync(nov)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 7_500_000 && l.DailyRate == 250_000);
+        (await Ok<List<EmployeeV2Dto>>(await bux.GetAsync(ApiV2.Routes.Employees))).Single().MonthlySalary.Should().Be(9_000_000, "o'tgan oy qatori kartaga o'tmaydi");
+        (await LineAsync(dec)).MonthlySalary.Should().Be(9_000_000);
+        (await NotesAsync()).Should().HaveCount(2);
+    }
+
+    /// <summary>R9 (0.3.5): hisob usuli — qayta ochilgan sentyabr (joriy oktabr) qatori Daily va Jami'si o'sha; oktabr — Schedule.</summary>
+    [Fact]
+    public async Task Pay_mode_change_does_not_touch_a_reopened_earlier_month()
+    {
+        var sep = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 9), Api.Json));
+        var nodir = await CreateAsync("Нодир", salary: 6_000_000);
+        async Task<PayrollLineDto> LineAsync(PeriodDto p) => (await Ok<PayrollPageDto>(await _bux.GetAsync(ApiV2.Routes.Period(p.Id)))).Lines.Single();
+        await Ok<LineUpdateResponse>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Line(sep.Id, nodir.Id),
+            new UpdateLineRequest(DaysWorked: 10, RowVersion: (await LineAsync(sep)).RowVersion), Api.Json));
+        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(sep.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
+        var oct = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        (await _admin.PostAsync(ApiV2.Routes.ReopenPeriod(sep.Id), null)).EnsureSuccessStatusCode();
+        (await LineAsync(sep)).Total.Should().Be(2_000_000);
+
+        var card = (await Ok<List<EmployeeV2Dto>>(await _bux.GetAsync(ApiV2.Routes.Employees))).Single();
+        (await Ok<EmployeeV2Dto>(await _bux.PatchAsJsonAsync(ApiV2.Routes.Employee(nodir.Id),
+            new UpdateEmployeeRequest(CalcMode: CalcMode.Schedule, RowVersion: card.RowVersion), Api.Json))).CalcMode.Should().Be(CalcMode.Schedule);
+
+        (await LineAsync(sep)).Should().Match<PayrollLineDto>(l => l.CalcMode == CalcMode.Daily && l.Total == 2_000_000, "o'tgan oy — tegilmaydi");
+        (await LineAsync(oct)).CalcMode.Should().Be(CalcMode.Schedule, "joriy oy");
     }
 
     [Fact]

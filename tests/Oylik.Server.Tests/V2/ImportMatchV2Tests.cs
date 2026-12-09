@@ -140,6 +140,35 @@ public sealed class ImportMatchV2Tests : IAsyncLifetime
         lines.Should().NotContain(l => l.MonthlySalary == 3_000_000, "noaniq qator hech kimga yozilmadi");
     }
 
+    /// <summary>
+    /// R9.3: joriy oy (oktabr; soat 12.10) importi — qatordagi tahrir kabi: qator, karta va keyingi ochiq oy (noyabr) qatori;
+    /// fayldagi kunlik oklad ÷30 dan farq qilsa — kartada qo'lda. O'tgan oy importi kartaga tegmaydi — keyingi test.
+    /// </summary>
+    [Fact]
+    public async Task Current_month_file_updates_the_card_and_later_open_months()
+    {
+        var oct = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 10), Api.Json));
+        var vali = await CreateAsync("Valiyev Ali", salary: 6_000_000);
+        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(oct.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
+        var nov = await Ok<PeriodDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.Periods, new CreatePeriodRequest(2026, 11), Api.Json));
+        (await _admin.PostAsync(ApiV2.Routes.ReopenPeriod(oct.Id), null)).EnsureSuccessStatusCode();
+        async Task<PayrollLineDto> LineAsync(PeriodDto p) =>
+            (await _bux.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(p.Id), Api.Json))!.Lines.Single(l => l.EmployeeId == vali.Id);
+
+        var res = await Ok<ImportResponse>(await _bux.PostAsJsonAsync(ApiV2.Routes.Import,
+            new ImportRequest(2026, 10, [new ImportRowDto("Valiyev Ali", 9_000_000, 300_000, 10)]), Api.Json));
+        res.Should().Match<ImportResponse>(r => r.EmployeesCreated == 0 && r.EmployeesUpdated == 1 && r.LinesWritten == 1);
+        (await CardAsync(vali.Id)).Should().Match<EmployeeV2Dto>(e => e.MonthlySalary == 9_000_000 && e.DailyRate == 300_000 && !e.DailyRateIsManual);
+        (await LineAsync(oct)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 9_000_000 && l.DaysWorked == 10);
+        (await LineAsync(nov)).Should().Match<PayrollLineDto>(l => l.MonthlySalary == 9_000_000 && l.DailyRate == 300_000, "keyingi ochiq oy");
+
+        res = await Ok<ImportResponse>(await _bux.PostAsJsonAsync(ApiV2.Routes.Import,
+            new ImportRequest(2026, 10, [new ImportRowDto("Valiyev Ali", 9_000_000, 250_000, 10)]), Api.Json));
+        res.EmployeesUpdated.Should().Be(1);
+        (await CardAsync(vali.Id)).Should().Match<EmployeeV2Dto>(e => e.DailyRate == 250_000 && e.DailyRateIsManual, "fayldagi kunlik ÷30 emas — qo'lda");
+        (await LineAsync(nov)).DailyRate.Should().Be(250_000);
+    }
+
     [Fact]
     public async Task Old_month_file_does_not_change_the_employee_card_but_employees_only_does()
     {

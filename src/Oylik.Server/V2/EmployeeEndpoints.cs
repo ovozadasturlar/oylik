@@ -178,8 +178,8 @@ public static class EmployeeEndpoints
         });
 
     /// <summary>
-    /// Karta: ism, izoh, tarmoq (ochiq oy qatorlari ham), faollik (faol bo'lsa ochiq oyga qator), hisob usuli, oklad/stavka — 0.3.4: karta
-    /// va BARCHA ochiq oylardagi qatorlar (R9 qatordagi tahrir kabi; yopiq oylar o'zgarmaydi).
+    /// Karta: ism, izoh, tarmoq (ochiq oy qatorlari ham), faollik (faol bo'lsa ochiq oyga qator), hisob usuli, oklad/stavka — R9.1
+    /// (0.3.5): karta va joriy oy hamda keyingi ochiq oylardagi qatorlar; joriy oydan oldingi va yopiq oylar o'zgarmaydi.
     /// </summary>
     private static Task<IResult> UpdateEmployee(Guid id, UpdateEmployeeRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
         RunAsync(http, ws, write: true, async caller =>
@@ -226,22 +226,11 @@ public static class EmployeeEndpoints
             if (req.CalcMode is { } mode)
                 engine.SetPayMode(employee, mode == CalcMode.Schedule ? Domain.PayMode.Schedule : Domain.PayMode.Daily, ws.Periods);
             if (req.MonthlySalary is { } salary)
-                engine.SetEmployeeSalary(employee, salary, ws.Periods); // 0.3.4: karta + ochiq oylardagi qatorlar (R9 kabi)
+                engine.SetEmployeeSalary(employee, salary, ws.Periods); // R9.1: karta + joriy oydan boshlab ochiq oylar qatorlari
             if (req.DailyRate is { } rate)
             {
                 if (rate == 0 && employee.DailyRateIsManual)
-                {
-                    // 0 — avtomatik (Oklad ÷ kunlar): karta va ochiq oylardagi qatorlar (eski «↺» kabi); yopiq oylar o'zgarmaydi
-                    var open = ws.Periods.Where(p => !p.IsClosed).Select(p => (Period: p, Line: p.FindLine(employee.Id))).Where(x => x.Line is not null).ToList();
-                    if (open.Count == 0)
-                    {
-                        employee.ResetDailyRateToAuto(ws.Settings.DaysInMonth);
-                        engine.Log("Employee", employee.Id, "DailyRateIsManual", "true", "false");
-                        employee.UpdatedAt = ws.Now;
-                    }
-                    foreach (var (period, line) in open)
-                        engine.ResetDailyRate(period, line!, employee);
-                }
+                    engine.ResetEmployeeDailyRate(employee, ws.Periods); // 0 — avtomatik (Oklad ÷ kunlar), R9.1 kabi
                 else if (rate > 0)
                     engine.SetEmployeeDailyRate(employee, rate, ws.Periods);
             }

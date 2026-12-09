@@ -424,6 +424,28 @@ public sealed class ScheduleTests
         engine.Audit.Should().Contain(a => a.Field == "PayMode" && a.NewValue == "Schedule");
     }
 
+    /// <summary>R9 (0.3.5): qayta ochilgan sentyabr (joriy — oktabr) — usul o'zgarishi unga tegmaydi, Jami o'sha; oktabr — Schedule.</summary>
+    [Fact]
+    public void Pay_mode_skips_a_reopened_month_before_the_current_one()
+    {
+        var engine = Engine(); // soat 2026-10-09 — joriy oy oktabr
+        var employee = engine.CreateEmployee("Олим", 6_000_000);
+        var sep = engine.CreatePeriod(new MonthKey(2026, 9), [employee], []);
+        engine.SetDaysWorked(sep, sep.FindLine(employee.Id)!, 10);
+        engine.Close(sep, null, [employee], [sep]);
+        var oct = engine.CreatePeriod(Oct, [employee], [sep]);
+        engine.Reopen(sep, [sep, oct]);
+        var sepLine = sep.FindLine(employee.Id)!;
+        sepLine.Total.Should().Be(2_000_000);
+
+        engine.SetPayMode(employee, PayMode.Schedule, [sep, oct]);
+
+        employee.PayMode.Should().Be(PayMode.Schedule);
+        oct.FindLine(employee.Id)!.PayMode.Should().Be(PayMode.Schedule);
+        (sepLine.PayMode, sepLine.Total).Should().Be((PayMode.Daily, 2_000_000L), "o'tgan oy — ochiq bo'lsa ham o'zgarmaydi");
+        engine.Audit.Should().Contain(a => a.Entity == "Employee" && a.Field == "PayMode" && a.Comment == "R9: karta va Oktabr 2026");
+    }
+
     [Fact]
     public void Daily_line_total_is_unchanged_and_schedule_line_total_is_base_plus_overtime()
     {

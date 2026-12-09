@@ -237,8 +237,9 @@ public static class PayrollEndpoints
     // ---------- Qator ----------
 
     /// <summary>
-    /// Katak yozish: R2–R4 (Jami/Avans/Qoldiq hisoblanadi), R7 (yopiq oy — 409 PERIOD_CLOSED), R9 + R1 (oklad/stavka xodim
-    /// kartasiga ham), R11 (kun 0–31, 0,5 qadam). <c>branchId</c> = <see cref="Guid.Empty"/> — tarmoqsiz.
+    /// Katak yozish: R2–R4 (Jami/Avans/Qoldiq hisoblanadi), R7 (yopiq oy — 409 PERIOD_CLOSED), R9.2 + R1 (oklad/stavka: qator oyi
+    /// joriy oy yoki keyin — karta va keyingi ochiq oylar ham; o'tgan oy — faqat qator), R11 (kun 0–31, 0,5 qadam).
+    /// <c>branchId</c> = <see cref="Guid.Empty"/> — tarmoqsiz.
     /// </summary>
     private static Task<IResult> UpdateLine(Guid id, Guid employeeId, UpdateLineRequest req, HttpContext http, PayrollWorkspace ws, SyncNotifier sync) =>
         RunAsync(http, ws, write: true, async caller =>
@@ -261,9 +262,9 @@ public static class PayrollEndpoints
             if (req.DaysWorked is { } days)
                 engine.SetDaysWorked(period, line, days);
             if (req.MonthlySalary is { } salary)
-                engine.SetMonthlySalary(period, line, employee, salary);
+                engine.SetMonthlySalary(period, line, employee, salary, ws.Periods);
             if (req.DailyRate is { } rate)
-                engine.SetDailyRate(period, line, employee, rate);
+                engine.SetDailyRate(period, line, employee, rate, ws.Periods);
             if (req.Note is { } note)
             {
                 var trimmed = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
@@ -537,8 +538,9 @@ public static class PayrollEndpoints
                 if (matchNote is not null)
                     warnings.Add(matchNote);
 
-                // B4 (2d): oy importi mavjud xodim KARTASINI o'zgartirmaydi (eski oy fayli joriy oklad/stavkani buzmasin) —
-                // oklad/stavka faqat shu oy qatoriga; kartani faqat «faqat xodimlar» rejimi yangilaydi.
+                // B4 (2d) + R9.3: o'tgan oy importi mavjud xodim KARTASINI o'zgartirmaydi (eski oy fayli joriy oklad/stavkani buzmasin) —
+                // oklad/stavka faqat shu oy qatoriga; joriy yoki keyingi oy importi — qatordagi tahrir kabi (karta va keyingi ochiq oylar,
+                // qator yozilgach). Tarmoqni faqat «faqat xodimlar» rejimi (va yangi xodim) yozadi.
                 var cardEditable = req.EmployeesOnly || matches.Count == 0;
                 if (matches.SingleOrDefault() is { } employee)
                 {
@@ -576,7 +578,7 @@ public static class PayrollEndpoints
                         if (cardEditable)
                             engine.SetEmployeeBranch(employee, branch, ws.Periods, b => ws.FindBranch(b)?.Name);
                         else if (employee.BranchId != branch.Id)
-                            warnings.Add($"{i + 1}-qator: «{branch.Name}» tarmog'i kartaga yozilmadi — oy importi kartani o'zgartirmaydi.");
+                            warnings.Add($"{i + 1}-qator: «{branch.Name}» tarmog'i kartaga yozilmadi — oy importi xodim tarmog'ini o'zgartirmaydi.");
                     }
                     else
                         warnings.Add($"{i + 1}-qator: «{row.BranchName.Trim()}» tarmog'i topilmadi — tarmoqsiz.");
@@ -596,6 +598,8 @@ public static class PayrollEndpoints
                 if (!string.IsNullOrWhiteSpace(row.Note))
                     engine.SetNote(period, line, row.Note.Length > MaxNoteLength ? row.Note[..MaxNoteLength] : row.Note);
                 ApplyExcelAdvance(ws, engine, period, line, row.Advance);
+                if (!cardEditable && engine.CardFollowsImportedLine(period, line, employee, ws.Periods))
+                    updated++; // R9.3: joriy/keyingi oy — karta va keyingi ochiq oylar
                 written++;
             }
 

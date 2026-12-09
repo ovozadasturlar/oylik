@@ -112,7 +112,8 @@ public sealed class V2ImportTests : IAsyncLifetime
 
     /// <summary>
     /// B4 (2d, TZ 5.7): ko'rib chiqishda har qatorning holati — yangi / mavjud / mavjud (nofaol) / takror (faylda yoki bazada noaniq);
-    /// oy importi mavjud xodim kartasini o'zgartirmaydi, takror qatorlar server tomonidan o'tkaziladi.
+    /// o'tgan oy (sentyabr; joriy — oktabr) importi mavjud xodim kartasini o'zgartirmaydi (R9.3; joriy oy importi — ImportMatchV2Tests),
+    /// takror qatorlar server tomonidan o'tkaziladi.
     /// </summary>
     [AvaloniaFact]
     public async Task Preview_shows_name_matching_and_month_import_keeps_existing_cards()
@@ -135,7 +136,7 @@ public sealed class V2ImportTests : IAsyncLifetime
             foreach (var _ in new[] { 1, 2 })
                 await _admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Олим ака (тест)"));
 
-            var vm = await DialogAsync(new MonthKey(2026, 10));
+            var vm = await DialogAsync(new MonthKey(2026, 9)); // R9.3: o'tgan oy (soat 12.10) — karta o'zgarmaydi
             vm.LinkNote.Should().Be(Strings.ImportLinkNotePeriod);
             vm.AsPeriod = false;
             vm.LinkNote.Should().Be(Strings.ImportLinkNoteEmployees);
@@ -159,7 +160,7 @@ public sealed class V2ImportTests : IAsyncLifetime
             vm.Result.Should().Match<ImportResponse>(r => r.EmployeesCreated == legacy.Rows.Count - 4 && r.EmployeesUpdated == 0
                 && r.LinesWritten == legacy.Rows.Count - 2 && r.Skipped == 2, "takror qatorlar — server ham o'tkazadi");
             var cards = await _admin.GetAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true");
-            cards.Single(e => e.Id == sardor.Id).MonthlySalary.Should().Be(9_000_000, "oy importi kartani o'zgartirmaydi");
+            cards.Single(e => e.Id == sardor.Id).MonthlySalary.Should().Be(9_000_000, "o'tgan oy importi kartani o'zgartirmaydi (R9.3)");
             var period = (await _admin.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Single();
             var page = await _admin.GetAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id));
             page.Lines.Single(l => l.EmployeeId == sardor.Id).MonthlySalary.Should().Be(legacy.Rows.Single(r => r.FullName == "Сардор").MonthlySalary);
