@@ -361,38 +361,75 @@ public static class Endpoints
         }
 
         match.UsedAt = now;
-        // 0.3.5: shu telefondan qayta bog'lash — shu o'rnatmadagi shu apparat identifikatorli faol qurilma uziladi («Uzish» bilan bir xil:
-        // IsActive=false, token yaroqsiz). Nom bo'yicha moslanmaydi (nomni odam kiritadi — ikki haqiqiy telefon bir xil nomda bo'lishi mumkin).
+        // 0.3.5 (bitta telefon — bitta qator): shu telefondan qayta bog'lash YANGI qator ochmaydi — shu o'rnatmadagi o'sha qator qayta
+        // bog'lanadi (yangi token, nom, PairedAt; faol bo'ladi; Id o'sha — voqealar DeviceId'si saqlanadi). Qator: avval apparat
+        // identifikatori bo'yicha (faol yoki nofaol; bir nechta bo'lsa — eng so'nggi bog'langani), bo'lmasa telefondagi eski token
+        // (PreviousToken) bo'yicha. Boshqa o'rnatmaning tokeni hisobga olinmaydi; terminal qatori hech qachon qayta bog'lanmaydi. Shu
+        // telefonning qolgan faol qatorlari uziladi («Uzish» kabi, audit Device·Replaced). Nom bo'yicha moslanmaydi (ikki telefon bir xil nomda).
+        var name = req.DeviceName.Trim();
         var hardwareId = ValidMachineId(req.HardwareId);
-        if (hardwareId is not null)
-            foreach (var old in await db.Devices.Where(d => d.InstallationId == match.InstallationId && d.IsActive && d.HardwareId == hardwareId).ToListAsync())
-            {
-                old.IsActive = false;
-                db.AuditLog.Add(new AuditRecord
-                {
-                    InstallationId = match.InstallationId,
-                    At = now,
-                    Machine = req.DeviceName.Trim(),
-                    IpAddress = http.Connection.RemoteIpAddress?.ToString(),
-                    Entity = "Device",
-                    EntityId = old.Id,
-                    Field = "Replaced",
-                    NewValue = V2.V2Audit.Clip(old.Name),
-                    Comment = "shu telefondan qayta bog'lash",
-                });
-            }
-        var token = Secrets.NewToken();
-        var device = new Device
+        var withHardware = hardwareId is null
+            ? []
+            : await db.Devices.Where(d => d.InstallationId == match.InstallationId && d.HardwareId == hardwareId).ToListAsync();
+        var sameHardware = withHardware.Where(d => !TerminalDevices.IsTerminal(d)).ToList();
+        Device? byToken = null;
+        if (!string.IsNullOrWhiteSpace(req.PreviousToken))
         {
-            Id = Guid.NewGuid(),
+            var previousHash = Secrets.Hash(req.PreviousToken.Trim());
+            byToken = await db.Devices.FirstOrDefaultAsync(d => d.InstallationId == match.InstallationId && d.TokenHash == previousHash);
+            if (byToken is not null && TerminalDevices.IsTerminal(byToken)) // himoya: terminal TokenHash «terminal:…», xesh emas — mos kelmaydi
+                byToken = null;
+        }
+        var rebind = sameHardware.OrderByDescending(d => d.PairedAt.UtcTicks).ThenBy(d => d.Id).FirstOrDefault() ?? byToken;
+        AuditRecord DeviceAudit(Device d, string field, string? oldValue, string? newValue) => new()
+        {
             InstallationId = match.InstallationId,
-            Name = req.DeviceName.Trim(),
-            TokenHash = Secrets.Hash(token),
-            PairedAt = now,
-            LastSeenAt = now,
-            HardwareId = hardwareId,
+            At = now,
+            Machine = name,
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+            Entity = "Device",
+            EntityId = d.Id,
+            Field = field,
+            OldValue = oldValue,
+            NewValue = newValue,
+            Comment = "shu telefondan qayta bog'lash",
         };
-        db.Devices.Add(device);
+        foreach (var old in sameHardware.Append(byToken).OfType<Device>().Distinct().Where(d => d != rebind && d.IsActive))
+        {
+            old.IsActive = false;
+            db.AuditLog.Add(DeviceAudit(old, "Replaced", null, V2.V2Audit.Clip(old.Name)));
+        }
+
+        var token = Secrets.NewToken();
+        Device device;
+        if (rebind is not null)
+        {
+            var oldName = rebind.Name;
+            rebind.TokenHash = Secrets.Hash(token);
+            rebind.Name = name;
+            rebind.PairedAt = now;
+            rebind.LastSeenAt = now;
+            rebind.IsActive = true;
+            // Eski token bo'yicha topilgan identifikatorsiz qator — identifikator yoziladi (o'rnatmada boshqa qatorda bo'lmasa)
+            if (rebind.HardwareId is null && hardwareId is not null && withHardware.All(d => d.Id == rebind.Id))
+                rebind.HardwareId = hardwareId;
+            db.AuditLog.Add(DeviceAudit(rebind, "Rebound", oldName == name ? null : V2.V2Audit.Clip(oldName), V2.V2Audit.Clip(name)));
+            device = rebind;
+        }
+        else
+        {
+            device = new Device
+            {
+                Id = Guid.NewGuid(),
+                InstallationId = match.InstallationId,
+                Name = name,
+                TokenHash = Secrets.Hash(token),
+                PairedAt = now,
+                LastSeenAt = now,
+                HardwareId = hardwareId,
+            };
+            db.Devices.Add(device);
+        }
         await db.SaveChangesAsync();
         if (attempt is { } done)
             limiter.Succeeded(done); // muvaffaqiyat sanalmaydi

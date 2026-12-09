@@ -971,6 +971,7 @@ public static partial class Strings
     {
         "Device.Deactivated" => L("Telefon uzildi", "Телефон отвязан"),
         "Device.Replaced" => L("Telefon qayta bog'landi (eskisi uzildi)", "Телефон привязан заново (старый отвязан)"),
+        "Device.Rebound" => L("Telefon qayta bog'landi", "Телефон привязан заново"),
         "ApiKey.Revoked" => L("Kompyuter kaliti bekor qilindi", "Ключ компьютера отозван"),
         "ApiKey.Replaced" => L("Kompyuter qayta ulandi (eski kaliti bekor qilindi)", "Компьютер подключён заново (старый ключ отозван)"),
         _ => action.Split('.', 2) is [var entity, var field] ? $"{AuditEntityV2(entity)} · {AuditField(field)}" : action,

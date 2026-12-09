@@ -79,6 +79,12 @@ public sealed class AuthFilter(CallerKind allowed) : IEndpointFilter
             if (device is not null)
             {
                 device.LastSeenAt = clock.GetUtcNow();
+                // 0.3.5: eski ilovada (identifikatorsiz) bog'langan telefon yangilangach sarlavhada identifikatorini yuboradi — qatorga yoziladi
+                // (bo'sh bo'lsa va o'rnatmada boshqa qatorda yo'q bo'lsa); keyingi qayta bog'lash shu qatorni topadi. Yozilgani almashtirilmaydi.
+                if (device.HardwareId is null
+                    && Endpoints.ValidMachineId(http.Request.Headers[Api.HardwareIdHeader].ToString()) is { } hardwareId
+                    && !await db.Devices.AnyAsync(d => d.InstallationId == device.InstallationId && d.HardwareId == hardwareId))
+                    device.HardwareId = hardwareId;
                 await db.SaveChangesAsync();
                 caller = new Caller(device.InstallationId, device.Id);
             }

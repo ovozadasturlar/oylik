@@ -97,21 +97,22 @@ public sealed class V2AuditTests : IAsyncLifetime
     /// «Seans yopildi» emas.
     /// </summary>
     [Theory]
-    [InlineData("uz-Latn", "Telefon uzildi", "Telefon qayta bog'landi (eskisi uzildi)")]
-    [InlineData("uz-Cyrl", "Telefon uzildi", "Telefon qayta bog'landi (eskisi uzildi)")] // kirill — lotindan o'giriladi
-    [InlineData("ru", "Телефон отвязан", "Телефон привязан заново (старый отвязан)")]
-    public void Phone_and_computer_key_events_have_readable_labels(string lang, string deactivated, string replaced)
+    [InlineData("uz-Latn", "Telefon uzildi", "Telefon qayta bog'landi (eskisi uzildi)", "Telefon qayta bog'landi")]
+    [InlineData("uz-Cyrl", "Telefon uzildi", "Telefon qayta bog'landi (eskisi uzildi)", "Telefon qayta bog'landi")] // kirill — lotindan o'giriladi
+    [InlineData("ru", "Телефон отвязан", "Телефон привязан заново (старый отвязан)", "Телефон привязан заново")]
+    public void Phone_and_computer_key_events_have_readable_labels(string lang, string deactivated, string replaced, string rebound)
     {
         Strings.SetLanguage(UiLanguages.Parse(lang));
         try
         {
             if (lang == "uz-Cyrl")
-                (deactivated, replaced) = (UzCyrillic.FromLatin(deactivated), UzCyrillic.FromLatin(replaced));
-            var labels = new[] { "Device.Deactivated", "Device.Replaced", "ApiKey.Revoked", "ApiKey.Replaced" }.Select(Strings.AuditActionV2).ToList();
+                (deactivated, replaced, rebound) = (UzCyrillic.FromLatin(deactivated), UzCyrillic.FromLatin(replaced), UzCyrillic.FromLatin(rebound));
+            var labels = new[] { "Device.Deactivated", "Device.Replaced", "ApiKey.Revoked", "ApiKey.Replaced", "Device.Rebound" }.Select(Strings.AuditActionV2).ToList();
             labels.Take(2).Should().Equal(deactivated, replaced);
+            labels[4].Should().Be(rebound, "0.3.5: bitta telefon — bitta qator, qayta bog'landi");
             labels.Should().OnlyHaveUniqueItems()
-                .And.NotContain(l => l.Contains("Device") || l.Contains("ApiKey") || l.Contains("Deactivated") || l.Contains("Replaced") || l.Contains("Revoked"),
-                    "xom nom chiqmaydi");
+                .And.NotContain(l => l.Contains("Device") || l.Contains("ApiKey") || l.Contains("Deactivated") || l.Contains("Replaced") || l.Contains("Revoked")
+                    || l.Contains("Rebound"), "xom nom chiqmaydi");
             labels[2].Should().NotContain(Strings.AuditField("Revoked"), "kalit bekor qilish — seans emas");
             if (lang != "uz-Latn")
                 labels.Should().OnlyContain(l => !l.Any(c => char.IsAsciiLetter(c)), $"{lang}: tarjima qilingan");
