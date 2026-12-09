@@ -45,7 +45,7 @@ Server CLI: `docker exec <konteyner> dotnet Oylik.Server.dll admin …` (chiqish
 6. **Vaqt zonasi:** har desktop va agent kompyuterida Windows vaqt zonasi = o'rnatma zonasi (server `Oylik:TimeZone`, sukut
    Asia/Tashkent).
 7. **Ma'lumot papkalari:** har desktop kompyuterda Oylik ma'lumot papkasi aniqlanadi — `OYLIK_HOME` (Machine) o'rnatilgan bo'lsa o'sha,
-   aks holda `%LOCALAPPDATA%\Oylik`. Agent uchun alohida neytral papka tanlanadi (masalan `<Oylik papkasi>gent-data`) — desktop
+   aks holda `%LOCALAPPDATA%\Oylik`. Agent uchun alohida neytral papka tanlanadi (masalan `<Oylik papkasi>\agent-data`) — desktop
    papkasi bilan bir xil EMAS.
 8. **Dev mashqida qo'shimcha:** xizmatni bir foydalanuvchi (Admin, SSH) `--home <papka>` bilan o'rnatadi, Sozlamalar'ni boshqa
    (konsoldagi oddiy) foydalanuvchi ochadi va server/terminal qo'shadi — ishlashi tasdiqlanadi.
@@ -78,13 +78,35 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    yorliqlari yangisi bilan almashtiriladi (eski exe qolsa — yangi bo'sh lokal baza ochadi, chalg'itadi). `Oylik.exe` o'rnatish ekranini ochadi →
    **«Yangi o'rnatma (ro'yxatdan o'tish)»** → server manzili, o'rnatma nomi, ro'yxat kaliti (foydalanuvchi teradi) → admin paroli
    BIR MARTA ekranda ko'rinadi — foydalanuvchi o'zi saqlaydi. Kirish → Sozlamalar → **«Agent uchun kod»** (faqat Admin; 10 daqiqa).
-5. **[SSH, so'ng ekran] Yangi agent — agent kompyuterida (0-bo'lim 5-band), Windows xizmati** (login'siz ishlaydi, LocalSystem;
-   sirlar DPAPI LocalMachine — xizmat ham, tray ham o'qiydi): `Oylik.Agent.exe` doimiy papkaga; agent ma'lumot papkasi (0-bo'lim
-   7-band) yaratiladi, ruxsati: SYSTEM va konsoldagi foydalanuvchi — o'zgartirish. Admin konsolida
-   `Oylik.Agent.exe --install-service --home "<agent papkasi>"` — `--home` MAJBURIY (berilmasa papka o'rnatayotgan foydalanuvchi
-   profilidan yoki desktopning `OYLIK_HOME` idan olinadi — tray boshqa papkani ochadi). Tray: barcha foydalanuvchilar Startup'iga
-   `"<exe>" --tray --home "<agent papkasi>"` yorlig'i (installer chiqishida aynan shu qator); konsoldagi foydalanuvchi uni ochadi →
-   «Sozlamalar…». Eski agent papkasi ISHLATILMAYDI (yangi, bo'sh agent bazasi).
+5. **[SSH, so'ng ekran] Yangi agent — agent kompyuterida (0-bo'lim 5-band), Windows xizmati** (login'siz ishlaydi, LocalSystem).
+   Tray (sozlamalar oynasi) sozlamani O'ZI faylga yozadi (`agent.json`, `agent.secrets`, `agent.db`), xizmatga faqat «uyg'on»
+   yuboradi — shuning uchun konsoldagi foydalanuvchiga agent papkasida o'zgartirish huquqi kerak. Sirlar DPAPI LocalMachine bilan
+   shifrlangan — shu kompyuterdagi istalgan jarayon ochadi, ularni faqat papka ruxsati himoya qiladi (meros ruxsat O'CHIRILADI).
+   Admin SSH, PowerShell (`--install-service` dan OLDIN — o'rnatish darhol papkada fayl yaratadi):
+   ```
+   $exeDir = "C:\Program Files\Oylik Agent"      # exe — oddiy foydalanuvchi almashtira olmaydigan joyda (xizmat LocalSystem)
+   $exe    = "$exeDir\Oylik.Agent.exe"
+   $home   = "<agent papkasi>"                    # 0-bo'lim 7-band; desktop papkasi EMAS
+   $user   = (Get-CimInstance Win32_ComputerSystem).UserName   # konsoldagi foydalanuvchi; bo'sh bo'lsa — foydalanuvchidan so'rang
+   New-Item -ItemType Directory -Force $exeDir, $home | Out-Null
+   Copy-Item <paket>\Oylik.Agent.exe $exe
+   icacls $exeDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
+   icacls $home   /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "${user}:(OI)(CI)M"
+   icacls $home                                   # faqat 3 qator: SYSTEM, Administrators, konsol foydalanuvchisi
+   $p = Start-Process $exe -ArgumentList "--install-service --home `"$home`"" -Wait -PassThru; $p.ExitCode   # 0 kutiladi
+   sc.exe qc OylikAgent                           # BINARY_PATH_NAME: --service --home "<agent papkasi>"
+   $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Oylik Agent.lnk")
+   $s.TargetPath = $exe; $s.Arguments = "--tray --home `"$home`""; $s.WorkingDirectory = $exeDir; $s.Save()
+   query user                                     # faqat konsol sessiyasi; boshqalari (ochiq qolgan RDP) — logoff <id>
+   ```
+   `--home` MAJBURIY (berilmasa papka o'rnatayotgan foydalanuvchi profilidan yoki desktopning `OYLIK_HOME` idan olinadi).
+   Qayta o'rnatish kerak bo'lsa — avval `--uninstall-service`. SSH sessiyasi xizmat bilan gaplasha olmaydi (pipe faqat interaktiv
+   foydalanuvchiga) — sozlash faqat ekranda. Tray qulfi butun kompyuter uchun bitta: boshqa sessiyada ochiq tray bo'lsa, konsolda
+   ikonka chiqmaydi — shuning uchun `query user`.
+   [ekran] Konsoldagi foydalanuvchi qayta kiradi (yoki yorliqni ochadi) → tray ikonka → «Sozlamalar…». Tekshiruv [SSH]:
+   `Get-Process Oylik.Agent -IncludeUserName` — 2 jarayon: SYSTEM (xizmat) va konsol foydalanuvchisi (tray). Eski agent papkasi
+   ISHLATILMAYDI (yangi, bo'sh agent bazasi). `agent.secrets` boshqa kompyuterda ochilmaydi — zaxiradan boshqa PC'da tiklansa server
+   kaliti va terminal paroli qayta kiritiladi.
    - Sozlamalar → **Server**: manzil + agent ulanish kodi → ulandi (yangi agentda terminal yo'q — eski o'rnatma tekshiruvi
      ishlamaydi, to'siqsiz ulanadi).
    - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** = joriy oyning 1-sanasidan bugungacha kunlar + 1
