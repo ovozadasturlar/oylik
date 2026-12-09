@@ -614,16 +614,62 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         (await _store.GetCursorAsync(FakeHikTerminal.Serial)).Should().Be(0);
     }
 
-    /// <summary>So'rovlarni sanaydi va qaysi hostga ketganini eslab qoladi — manzil almashuvi tekshiruvi uchun.</summary>
+    /// <summary>
+    /// 0.3.5 (Fable ko'rigi 1): xizmat + tray — ikki jarayon, bitta agent.db, har birida o'z <see cref="AgentStore"/>. Holatni (LastSyncAt) xizmat
+    /// yozadi: tray'ning nusxasi eskiradi. (a) tray'ning «null» yozuvi (JOIN: LastSyncAt/EmployeesSyncedAt = null) eskirgan nusxada no-op bo'lmaydi;
+    /// (b) Sozlamalar oynasi (model) xizmat yozgan holatni ko'radi — «Davom et» shunga bog'liq.
+    /// </summary>
+    [Fact]
+    public async Task Tray_process_sees_and_resets_state_written_by_the_service_process()
+    {
+        using var tray = new AgentStore(new AppPaths(_home));
+        await tray.OpenAsync();
+        var synced = _server.Clock.GetUtcNow();
+        await _store.UpdateCursorAsync(s => { s.LastSyncAt = synced; s.EmployeesSyncedAt = synced; });
+
+        await tray.UpdateStateAsync(s => { s.LastSyncAt = null; s.EmployeesSyncedAt = null; }); // ApplyJoinAsync kabi — tray'da ular hali null
+        await _store.RefreshAsync();
+        _store.State.LastSyncAt.Should().BeNull("tray'ning null yozuvi bazaga yetdi");
+        _store.State.EmployeesSyncedAt.Should().BeNull();
+
+        await _store.UpdateCursorAsync(s => s.LastSyncAt = synced.AddMinutes(1)); // xizmatning keyingi tick'i
+        var model = new AgentSettingsModel(tray, _server.Clock);
+        (await model.LoadAsync()).EmployeesSynced.Should().BeTrue("xizmat yozgan LastSyncAt tray oynasida ko'rinadi");
+        tray.State.LastSyncAt.Should().Be(synced.AddMinutes(1));
+    }
+
+    /// <summary>
+    /// 6.1 + Fable ko'rigi 1: server kimligini (ServerId) xizmat o'rgandi — tray oynasi ochilganidan keyin. Tray'dan boshqa ID'li serverga
+    /// ulanish baribir «boshqa server» deb to'xtaydi (kod/kalit yuborilmaydi), eskirgan «ID yo'q» nusxa bilan jim ulanib ketmaydi.
+    /// </summary>
+    [Fact]
+    public async Task Tray_join_checks_the_server_id_the_service_learned_after_the_window_opened()
+    {
+        var (main, installationId) = await _server.RegisterAsync();
+        using var tray = new AgentStore(new AppPaths(_home));
+        await tray.OpenAsync();
+        var model = new AgentSettingsModel(tray, _server.Clock, serverHttp: _ => _http, terminalClientFactory: TerminalClient);
+        await model.LoadAsync();
+        await _store.UpdateCursorAsync(st => st.ServerId = Guid.NewGuid()); // xizmat: OnServerIdLearned (avvalgi server)
+
+        var r = await model.JoinAsync(null, _http.BaseAddress!.ToString(), installationId.ToString(), await JoinCodeAsync(main, installationId));
+        r.Outcome.Should().Be(AgentJoinOutcome.DifferentServer);
+        tray.Secrets.ServerApiKey.Should().BeNull("ulanmadi");
+    }
+
     /// <summary>
     /// 0.3.5 F6 qabul testi — mijozda toza o'rnatma, manba terminal: bo'sh o'rnatma (0 xodim) + yangi agent (terminalsiz) → JOIN tekshiruvsiz →
     /// terminal (12 foydalanuvchi yuzi bilan, 1 tasi ismsiz; eski va yangi tanishlar) qo'shiladi → «Davom et»gacha terminalga hech narsa
     /// yozilmaydi/o'chirilmaydi → «Davom et» → serverda 11 xodim (tabel = EmployeeNo, ism — terminaldagi), yuzlari serverga ko'chadi,
     /// terminalda 12 yuz JOYIDA (UploadFace/yuz o'chirish/foydalanuvchi o'chirish yo'q, ismlar qayta yozilmaydi), faqat N kunlik tanishlar
     /// yetadi; keyingi tick'larda ham tegilmaydi; desktopda 1, 2, 7 nofaol qilinsa — faqat o'sha uchtasi terminaldan o'chadi.
+    /// <paramref name="trayProcess"/> — xizmat + tray (mijozdagi rejim): Sozlamalar oynasi o'z AgentStore'i bilan (o'sha agent.db), sikl —
+    /// xizmatniki; «Davom et» xizmat yozgan holatdan (LastSyncAt) ko'rinadi (Fable ko'rigi 1).
     /// </summary>
-    [Fact]
-    public async Task Clean_install_takes_people_and_faces_from_the_terminal_without_touching_it()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Clean_install_takes_people_and_faces_from_the_terminal_without_touching_it(bool trayProcess)
     {
         var (main, installationId) = await _server.RegisterAsync(); // 0 xodim
         var url = _http.BaseAddress!.ToString();
@@ -644,12 +690,18 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         _terminal.Events.Add((5, "3", now.AddHours(-2)));
         var users = _terminal.Users.ToDictionary(u => u.Key, u => u.Value);
 
-        var model = Model();
+        using var tray = trayProcess ? new AgentStore(new AppPaths(_home)) : null;
+        if (tray is not null)
+            await tray.OpenAsync();
+        var model = new AgentSettingsModel(tray ?? _store, _server.Clock, serverHttp: _ => _http, terminalClientFactory: TerminalClient);
         await model.LoadAsync();
         var join = await model.JoinAsync(null, url, installationId.ToString(), await JoinCodeAsync(main, installationId));
         join.Outcome.Should().Be(AgentJoinOutcome.Joined, join.Error);
         join.Check.Should().BeNull("bo'sh agent — moslik tekshiruvi (G3) yo'q");
         (await model.SaveTerminalAsync("192.0.2.10", "pass", enabled: true, requireConfirm: false, initialLookBackDays: 3)).Ok.Should().BeTrue();
+        (await model.LoadAsync()).NeedsImportConfirmation.Should().BeFalse("xodimlar serverdan hali tortilmagan");
+        if (tray is not null)
+            _store.ConfigFile.Load().Ok.Should().BeTrue(); // xizmatdagi agent.json kuzatuvchisi (1 s) o'rniga — tray yozgan manzil/terminal
 
         using var bridge = Bridge();
         for (var i = 0; i < 3; i++)
@@ -798,6 +850,7 @@ public sealed class AgentSettingsTests : IAsyncLifetime
         }
     }
 
+    /// <summary>So'rovlarni sanaydi va qaysi hostga ketganini eslab qoladi — manzil almashuvi tekshiruvi uchun.</summary>
     private sealed class CountingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         public int Requests { get; private set; }

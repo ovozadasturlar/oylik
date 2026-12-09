@@ -202,8 +202,21 @@ public sealed class AgentSettingsModel(
         return Current = await SnapshotAsync(ct);
     }
 
+    /// <summary>
+    /// Holat bazadan qayta o'qiladi: xizmat + tray topologiyasida tray (shu model) o'z <see cref="AgentStore"/>'ida, <c>LastSyncAt</c>,
+    /// <c>ServerId</c> va boshqalarni esa xizmat o'z jarayonida yozadi — <see cref="AgentStore.State"/> (xotira nusxasi) eskirgan bo'ladi.
+    /// </summary>
+    private async Task RefreshStateAsync(CancellationToken ct)
+    {
+        if (!store.IsOpen)
+            await store.OpenAsync(ct);
+        else
+            await store.RefreshAsync(ct);
+    }
+
     private async Task<AgentSettingsSnapshot> SnapshotAsync(CancellationToken ct)
     {
+        await RefreshStateAsync(ct);
         var s = store.State;
         var config = store.Config;
         var employees = await store.RunAsync(db => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync(db.Employees, ct), ct);
@@ -369,8 +382,7 @@ public sealed class AgentSettingsModel(
         if (joinCode is null)
             return new(AgentJoinOutcome.CodeRequired);
 
-        if (!store.IsOpen)
-            await store.OpenAsync(ct);
+        await RefreshStateAsync(ct); // ServerId/InstallationId — xizmat yozgan bo'lishi mumkin
         _pending = null;
         var name = $"{Environment.MachineName} (agent)";
         try
@@ -605,8 +617,7 @@ public sealed class AgentSettingsModel(
             return new(AgentUrlsOutcome.UrlRequired);
         if (urls == UrlCheck.Invalid)
             return new(AgentUrlsOutcome.UrlInvalid);
-        if (!store.IsOpen)
-            await store.OpenAsync(ct);
+        await RefreshStateAsync(ct);
         if (store.Secrets.ServerApiKeyUnreadable)
             return new(AgentUrlsOutcome.KeyUnreadable);
         if (!store.ServerConfigured)
@@ -805,8 +816,7 @@ public sealed class AgentSettingsModel(
     /// <summary>Tray/oyna tili (agent.db) — "uz-Latn" / "uz-Cyrl" / "ru".</summary>
     public async Task SetLanguageAsync(string code, CancellationToken ct = default)
     {
-        if (!store.IsOpen)
-            await store.OpenAsync(ct);
+        await RefreshStateAsync(ct);
         if (store.State.Language != code)
             await store.UpdateStateAsync(s => s.Language = code, ct);
         Current = await SnapshotAsync(ct);

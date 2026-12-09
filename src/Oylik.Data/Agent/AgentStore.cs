@@ -586,17 +586,29 @@ public sealed class AgentStore : IDisposable
 
     private AgentDbContext Db => _db ?? throw new InvalidOperationException("AgentStore ochilmagan (OpenAsync).");
 
-    /// <summary>Holatni o'zgartirib saqlaydi; <see cref="StateChanged"/> chaqiriladi.</summary>
+    /// <summary>
+    /// Holatni o'zgartirib saqlaydi; <see cref="StateChanged"/> chaqiriladi. Qator avval bazadan qayta o'qiladi: boshqa jarayon (xizmat ↔ tray)
+    /// yozgan ustunlar eskirgan nusxa ustidan o'zgartirilmasin — EF faqat o'zgargan ustunlarni yozadi, eskirgan nusxada esa «null → null»
+    /// o'zgarish emas (bazadagi qiymat qolib ketardi).
+    /// </summary>
     public async Task UpdateStateAsync(Action<AgentState> change, CancellationToken ct = default)
     {
         await RunAsync(async db =>
         {
-            var row = await db.State.SingleAsync(ct);
+            var row = await FreshStateRowAsync(db, ct);
             change(row);
             await db.SaveChangesAsync(ct);
             Volatile.Write(ref _state, Clone(row));
         }, ct);
         StateChanged?.Invoke();
+    }
+
+    /// <summary>Holat qatori — EF kuzatayotgan nusxa bazadagi joriy qiymatlar bilan (boshqa jarayon yozgan bo'lishi mumkin).</summary>
+    private static async Task<AgentState> FreshStateRowAsync(AgentDbContext db, CancellationToken ct)
+    {
+        var row = await db.State.SingleAsync(ct);
+        await db.Entry(row).ReloadAsync(ct);
+        return row;
     }
 
     /// <summary>
@@ -607,8 +619,7 @@ public sealed class AgentStore : IDisposable
     {
         await RunAsync(async db =>
         {
-            var row = await db.State.SingleAsync(ct);
-            await db.Entry(row).ReloadAsync(ct);
+            var row = await FreshStateRowAsync(db, ct);
             Volatile.Write(ref _state, Clone(row));
         }, ct);
         Secrets.Reload();
