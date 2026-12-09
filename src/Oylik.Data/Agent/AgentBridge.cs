@@ -25,6 +25,18 @@ public sealed record AgentBridgeOptions
     /// <summary>Har pollda shuncha orqadagi voqealar qayta ko'riladi (kursor bo'yicha filtrlanadi).</summary>
     public TimeSpan EventsLookBack { get; init; } = TimeSpan.FromDays(2);
 
+    /// <summary>
+    /// 0.3.5 W: agent uzoq to'xtagan bo'lsa poll oynasi oxirgi muvaffaqiyatli polldan beri (+1 soat) kengayadi, lekin shundan oshmaydi
+    /// (terminal xotirasi); oshsa — o'qiladigani o'qiladi, holatda va logda ochiq yozuv.
+    /// </summary>
+    public TimeSpan EventsMaxLookBack { get; init; } = TimeSpan.FromDays(35);
+
+    /// <summary>W: oxirgi poll vaqti agent.db ga shu oraliqda yoziladi (har 10 s pollda emas); 1 soatlik zaxira buni qoplaydi.</summary>
+    public TimeSpan PolledSaveInterval { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>W: «N kun uzilish …» yozuvi terminal holatida (LastError) shuncha vaqt ko'rinadi.</summary>
+    public TimeSpan GapNoticeDuration { get; init; } = TimeSpan.FromDays(7);
+
     /// <summary>Yetkazilgan tanishlar shundan eski bo'lsa tozalanadi.</summary>
     public TimeSpan EventsRetention { get; init; } = TimeSpan.FromDays(3);
 
@@ -143,6 +155,9 @@ public sealed class AgentBridge(
         public bool? RequireConfirm;
         /// <summary>Jarayonda agent.json rejimi terminalga bir marta qo'llandi (keyin faqat farq bo'lsa).</summary>
         public bool ModeApplied;
+        /// <summary>W: «N kun uzilish — … o'qilmadi» (terminal holatida <see cref="GapNoticeUntil"/> gacha).</summary>
+        public string? GapNotice;
+        public DateTimeOffset GapNoticeUntil;
         public int? ClockDriftSec;
         public bool DriftWarned;
         /// <summary>Avtomatik tuzatish qachon bo'ldi (kuniga bir marta).</summary>
@@ -510,7 +525,7 @@ public sealed class AgentBridge(
                     var statuses = store.Config.Terminals.Where(t => t.Serial.Length > 0 && dtos.Any(d => d.Serial == t.Serial)).Select(t =>
                     {
                         var rt = RuntimeOf(t.Key);
-                        return new V2.TerminalStatusV2Dto(t.Serial, t.Enabled && rt.Connected, rt.LastSeenAt, t.Enabled ? rt.Error : "o'chiq (agent sozlamasi)",
+                        return new V2.TerminalStatusV2Dto(t.Serial, t.Enabled && rt.Connected, rt.LastSeenAt, t.Enabled ? LastErrorOf(rt, now) : "o'chiq (agent sozlamasi)",
                             rt.UserCount, rt.FacedTabels.Count, rt.ClockDriftSec, AgentAttendance.DeviceId(t.Serial));
                     }).ToList();
                     if (statuses.Count > 0)
@@ -755,6 +770,8 @@ public sealed class AgentBridge(
             {
                 var days = store.Config.InitialLookBackDays;
                 var lookBack = initial && days > 0 ? TimeSpan.FromDays(days) : _options.EventsLookBack;
+                if (!initial)
+                    lookBack = CatchUpLookBack(terminal, rt, cursorRow, now, lookBack);
                 var recent = await client.FetchFaceEventsAsync(now - lookBack, now.AddMinutes(1), 0, ct);
                 var maxRecent = recent.Count > 0 ? recent.Max(e => e.SerialNo) : 0;
                 if (!initial && recent.Count > 0 && maxRecent < cursor)
@@ -787,6 +804,9 @@ public sealed class AgentBridge(
                         _log($"Terminaldan {added} yangi tanish ({terminal.Name})");
                 }
                 rt.LastPollAt = now;
+                // W: tanishlar saqlangach — oxirgi muvaffaqiyatli poll (keyingi ishga tushishda oyna shundan beri).
+                if ((cursorRow is not null || added > 0) && (cursorRow?.PolledAt is not { } saved || now - saved >= _options.PolledSaveInterval))
+                    await store.MarkPolledAsync(key, now, ct);
             }
             return new TerminalOutcome(terminal, true, null, info, written, added, facesImported, import, serverError);
         }
@@ -802,6 +822,39 @@ public sealed class AgentBridge(
         {
             client?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// 0.3.5 W: oddiy poll oynasi — odatda <see cref="AgentBridgeOptions.EventsLookBack"/> (2 kun). Oxirgi muvaffaqiyatli polldan
+    /// (shu jarayonda — xotirada; qayta ishga tushgach — bazada <see cref="TerminalCursor.PolledAt"/>, 0.3.4 bazasida u yo'q — kursor
+    /// yangilangan vaqt) beri undan ko'p o'tgan bo'lsa — agent to'xtagan yoki terminal tarmoqdan uzilgan (u tanishlarni baribir yozadi) —
+    /// shu vaqtdan +1 soat, <see cref="AgentBridgeOptions.EventsMaxLookBack"/> gacha: oradagi tanishlar jim yo'qolmasin (kursordan
+    /// keyingilari olinadi, allaqachon yetkazilgani serverda takror). Chegaradan oshsa — log va terminal holatida ochiq yozuv.
+    /// </summary>
+    private TimeSpan CatchUpLookBack(TerminalConfig terminal, TerminalRuntime rt, TerminalCursor? cursorRow, DateTimeOffset now, TimeSpan lookBack)
+    {
+        if ((rt.LastPollAt ?? cursorRow?.PolledAt ?? cursorRow?.UpdatedAt) is not { } last)
+            return lookBack; // hali hech o'qilmagan — kursor ham yo'q (dastlabki import yo'li)
+        var needed = now - last + TimeSpan.FromHours(1);
+        if (needed <= lookBack)
+            return lookBack;
+        if (needed <= _options.EventsMaxLookBack)
+        {
+            _log($"Terminal ({terminal.Name}) {(now - last).TotalDays:0.#} kun o'qilmagan edi — {needed.TotalDays:0.#} kunlik tanishlar o'qiladi");
+            return needed;
+        }
+        var from = TimeZoneInfo.ConvertTime(now - _options.EventsMaxLookBack, TimeZoneInfo.Local);
+        rt.GapNotice = $"{(int)(now - last).TotalDays} kun uzilish — {from:dd.MM.yyyy} dan oldingi tanishlar o'qilmadi";
+        rt.GapNoticeUntil = now + _options.GapNoticeDuration;
+        _log($"Terminal ({terminal.Name}): {rt.GapNotice} (terminaldan {_options.EventsMaxLookBack.TotalDays:0} kunlik tanishlar o'qiladi)");
+        return _options.EventsMaxLookBack;
+    }
+
+    /// <summary>Terminal holati (server, LastError): ulanish xatosi va W uzilish yozuvi (muddati o'tmagan bo'lsa) — birga, qisqa.</summary>
+    private static string? LastErrorOf(TerminalRuntime rt, DateTimeOffset now)
+    {
+        var gap = rt.GapNotice is not null && now < rt.GapNoticeUntil ? rt.GapNotice : null;
+        return rt.Error is null ? gap : gap is null ? rt.Error : $"{rt.Error}; {gap}";
     }
 
     private static bool NeedsWrite(AgentEmployee e, TerminalEmployee? mark) =>

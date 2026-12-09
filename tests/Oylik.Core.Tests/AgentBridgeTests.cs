@@ -460,6 +460,123 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsLookBack);
     }
 
+    // ---------- 0.3.5 W: uzoq to'xtash — oradagi tanishlar jim yo'qolmaydi ----------
+
+    /// <summary>
+    /// W: agent 5 kun to'xtagan (yoki ishlab turib terminalga 5 kun yetolmagan — terminal tanishlarni baribir yozadi): keyingi poll
+    /// oxirgi muvaffaqiyatli polldan beri (+1 soat) o'qiydi — hamma oradagi tanish yetadi; serverda allaqachon bori — takror (yetkazilgan).
+    /// Keyin oddiy 10 s poll yana 2 kunlik oynada (ortiqcha og'ir so'rov yo'q).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Five_days_without_polling_reads_the_whole_gap(bool agentRestarted)
+    {
+        _terminal.FilterByTime = true;
+        _clock.Now = At(18);
+        _terminal.Events.Add((1, "1", At(8), null));
+        var bridge = Bridge();
+        try
+        {
+            (await bridge.TickAsync()).EventsAdded.Should().Be(1, "dastlabki import");
+            _clock.Now += TimeSpan.FromSeconds(10);
+            await bridge.TickAsync();
+            _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsLookBack, "oddiy poll — 2 kun");
+            var lastPoll = _clock.Now;
+
+            for (var d = 1; d <= 5; d++)
+                _terminal.Events.Add((1 + d, "1", At(8).AddDays(d), null)); // to'xtagan paytdagi tanishlar (har kuni bittadan)
+            _server.SeenTaps.Add((FakeTerminal.Serial, 2, At(8).AddDays(1).UtcTicks)); // 2-tanish serverda allaqachon bor
+            if (agentRestarted)
+            {
+                bridge.Dispose();
+                _clock.Now = At(18).AddDays(5).AddMinutes(30);
+                bridge = Bridge();
+            }
+            else
+            {
+                _terminal.Online = false; // agent ishlayapti, terminal tarmoqda yo'q
+                _clock.Now = At(18).AddDays(1);
+                (await bridge.TickAsync()).TerminalConnected.Should().BeFalse();
+                _terminal.Online = true;
+                _clock.Now = At(18).AddDays(5).AddMinutes(30);
+            }
+            var tick = await bridge.TickAsync();
+            // Qayta ishga tushgach — bazadagi vaqt (10 daqiqada bir yoziladi: 18:00 dagi poll); ishlab turganda — xotiradagi oxirgi poll.
+            var since = agentRestarted ? At(18) : lastPoll;
+            _terminal.EventQueriesFrom[^1].Should().Be(since - TimeSpan.FromHours(1), "oxirgi muvaffaqiyatli polldan beri, +1 soat");
+            tick.EventsAdded.Should().Be(5, "5 kunlik hamma tanish");
+            tick.EventsSent.Should().Be(5, "serverda bori ham yetkazilgan hisoblanadi");
+            _server.Taps.Select(t => t.SerialNo).Should().Equal(1L, 3L, 4L, 5L, 6L);
+            (await Cursor()).Should().Be(6);
+
+            _clock.Now += TimeSpan.FromSeconds(10);
+            await bridge.TickAsync();
+            _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsLookBack, "keyingi poll — yana 2 kun");
+        }
+        finally
+        {
+            bridge.Dispose();
+        }
+    }
+
+    /// <summary>W: 40 kun uzilish — terminal xotirasi chegarasi (35 kun) o'qiladi, qolgani yo'qolganini terminal holati (LastError) va log aytadi.</summary>
+    [Fact]
+    public async Task Gap_longer_than_35_days_reads_35_days_and_says_what_was_not_read()
+    {
+        _terminal.FilterByTime = true;
+        _clock.Now = At(18);
+        _terminal.Events.Add((1, "1", At(8), null));
+        using (var first = Bridge())
+            (await first.TickAsync()).EventsAdded.Should().Be(1);
+
+        _terminal.Events.Add((2, "1", At(8).AddDays(2), null)); // 35 kundan eski — terminal oynasidan tashqarida
+        _terminal.Events.Add((3, "1", At(8).AddDays(39), null));
+        _clock.Now = At(18).AddDays(40);
+        var log = new List<string>();
+        using var bridge = Bridge(log: log);
+        var tick = await bridge.TickAsync();
+        _terminal.EventQueriesFrom[^1].Should().Be(_clock.Now - bridge.Options.EventsMaxLookBack);
+        tick.EventsAdded.Should().Be(1, "35 kun ichidagi tanish");
+        var from = TimeZoneInfo.ConvertTime(_clock.Now - bridge.Options.EventsMaxLookBack, TimeZoneInfo.Local).ToString("dd.MM.yyyy");
+        var notice = $"40 kun uzilish — {from} dan oldingi tanishlar o'qilmadi";
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().Be(notice);
+        _server.TerminalStatuses[FakeTerminal.Serial].Online.Should().BeTrue();
+        log.Should().Contain(l => l.Contains(notice));
+
+        // Yozuv bir hafta ko'rinadi, keyin holat toza.
+        _clock.Now += bridge.Options.GapNoticeDuration;
+        await bridge.TickAsync();
+        _server.TerminalStatuses[FakeTerminal.Serial].LastError.Should().BeNull();
+    }
+
+    /// <summary>W: 0.3.4 bazasi (TerminalCursors'da PolledAt yo'q) ochiladi — ustun qo'shiladi, kursor joyida, versiya o'sha (eski agentga qaytish xavfsiz).</summary>
+    [Fact]
+    public async Task Agent_db_without_polled_at_opens_and_keeps_the_cursor()
+    {
+        await _store.SetCursorAsync(FakeTerminal.Serial, 42);
+        _store.Dispose();
+        SqliteConnection.ClearAllPools();
+        var path = Path.Combine(_root, "agent.db");
+        await using (var raw = new SqliteConnection($"Data Source={path}"))
+        {
+            await raw.OpenAsync();
+            await using var cmd = raw.CreateCommand();
+            cmd.CommandText = "ALTER TABLE TerminalCursors DROP COLUMN PolledAt;";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        SqliteConnection.ClearAllPools();
+
+        _store = new AgentStore(path);
+        await _store.OpenAsync();
+        _store.State.SchemaVersion.Should().Be(5, "versiya oshmadi — 0.3.4 agent bazani qayta yaratmaydi");
+        var row = await _store.GetCursorRowAsync(FakeTerminal.Serial);
+        row!.LastSerialNo.Should().Be(42);
+        row.PolledAt.Should().BeNull();
+        await _store.MarkPolledAsync(FakeTerminal.Serial, _clock.Now);
+        (await _store.GetCursorRowAsync(FakeTerminal.Serial))!.PolledAt.Should().Be(_clock.Now);
+    }
+
     // ---------- Bosqich 8 §0.3: «Dastlabki import: N kun» (B4 G2: agent.json initialLookBackDays) ----------
 
     [Fact]
@@ -1446,6 +1563,8 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         public List<(long Serial, string EmployeeNo, DateTimeOffset Time, string? Status)> Events { get; } = [];
         /// <summary>Oxirgi AcsEvent so'rovining startTime — qancha orqadan so'ralgani (dastlabki import tekshiruvi).</summary>
         public List<DateTimeOffset> EventQueriesFrom { get; } = [];
+        /// <summary>W: haqiqiy terminal kabi faqat so'ralgan oraliqdagi voqealarni qaytaradi (standart — hammasi, eski testlar uchun).</summary>
+        public bool FilterByTime { get; set; }
         public string? AttendanceMode { get; private set; }
         public byte[] CaptureJpeg { get; set; } = [0xFF, 0xD8];
 
@@ -1472,9 +1591,15 @@ public sealed class AgentBridgeTests : IAsyncLifetime
             }
             if (path.EndsWith("/ISAPI/AccessControl/AcsEvent", StringComparison.Ordinal))
             {
+                DateTimeOffset from, to;
                 using (var q = JsonDocument.Parse(body))
-                    EventQueriesFrom.Add(DateTimeOffset.Parse(q.RootElement.GetProperty("AcsEventCond").GetProperty("startTime").GetString()!, System.Globalization.CultureInfo.InvariantCulture));
-                var list = Events.Select(e => new Dictionary<string, object?>
+                {
+                    var cond = q.RootElement.GetProperty("AcsEventCond");
+                    from = DateTimeOffset.Parse(cond.GetProperty("startTime").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+                    to = DateTimeOffset.Parse(cond.GetProperty("endTime").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+                    EventQueriesFrom.Add(from);
+                }
+                var list = Events.Where(e => !FilterByTime || (e.Time >= from && e.Time <= to)).Select(e => new Dictionary<string, object?>
                 {
                     ["serialNo"] = e.Serial, ["employeeNoString"] = e.EmployeeNo, ["name"] = "X",
                     ["time"] = e.Time.ToString("yyyy-MM-ddTHH:mm:sszzz"), ["attendanceStatus"] = e.Status,

@@ -20,6 +20,8 @@ public sealed class AgentState
     /// 5 — Bosqich 8 §2–3: xom tanishlar outbox'i (<see cref="AgentTap"/>, eski jo'natilmagan voqealar ko'chadi), har terminal uchun
     /// yozuv/yuz belgilari (<see cref="TerminalEmployee"/>), kursor Epoch, lokal buyruqda terminal kaliti.
     /// Hammasi ALTER TABLE/CREATE TABLE bilan — kesh va kursorlar tozalanmaydi.
+    /// 0.3.5 W: <see cref="TerminalCursor.PolledAt"/> — versiya OSHIRILMADI: nullable ustun, eski agent (0.3.4) uni e'tiborsiz qoldiradi;
+    /// versiya oshsa eski agentga qaytilganda baza «yangiroq» deb qayta yaratilib kursorlar yo'qolardi (30 kunlik qayta import).
     /// </summary>
     public const int CurrentSchemaVersion = 5;
 
@@ -83,6 +85,11 @@ public sealed class TerminalCursor
     /// <summary>§2.6: terminal tarixi tozalanib SerialNo qaytadan boshlansa — Epoch++ va kursor 0 (log uchun; kalitda OccurredAt bor — to'qnashuv yo'q).</summary>
     public int Epoch { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
+    /// <summary>
+    /// 0.3.5 W: oxirgi muvaffaqiyatli poll (terminaldan voqealar o'qildi) — agent soati. Agent uzoq to'xtasa keyingi poll shu vaqtdan
+    /// beri o'qiydi (2 kunlik oyna emas). Har pollda emas, oraliq bilan yoziladi.
+    /// </summary>
+    public DateTimeOffset? PolledAt { get; set; }
 }
 
 /// <summary>
@@ -647,6 +654,18 @@ public sealed class AgentStore : IDisposable
     public Task<TerminalCursor?> GetCursorRowAsync(string key, CancellationToken ct = default) =>
         RunAsync(db => db.Cursors.AsNoTracking().FirstOrDefaultAsync(c => c.Key == key, ct), ct);
 
+    /// <summary>
+    /// 0.3.5 W: terminaldan voqealar muvaffaqiyatli o'qildi — vaqtni kursor qatoriga yozadi. Qator yo'q bo'lsa (kursor 0) yozilmaydi:
+    /// kursorsiz terminal qayta ishga tushganda baribir dastlabki import qiladi.
+    /// </summary>
+    public Task MarkPolledAsync(string key, DateTimeOffset at, CancellationToken ct = default) =>
+        RunAsync(async db =>
+        {
+            var n = await db.Cursors.Where(c => c.Key == key).ExecuteUpdateAsync(s => s.SetProperty(c => c.PolledAt, at), ct);
+            db.ChangeTracker.Clear();
+            return n;
+        }, ct);
+
     /// <summary>§2.6: terminal tarixi tozalangan (SerialNo kamaydi) — Epoch++, kursor 0. Qaytaradi yangi Epoch.</summary>
     public Task<int> ResetCursorEpochAsync(string key, CancellationToken ct = default) =>
         RunAsync(async db =>
@@ -1002,6 +1021,7 @@ public sealed class AgentStore : IDisposable
         ("Commands", "ResultBase64", "ALTER TABLE \"Commands\" ADD COLUMN \"ResultBase64\" TEXT NULL;"),
         ("Commands", "TerminalKey", "ALTER TABLE \"Commands\" ADD COLUMN \"TerminalKey\" TEXT NULL;"),
         ("TerminalCursors", "Epoch", "ALTER TABLE \"TerminalCursors\" ADD COLUMN \"Epoch\" INTEGER NOT NULL DEFAULT 0;"),
+        ("TerminalCursors", "PolledAt", "ALTER TABLE \"TerminalCursors\" ADD COLUMN \"PolledAt\" INTEGER NULL;"),
     ];
 
     /// <summary>Keyin qo'shilgan jadvallar — eski bazada CREATE TABLE IF NOT EXISTS (EF modeli bilan bir xil ustunlar).</summary>
