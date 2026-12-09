@@ -166,9 +166,12 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
 - Davomat: bir nechta xodimda joriy oyning 1-sanasidan beri tanishlar bor — eski serverda yo'q bo'lgan kunlarda ham (ular faqat
   terminaldan qayta o'qiladi); undan oldingi oy tanishlari joriy oy hisobiga kirmaydi.
 - Yangi tanish (terminal oldida) 1 daqiqa ichida Davomatda; telefon «Keldi» — ham.
-- N > 1 bo'lsa: HAR xodim bo'yicha (Davomat, oy ko'rinishi) birinchi voqea — Keldi, juftlar odatdagi smena uzunligida; teskari
-  juftlar (ketish Keldi, ertasi kelish Ketdi — uzun «tungi smena») — o'sha xodimning birinchi kunlari Davomatda qo'lda tuzatiladi
-  (buxgalter, foydalanuvchi tasdig'i bilan); ko'p xodimda bo'lsa — to'xtash, `oylik` ga.
+- N > 1 bo'lsa: HAR xodim bo'yicha (Davomat, oy ko'rinishi) birinchi voqea — Keldi, Keldi vaqti xodimning odatdagi kelish
+  vaqtiga mos (tungi xodim — kechqurun), juftlar odatdagi smena uzunligida. Teskari juftlar (ketish Keldi, keyingi kelish Ketdi)
+  birinchi uzun tanaffusgacha (dam olish kunigacha) davom etadi — dam olishsiz tungi xodimda butun oyna; 12 soatlik tungi smena
+  (20→08) teskarisi 12 soatlik «kunduzgi» (08→20) bo'lib odatiy ko'rinadi, uzunlik bilan emas, Keldi vaqti bilan tekshiriladi
+  (mashqda shunday chiqdi). Tuzatish — Davomatda qo'lda (buxgalter, foydalanuvchi tasdig'i bilan); ko'p xodimda bo'lsa — to'xtash,
+  `oylik` ga.
 - Terminal holatida xato yo'q (LastError bo'sh).
 
 ## 3. Qaytarish
