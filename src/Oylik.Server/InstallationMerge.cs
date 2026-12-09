@@ -77,9 +77,8 @@ public static class InstallationMerge
         return t;
     }
 
-    private static string NameKey(string name) => string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    private static bool SameName(string a, string b) => Domain.NameComparer.Instance.Equals(NameKey(a), NameKey(b));
+    /// <summary>0.3.5: Core <see cref="Domain.NameMatch"/> — harf, bo'shliq, apostrof, kirill↔lotin va so'z tartibi farq qilmaydi.</summary>
+    private static bool SameName(string a, string b) => Domain.NameMatch.Same(a, b);
 
     // ---------- Tahlil ----------
 
