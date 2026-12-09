@@ -306,6 +306,22 @@ public sealed partial class PayrollEngine(AppSettings settings, TimeProvider clo
             Log("Advance", advance.Id, "Amount", NumberText.Money(advance.Amount), null, $"o'chirildi {advance.Date:dd.MM.yyyy}");
     }
 
+    /// <summary>H2: avans summasini almashtirish (Excel importi qayta yuklanganda — o'sha yozuv yangilanadi, ikkinchisi qo'shilmaydi).</summary>
+    public void SetAdvanceAmount(PayrollPeriod period, Advance advance, long amount, string? comment = null)
+    {
+        period.EnsureOpen();
+        if (advance.Kind == AdvanceKind.CarryOverDebt)
+            throw new DomainException(DomainError.CarryOverReadOnly,
+                "O'tgan oydan qarz yozuvini o'zgartirib bo'lmaydi — manba oyni qayta oching.");
+        if (amount <= 0)
+            throw new DomainException(DomainError.InvalidAmount, "Avans summasi 0 dan katta bo'lishi kerak.");
+        if (advance.Amount == amount)
+            return;
+        Log("Advance", advance.Id, "Amount", NumberText.Money(advance.Amount), NumberText.Money(amount),
+            string.IsNullOrWhiteSpace(comment) ? $"{advance.Date:dd.MM.yyyy}" : $"{advance.Date:dd.MM.yyyy} — {comment}");
+        advance.Amount = amount;
+    }
+
     // ---------- Qator qo'shish / olib tashlash ----------
 
     public PayrollLine AddLine(PayrollPeriod period, Employee employee)

@@ -188,9 +188,12 @@ public sealed class IdempotencyV2Tests : IAsyncLifetime
             HttpStatusCode.Conflict, ProblemCodes.IdConflict);
         (await PageAsync(period.Id)).Lines.Single(l => l.FullName == "Sinov Xodim").DaysWorked.Should().Be(10);
 
-        // Kalitsiz (eski klient) — har safar bajariladi
-        (await Ok<ImportResponse>(await _bux.PostAsJsonAsync(ApiV2.Routes.Import, request with { RequestId = null }, Api.Json))).LinesWritten.Should().Be(2);
-        (await PageAsync(period.Id)).Summary.TotalAdvance.Should().Be(400_000);
+        // Kalitsiz (eski klient) — har safar bajariladi (kun 11 yozildi); H2: avans ikkilanmaydi — o'sha «Excel'dan» yozuvi yangilanadi
+        (await Ok<ImportResponse>(await _bux.PostAsJsonAsync(ApiV2.Routes.Import,
+            request with { RequestId = null, Rows = [request.Rows[0] with { DaysWorked = 11 }, request.Rows[1]] }, Api.Json))).LinesWritten.Should().Be(2);
+        var rerun = await PageAsync(period.Id);
+        rerun.Lines.Single(l => l.FullName == "Sinov Xodim").DaysWorked.Should().Be(11, "kalitsiz — qayta bajarildi");
+        rerun.Summary.TotalAdvance.Should().Be(200_000, "qayta import avansni qo'shmaydi");
         await ProblemAsync(await _bux.PostAsJsonAsync(ApiV2.Routes.Import, request with { RequestId = Guid.Empty }, Api.Json),
             HttpStatusCode.BadRequest, ProblemCodes.Validation);
     }

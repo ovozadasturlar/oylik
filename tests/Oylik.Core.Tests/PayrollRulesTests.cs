@@ -464,6 +464,30 @@ public class PayrollRulesTests
             .Should().Throw<DomainException>().Which.Error.Should().Be(DomainError.CarryOverReadOnly);
     }
 
+    /// <summary>H2: avans summasi almashtiriladi (audit eski→yangi); qarz yozuvi, 0 va yopiq oy — rad.</summary>
+    [Fact]
+    public void Advance_amount_is_replaced_with_audit_and_guarded()
+    {
+        var (engine, employee, sep, line) = SeptemberWithDebt();
+        var advance = line.Advances.Single();
+        engine.Audit.Clear();
+
+        engine.SetAdvanceAmount(sep, advance, 800_000, "Excel'dan");
+        (advance.Amount, line.Remainder).Should().Be((800_000L, 200_000L));
+        engine.Audit.Should().ContainSingle().Which.Should().Match<AuditEntry>(a => a.Entity == "Advance" && a.EntityId == advance.Id && a.Field == "Amount"
+            && a.OldValue == NumberText.Money(2_200_000) && a.NewValue == NumberText.Money(800_000) && a.Comment!.Contains("Excel'dan"));
+        engine.SetAdvanceAmount(sep, advance, 800_000);
+        engine.Audit.Should().ContainSingle("o'zgarmagan summa yozilmaydi");
+        engine.Invoking(e => e.SetAdvanceAmount(sep, advance, 0)).Should().Throw<DomainException>().Which.Error.Should().Be(DomainError.InvalidAmount);
+
+        engine.AddAdvance(sep, line, new DateOnly(2026, 9, 11), 1_000_000, null);
+        var oct = engine.Close(sep, null, [employee]).NextPeriod!;
+        engine.Invoking(e => e.SetAdvanceAmount(sep, advance, 900_000)).Should().Throw<DomainException>().Which.Error.Should().Be(DomainError.PeriodClosed);
+        engine.Invoking(e => e.SetAdvanceAmount(oct, oct.FindLine(employee.Id)!.Advances[0], 1))
+            .Should().Throw<DomainException>().Which.Error.Should().Be(DomainError.CarryOverReadOnly);
+        advance.Amount.Should().Be(800_000);
+    }
+
     // ----- R11 -----
 
     [Theory]

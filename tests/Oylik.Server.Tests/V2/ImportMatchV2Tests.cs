@@ -15,12 +15,14 @@ public sealed class ImportMatchV2Tests : IAsyncLifetime
 {
     private readonly TestServer _server = new();
     private HttpClient _bux = null!;
+    private HttpClient _admin = null!;
 
     public async Task InitializeAsync()
     {
         _server.Clock.Now = new DateTimeOffset(2026, 10, 14, 10, 0, 0, TimeSpan.FromHours(5));
         var (_, _, apiKey, password) = await _server.RegisterV2Async();
         var (admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        _admin = admin;
         (await admin.PostAsJsonAsync(ApiV2.Routes.Users, new CreateUserRequest("bux", "bux", UserRole.Buxgalter, "parol-123"), Api.Json)).EnsureSuccessStatusCode();
         (_bux, _) = await _server.LoginV2Async(apiKey, "bux", "parol-123");
     }
@@ -50,6 +52,59 @@ public sealed class ImportMatchV2Tests : IAsyncLifetime
     {
         var period = (await _bux.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Single(p => p.Month == 9);
         return (await _bux.GetFromJsonAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id), Api.Json))!;
+    }
+
+    /// <summary>
+    /// H2: oy faylini qayta import qilish avansni ikkilantirmaydi — qatorning «Excel'dan» avansi (1-kun) yangilanadi (audit eski→yangi),
+    /// fayldagi 0 — o'chiriladi; avvalgi importlar takrorlagan «Excel'dan» avanslari bittaga yig'iladi; qo'lda kiritilgan avans o'zgarmaydi;
+    /// yopiq oy — 409.
+    /// </summary>
+    [Fact]
+    public async Task Reimporting_a_month_updates_the_excel_advance_instead_of_adding_another()
+    {
+        var employee = await CreateAsync("Sinov Avans");
+        static ImportRowDto Row(long advance) => new("Sinov Avans", 6_000_000, 200_000, 20, Advance: advance);
+        async Task<List<AdvanceDto>> AdvancesAsync()
+        {
+            var period = (await _bux.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Single(p => p.Month == 9);
+            return (await _bux.GetFromJsonAsync<List<AdvanceDto>>(ApiV2.Routes.PeriodAdvances(period.Id), Api.Json))!.Where(a => a.EmployeeId == employee.Id)
+                .OrderBy(a => a.CreatedAt).ToList();
+        }
+
+        await ImportAsync(false, Row(500_000));
+        await ImportAsync(false, Row(500_000));
+        var excel = (await AdvancesAsync()).Should().ContainSingle("ikkinchi import avansni qo'shmaydi").Subject;
+        excel.Should().Match<AdvanceDto>(a => a.Amount == 500_000 && a.Date == new DateOnly(2026, 9, 1) && a.Note == "Excel'dan");
+
+        var september = (await _bux.GetFromJsonAsync<List<PeriodDto>>(ApiV2.Routes.Periods, Api.Json))!.Single(p => p.Month == 9);
+        await Ok<AdvanceDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.PeriodAdvances(september.Id),
+            new CreateAdvanceRequest(employee.Id, new DateOnly(2026, 9, 1), 100_000, "Qo'lda"), Api.Json));
+        await ImportAsync(false, Row(700_000));
+        var advances = await AdvancesAsync();
+        advances.Should().HaveCount(2);
+        advances.Single(a => a.Id == excel.Id).Amount.Should().Be(700_000, "o'sha yozuv yangilanadi");
+        advances.Single(a => a.Id != excel.Id).Should().Match<AdvanceDto>(a => a.Amount == 100_000 && a.Note == "Qo'lda", "qo'lda kiritilgan avansga tegilmaydi");
+        var audit = (await _bux.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?limit=500", Api.Json))!.Items;
+        audit.Should().ContainSingle(a => a.Action == "Advance.Amount" && a.OldValue == Oylik.Core.Domain.NumberText.Money(500_000)
+            && a.NewValue == Oylik.Core.Domain.NumberText.Money(700_000));
+
+        await ImportAsync(false, Row(0));
+        (await AdvancesAsync()).Should().ContainSingle().Which.Note.Should().Be("Qo'lda", "fayldagi 0 — Excel avansi o'chiriladi");
+        audit = (await _bux.GetFromJsonAsync<AuditPageDto>($"{ApiV2.Routes.Audit}?limit=500", Api.Json))!.Items;
+        audit.Should().ContainSingle(a => a.Action == "Advance.Amount" && a.OldValue == Oylik.Core.Domain.NumberText.Money(700_000) && a.NewValue == null);
+
+        // Eski xato qoldig'i: bir nechta «Excel'dan» avansi (1-kun) — keyingi import bittaga yig'adi (fayl summasi); boshqa kundagisi — qo'lda
+        foreach (var (day, amount) in new[] { (1, 200_000L), (1, 200_000L), (15, 50_000L) })
+            await Ok<AdvanceDto>(await _bux.PostAsJsonAsync(ApiV2.Routes.PeriodAdvances(september.Id),
+                new CreateAdvanceRequest(employee.Id, new DateOnly(2026, 9, day), amount, "Excel'dan"), Api.Json));
+        await ImportAsync(false, Row(300_000));
+        (await AdvancesAsync()).Select(a => (a.Date.Day, a.Amount, a.Note)).Should().BeEquivalentTo(
+            [(1, 100_000L, "Qo'lda"), (1, 300_000L, "Excel'dan"), (15, 50_000L, "Excel'dan")]);
+
+        (await _admin.PostAsJsonAsync(ApiV2.Routes.ClosePeriod(september.Id), new ClosePeriodRequest(Force: true), Api.Json)).EnsureSuccessStatusCode();
+        var closed = await _bux.PostAsJsonAsync(ApiV2.Routes.Import, new ImportRequest(2026, 9, [Row(900_000)]), Api.Json);
+        closed.StatusCode.Should().Be(HttpStatusCode.Conflict, await closed.Content.ReadAsStringAsync());
+        (await AdvancesAsync()).Select(a => a.Amount).Should().BeEquivalentTo([100_000L, 300_000L, 50_000L]);
     }
 
     [Fact]

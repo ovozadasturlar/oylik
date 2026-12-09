@@ -594,8 +594,7 @@ public static class PayrollEndpoints
                 engine.SetDaysWorked(period, line, row.DaysWorked, "Excel'dan");
                 if (!string.IsNullOrWhiteSpace(row.Note))
                     engine.SetNote(period, line, row.Note.Length > MaxNoteLength ? row.Note[..MaxNoteLength] : row.Note);
-                if (row.Advance > 0)
-                    engine.AddAdvance(period, line, period.Key.FirstDay, row.Advance, "Excel'dan");
+                ApplyExcelAdvance(ws, engine, period, line, row.Advance);
                 written++;
             }
 
@@ -623,6 +622,31 @@ public static class PayrollEndpoints
                 sync.Nudge(caller.InstallationId, SyncTopic.Employees);
             return Results.Ok(response);
         });
+
+    /// <summary>Excel importi yozgan avans izohi (desktop ko'rsatishda tarjima qiladi — Localization).</summary>
+    public const string ExcelAdvanceNote = "Excel'dan";
+
+    /// <summary>
+    /// H2: fayldagi avans — qatorning «Excel'dan» avansi (naqd, oyning 1-kuni, izohi <see cref="ExcelAdvanceNote"/>): bor bo'lsa summasi
+    /// fayldagiga almashtiriladi (audit eski→yangi), fayldagi 0 — o'chiriladi (audit), yo'q bo'lsa — qo'shiladi. Avvalgi importlar takrorlagan
+    /// (bir nechta) «Excel'dan» avanslari bittaga yig'iladi — fayl bir qator uchun bitta summa beradi. Qo'lda kiritilgan avanslarga tegilmaydi.
+    /// </summary>
+    private static void ApplyExcelAdvance(PayrollWorkspace ws, Domain.PayrollEngine engine, Domain.PayrollPeriod period, Domain.PayrollLine line, long amount)
+    {
+        var imported = line.Advances
+            .Where(a => a.Kind == Domain.AdvanceKind.Cash && a.Date == period.Key.FirstDay && a.Note == ExcelAdvanceNote)
+            .OrderBy(a => a.CreatedAt).ThenBy(a => a.Id).ToList();
+        var keep = amount > 0 ? imported.FirstOrDefault() : null;
+        foreach (var advance in imported.Where(a => a != keep))
+        {
+            engine.RemoveAdvance(period, line, advance);
+            ws.Db.Advances.Remove(advance);
+        }
+        if (keep is not null)
+            engine.SetAdvanceAmount(period, keep, amount, ExcelAdvanceNote);
+        else if (amount > 0)
+            engine.AddAdvance(period, line, period.Key.FirstDay, amount, ExcelAdvanceNote);
+    }
 
     /// <summary>So'rov mazmuni (RequestId'siz) — SHA-256 hex.</summary>
     private static string ImportHash(ImportRequest req) =>
