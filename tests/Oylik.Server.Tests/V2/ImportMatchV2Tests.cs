@@ -107,6 +107,39 @@ public sealed class ImportMatchV2Tests : IAsyncLifetime
         (await AdvancesAsync()).Select(a => a.Amount).Should().BeEquivalentTo([100_000L, 300_000L, 50_000L]);
     }
 
+    /// <summary>
+    /// X: ism — NameMatch kaliti bilan (terminaldan lotin, Excel'da kirill — bitta xodim; harf/so'z tartibi farqsiz); q/k farqi — boshqa
+    /// odam (yangi); bitta kalitga ikki faol xodim — bog'lanmaydi va yaratilmaydi, ogohlantirish.
+    /// </summary>
+    [Fact]
+    public async Task Names_match_across_scripts_and_word_order_but_not_q_and_k()
+    {
+        var vali = await CreateAsync("Valiyev Ali");
+        await CreateAsync("Qodirov Sinov");
+        await CreateAsync("Sinov Ikki");
+        await CreateAsync("Ikki Sinov");
+        var before = (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true", Api.Json))!.Count;
+
+        var res = await ImportAsync(false,
+            new ImportRowDto("ВАЛИЕВ АЛИ", 5_000_000, 0, 10),
+            new ImportRowDto("Kodirov Sinov", 4_000_000, 0, 10),
+            new ImportRowDto("Синов Икки", 3_000_000, 0, 10),
+            new ImportRowDto("Ali Valiyev", 1_000_000, 0, 1),
+            new ImportRowDto("Yangi Odam", 2_000_000, 0, 5),
+            new ImportRowDto("Одам Янги", 2_500_000, 0, 6));
+        res.Should().Match<ImportResponse>(r => r.EmployeesCreated == 2 && r.LinesWritten == 3 && r.Skipped == 3);
+        res.Warnings.Should().Contain(w => w.Contains("«Синов Икки»") && w.Contains("2 ta"), "bitta kalitga ikki xodim — noaniq")
+            .And.Contain(w => w.Contains("«Ali Valiyev»") && w.Contains("takror"), "shu fayldagi kirill qator bilan bir odam")
+            .And.Contain(w => w.Contains("«Одам Янги»") && w.Contains("takror"), "fayldagi yangi ism ham kalit bilan — ikkinchi yaratilmaydi");
+
+        var staff = (await _bux.GetFromJsonAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true", Api.Json))!;
+        staff.Should().HaveCount(before + 2).And.ContainSingle(e => e.FullName == "Kodirov Sinov", "q/k — boshqa ism")
+            .And.ContainSingle(e => e.FullName == "Yangi Odam").And.NotContain(e => e.FullName == "Одам Янги");
+        var lines = (await SeptemberAsync()).Lines;
+        lines.Single(l => l.EmployeeId == vali.Id).MonthlySalary.Should().Be(5_000_000, "kirill qator lotin xodimga bog'landi");
+        lines.Should().NotContain(l => l.MonthlySalary == 3_000_000, "noaniq qator hech kimga yozilmadi");
+    }
+
     [Fact]
     public async Task Old_month_file_does_not_change_the_employee_card_but_employees_only_does()
     {

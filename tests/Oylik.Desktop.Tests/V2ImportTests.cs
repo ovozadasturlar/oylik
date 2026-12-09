@@ -171,6 +171,53 @@ public sealed class V2ImportTests : IAsyncLifetime
     }
 
     /// <summary>
+    /// X: ko'rib chiqish server bilan bir kalit (NameMatch) — kirill «ВАЛИЕВ АЛИ» lotin «Valiyev Ali»ga bog'lanadi; q/k farqi — yangi;
+    /// bitta kalitga ikki xodim (so'z tartibi farqli) — takror/noaniq, ogohlantirish, server ham yaratmaydi. Xulosa «Yangi yaratiladi: N».
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Preview_matches_names_with_the_server_key()
+    {
+        var legacy = ClientExcel.ExcelImporter.Read(Sample(), 30);
+        var rows = legacy.Rows.Take(3).ToList();
+        var file = Path.Combine(Path.GetTempPath(), $"oylik-import-{Guid.NewGuid():N}.xlsx");
+        using (var book = new ClosedXML.Excel.XLWorkbook(Sample()))
+        {
+            var sheet = book.Worksheet(legacy.SheetName);
+            sheet.Cell(rows[0].RowNumber, 3).Value = "ВАЛИЕВ АЛИ";
+            sheet.Cell(rows[1].RowNumber, 3).Value = "Kodirov Sinov";
+            sheet.Cell(rows[2].RowNumber, 3).Value = "Синов Икки";
+            book.SaveAs(file);
+        }
+        try
+        {
+            var vali = await _admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest("Valiyev Ali"));
+            foreach (var name in new[] { "Qodirov Sinov", "Sinov Ikki", "Ikki Sinov" })
+                await _admin.PostAsync<EmployeeV2Dto>(ApiV2.Routes.Employees, new CreateEmployeeRequest(name));
+
+            var vm = await DialogAsync(new MonthKey(2026, 10));
+            vm.ReadFile(file);
+            vm.Rows.Single(r => r.Row.FullName == "ВАЛИЕВ АЛИ").Match.Should().Be(ImportMatch.Linked);
+            vm.Rows.Single(r => r.Row.FullName == "Kodirov Sinov").Match.Should().Be(ImportMatch.New, "q/k — boshqa ism");
+            vm.Rows.Single(r => r.Row.FullName == "Синов Икки").Match.Should().Be(ImportMatch.Duplicate, "ikki xodimga mos");
+            vm.Messages.Should().Contain(Strings.ImportAmbiguousName("Синов Икки", 2));
+            vm.Summary.Should().Be(Strings.ImportSummary(legacy.Rows.Count, legacy.Rows.Count - 2, 1, 1, legacy.SkippedEmpty))
+                .And.Contain($"Yangi yaratiladi: {legacy.Rows.Count - 2}");
+
+            await vm.ImportAsync();
+            vm.Error.Should().BeNull();
+            vm.Result.Should().Match<ImportResponse>(r => r.EmployeesCreated == legacy.Rows.Count - 2 && r.Skipped == 1, "server — xuddi ko'rib chiqishdagidek");
+            var cards = await _admin.GetAsync<List<EmployeeV2Dto>>(ApiV2.Routes.Employees + "?includeInactive=true");
+            cards.Should().NotContain(e => e.FullName == "ВАЛИЕВ АЛИ" || e.FullName == "Синов Икки");
+            var period = (await _admin.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods)).Single();
+            (await _admin.GetAsync<PayrollPageDto>(ApiV2.Routes.Period(period.Id))).Lines.Should().Contain(l => l.EmployeeId == vali.Id);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    /// <summary>
     /// B4 (3a): import bajarildi, javob yo'qoldi — qayta bosish o'sha RequestId bilan: server avvalgi natijani qaytaradi, qayta bajarmaydi
     /// (avans ikki marta qo'shilmaydi). Javobsiz urinishdan keyin boshqa oy tanlansa — ID_CONFLICT matni. Yangi fayl — yangi RequestId.
     /// </summary>

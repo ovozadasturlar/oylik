@@ -52,7 +52,8 @@ public sealed partial class V2ImportViewModel : DialogViewModel
     private readonly Func<IDialogs?> _dialogs;
     private readonly MonthKey? _start;
     private int _daysInMonth = 30;
-    private Dictionary<string, List<EmployeeV2Dto>> _staff = new(NameComparer.Instance);
+    /// <summary>X (0.3.5): <see cref="NameMatch.Key"/> → xodimlar (server importi bilan bir kalit).</summary>
+    private Dictionary<string, List<EmployeeV2Dto>> _staff = new(StringComparer.Ordinal);
     private List<PeriodDto> _periods = [];
 
     /// <summary>B4 (3a): import kaliti — fayl o'qilganda; qayta urinishda o'sha (server bajarilgan importni takrorlamaydi).</summary>
@@ -102,8 +103,7 @@ public sealed partial class V2ImportViewModel : DialogViewModel
             var periods = _api.GetAsync<List<PeriodDto>>(ApiV2.Routes.Periods);
             await Task.WhenAll(settings, employees, periods);
             _daysInMonth = settings.Result.DaysInMonth;
-            _staff = employees.Result.GroupBy(e => e.FullName.Trim(), NameComparer.Instance)
-                .ToDictionary(g => g.Key, g => g.ToList(), NameComparer.Instance);
+            _staff = employees.Result.GroupBy(e => NameMatch.Key(e.FullName)).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
             _periods = periods.Result;
             Error = null;
         }
@@ -151,7 +151,7 @@ public sealed partial class V2ImportViewModel : DialogViewModel
             FileName = $"{Path.GetFileName(path)} · {preview.SheetName}";
             Rows.Clear();
             Messages.Clear();
-            var inFile = new HashSet<string>(NameComparer.Instance);
+            var inFile = new HashSet<string>(StringComparer.Ordinal);
             foreach (var row in preview.Rows)
             {
                 var match = Match(row.FullName, inFile, out var count);
@@ -185,14 +185,16 @@ public sealed partial class V2ImportViewModel : DialogViewModel
 
     /// <summary>
     /// Server qoidasi: faylda ikkinchi marta uchragan ism — takror; bazada bir nechta shu ismli — faollardan bittasi bo'lsa o'sha,
-    /// aks holda takror (noaniq, <paramref name="count"/> — nechta). <paramref name="inFile"/> — shu paytgacha uchragan ismlar.
+    /// aks holda takror (noaniq, <paramref name="count"/> — nechta). <paramref name="inFile"/> — shu paytgacha uchragan ism kalitlari.
+    /// Ism — <see cref="NameMatch.Key"/> bo'yicha (kirill↔lotin, apostrof, so'z tartibi; q/k, x/h farqli).
     /// </summary>
     private ImportMatch Match(string name, HashSet<string> inFile, out int count)
     {
         count = 0;
-        if (!inFile.Add(name.Trim()))
+        var key = NameMatch.Key(name);
+        if (!inFile.Add(key))
             return ImportMatch.Duplicate;
-        if (!_staff.TryGetValue(name.Trim(), out var matches))
+        if (!_staff.TryGetValue(key, out var matches))
             return ImportMatch.New;
         if (matches.Count > 1 && matches.Count(e => e.IsActive) == 1)
             matches = [matches.Single(e => e.IsActive)];

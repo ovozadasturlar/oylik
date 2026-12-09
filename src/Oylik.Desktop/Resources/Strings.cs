@@ -209,10 +209,10 @@ public static partial class Strings
         ? F($"Import — {count} xodim", $"Импорт — сотрудников: {count}")
         : F($"Import — {month}, {count} xodim", $"Импорт — {month}, сотрудников: {count}");
     public static string ImportSummary(int found, int created, int existing, int duplicates, int skipped) => duplicates > 0
-        ? F($"Topildi: {found} · Yangi: {created} · Mavjudga mos: {existing} · Takror ism (o'tkaziladi): {duplicates} · O'tkazildi (ism bo'sh): {skipped}",
-            $"Найдено: {found} · Новых: {created} · Совпадают с существующими: {existing} · Повтор имени (пропуск): {duplicates} · Пропущено (пустое имя): {skipped}")
-        : F($"Topildi: {found} · Yangi: {created} · Mavjudga mos: {existing} · O'tkazildi (ism bo'sh): {skipped}",
-            $"Найдено: {found} · Новых: {created} · Совпадают с существующими: {existing} · Пропущено (пустое имя): {skipped}");
+        ? F($"Topildi: {found} · Yangi yaratiladi: {created} · Mavjudga mos: {existing} · Takror ism (o'tkaziladi): {duplicates} · O'tkazildi (ism bo'sh): {skipped}",
+            $"Найдено: {found} · Будет создано: {created} · Совпадают с существующими: {existing} · Повтор имени (пропуск): {duplicates} · Пропущено (пустое имя): {skipped}")
+        : F($"Topildi: {found} · Yangi yaratiladi: {created} · Mavjudga mos: {existing} · O'tkazildi (ism bo'sh): {skipped}",
+            $"Найдено: {found} · Будет создано: {created} · Совпадают с существующими: {existing} · Пропущено (пустое имя): {skipped}");
 
     // B4 (2d): ko'rib chiqishda ism bo'yicha moslash (server bilan bir xil qoida)
     // Holat ustuni tor (qisqa so'z); takror qator o'tkazilishi — ogohlantirishlar va xulosada
