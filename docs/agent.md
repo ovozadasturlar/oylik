@@ -206,6 +206,10 @@ ko'rsatadi; `docs/agent.schema.json` bilan bir xil, agent o'zi yozib qo'yadi) va
   **Keldi/Ketdi qarorini agent chiqarmaydi** — server rejim bo'yicha (A4/A10 manbalar orasida ham). Javob: Accepted/Duplicate/Skipped —
   yetkazildi; **Unknown** (tabel serverda yo'q) — outbox'da qoladi, xodim importidan keyin qayta yuboriladi (30 kundan keyin tashlanadi).
   v1 `PUT /api/terminal/status` o'tish davrida birinchi terminal uchun qoladi (eski desktop paneli, AgentId).
+- **O'qish oynasi (0.3.5).** Kursorli terminal har tick'da oxirgi muvaffaqiyatli o'qishdan beri (+1 soat zaxira, kamida 2 kun,
+  ko'pi bilan **35 kun**) tarixini o'qiydi — agent uzoq to'xtasa yoki terminal tarmoqdan uzilsa ham oradagi tanishlar yo'qolmaydi
+  (takrorlari serverda Duplicate). Oxirgi o'qish vaqti `TerminalCursors.PolledAt` da (sxema versiyasi o'zgarmagan). Uzilish 35 kundan
+  uzun bo'lsa terminal holatida 7 kun «N kun uzilish — <sana> dan oldingi tanishlar o'qilmadi».
 - **Terminal sbros** (tarixi tozalanib SerialNo qaytadan boshlansa): agent oxirgi SerialNo kursordan kichik ekanini ko'rib `Epoch++`,
   kursor 0 (log «Terminal tarixi tozalangan»); tanish kalitida vaqt bor — eski bilan to'qnashmaydi.
 - **Eski outbox.** v5 ga o'tishda jo'natilmagan voqealar tanishga aylanadi (tugma holati agent qaroridan); serverda o'tish davri takrori
@@ -272,6 +276,10 @@ Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, glob
   yozmaydi); serverda bor bo'lsa terminaldagisi qoladi, faqat belgilanadi (qayta yuklanmaydi). Har xodim bir marta; terminal
   xatosi — keyingi oraliqda qayta. Yangi agentning birinchi yozuvida ham terminaldagi mavjud yuz ustiga serverdagisi
   yozilmaydi. Log: `Terminaldan serverga N yuz ko'chirildi`.
+- **Terminaldagi boshqa odam (0.3.5, G6-lite).** Terminalda xodim tabeli raqamida BOSHQA odam bo'lsa — yuzi bor, ismi xodim ismiga
+  mos emas (`NameMatch`: kirill↔lotin, apostrof, so'z tartibi farqsiz) va yozuvni agent yaratmagan — agent uni yozmaydi, o'chirmaydi
+  va yuzini xodimga ko'chirmaydi; terminal holatida «tabel N: terminaldagi ism boshqa — tegilmadi». Belgida terminal qaytargan ism
+  saqlanadi (`TerminalName`). «Xodimlarni qayta yozish» (PushAll) — ongli tasdiq bilan ustidan yozadi.
 
 ## Windows foydalanuvchisi va papka
 
