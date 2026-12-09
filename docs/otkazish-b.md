@@ -127,8 +127,19 @@ o'z kalitlari bilan ishlashda davom etadi.
    o'sha — qayta juftlash shart emas; telefon A xodim Id'lari bilan yuborsa server B xodimiga o'giradi) haqiqiy o'rnatmada; A kalitlari
    bekor. A da qoladi: sanadan oldingi va B da takror voqealar. A o'chirilmaydi (§3 dan keyin). B da yo'q tabel to'xtatadi, faqat
    nofaol, voqeasiz va yuzsiz A xodimi o'tkaziladi. Desktoplar ko'chgan voqealarni keyingi yangilashda ko'radi.
+   **Ism farqi — merge'dan OLDIN hal qilinadi (to'xtatuvchi).** Merge B xodimining ismini o'zgartirmaydi. Agent B ga ulangach B
+   ro'yxatini terminalga yozadi: B dagi ism terminaldagi haqiqiy ism o'rniga yoziladi (yuz o'sha joyda qoladi — o'sha yuzning har
+   tanishi B dagi shu tabelli xodimga), B da NOFAOL xodim esa hamma terminaldan YUZI BILAN o'chadi. Shuning uchun `--dry-run`
+   hisobotidagi «ism mos: yo'q» har tabel va B dagi nofaol tabellar foydalanuvchi bilan ko'rib chiqiladi: ismlar ESKI DESKTOPDA
+   (Xodimlar) to'g'rilanadi — B shundan sinxronlanadi; B bazasini SQL bilan o'zgartirish foydasiz (eski desktop qaytarib yozadi).
+   Bir tabelda ikki xil odam (terminalda biri, desktopda boshqasi) — buxgalter qarori: desktop yozuvi to'g'rilanadi yoki terminaldagi
+   ketgan odam terminaldan o'chiriladi (yuzi A da ham olib tashlanadi). `--allow-name-mismatch` faqat ism bir odamning boshqacha
+   yozilishi bo'lsa beriladi.
 6. **Yangi `Oylik.exe`** (birinchi kompyuter — oylik yuritilgan kompyuter). Avval server konsolida
    `admin join-code --installation <haqiqiy o'rnatma Id> --kind desktop` → 6 xonali kod (10 daqiqa, bir martalik; o'tib ketsa — yangisi).
+   **Kompyuter nomlari:** har kompyuter nomi o'rnatmada noyob va o'rnatma nomiga teng EMAS (Windows nomi bir xil bo'lsa — ulanishda
+   nom o'zgartiriladi). Sabab: o'tish kuni barcha eski kalitlar kompyuter identifikatorisiz — qayta ulanish eski kalitni NOM bo'yicha
+   almashtiradi (0.3.4), bir xil nomli boshqa kompyuterning (yoki o'rnatmaning asosiy) kaliti bekor bo'lib qoladi.
    Eski exe almashtiriladi (eskisi zaxiraga). Birinchi
    ishga tushirishda **«Serverga ulanish»** ekrani:
    - lokal (Wi-Fi/LAN) va/yoki global manzil → «Tekshirish» (ikkalasi bitta server, protokol 2);

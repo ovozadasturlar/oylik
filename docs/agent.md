@@ -8,13 +8,17 @@ Bu kesh: yo'qolsa serverdan tiklanadi (faqat sozlamalar qayta kiritiladi). Pul m
 Sikl (har 10 s; server turtkisi — SignalR — kelganda darhol):
 
 - **Xodimlar** server → agent (`GET /api/employees?updatedSince`, turtki yoki har 5 daqiqada) → terminalga `UpsertUser`
-  (ID = tabel raqami, ism; nofaol — bloklanadi, yuzi qoladi). Faqat o'zgargan xodim qayta yoziladi.
-- **Davomat** terminal → agent → server: yuz voqealari o'qiladi, Keldi/Ketdi **agentda** hal qilinadi (qo'lda rejimda xodim
-  tanlagan tugma; avto rejimda almashinuv: 1-tanish Keldi, keyingisi Ketdi; 2 daqiqa ichidagi takror tanish — o'tkaziladi),
-  voqea Id deterministik (`hik-event:{DeviceId(seriya)}:{SerialNo}`, DeviceId = `hik-terminal:{seriya}` — server takrorni rad
-  etadi; eski desktop importi (16.11) bilan bir xil — eski agentdan o'tishda tiklash importi takrorlamaydi), outbox →
-  `POST /api/attendance/events`.
-  Server yo'q bo'lsa voqealar agent.db da turadi, server qaytganda ketadi.
+  (ID = tabel raqami, ism). **Nofaol xodim hamma terminaldan YUZI BILAN o'chiriladi** (qayta faol qilinsa — serverdagi yuz bilan
+  qayta yoziladi). Faqat o'zgargan xodim (tabel, ism, faollik) qayta yoziladi.
+- **Davomat** terminal → agent → server (0.3.x): agent yuz voqealarini **xom tanish** sifatida yuboradi
+  (`POST /api/v2/terminal/taps`: seriya, SerialNo, vaqt, tabel, tugma holati); Keldi/Ketdi qarorini **server** terminal rejimiga
+  qarab chiqaradi (TZ 6.3: Tugma bilan / Avtomatik / Faqat kirish / Faqat chiqish). Server tomonda idempotentlik
+  `(o'rnatma, seriya, SerialNo, vaqt)`; voqea Id `hik-tap:{o'rnatma}:{seriya}:{SerialNo}:{vaqt}` (MD5). Eski (v1) agent yozgan voqea —
+  xodim, terminal qurilmasi va aniq vaqt bir xil bo'lsa — takror deb tan olinadi (o'tish davri); bu faqat eski voqeaning qurilmasi
+  saqlangan bo'lsa ishlaydi (import-legacy uni tiklaydi). A10 (2 daqiqa, bir xil tur) manbalar orasida ham. Har pollda oxirgi 2 kun
+  qayta ko'riladi (kursor bo'yicha filtr). Serverda xodimi yo'q tabel (Unknown) 30 kun outbox'da kutadi.
+  Server yo'q bo'lsa tanishlar agent.db da turadi, server qaytganda ketadi. **Agent 2 kundan ortiq to'xtab qolsa** — o'sha
+  oraliqdagi tanishlar oddiy pollda ko'rilmaydi: o'sha kuni qayta ishga tushiring.
 - **Buyruqlar** desktop → server → agent (`GET /api/terminal/commands?pending=true`, turtki yoki har 5 s): yuz olish
   (terminal kamerasi → JPEG serverga va terminalga), rasm yuklash, xodimni o'chirish, hammasini qayta yozish (serverdagi
   yuzlar bilan), rejim (ekranda Kelish/Ketish), tozalash. Natija → `POST …/{id}/result`. Terminal ulanmagan bo'lsa buyruq
@@ -237,12 +241,13 @@ Agent ham desktop kabi `ServerConnection` bilan ishlaydi (lokal — asosiy, glob
 
 - **Davomat tarixi.** Kursor 0 (yangi baza) bo'lgan birinchi pollda agent terminaldan oxirgi **N kun** voqealarini o'qiydi
   (Sozlamalar → Terminal → «Dastlabki import: oxirgi necha kun», 0–30, standart 30; `agent.json` `initialLookBackDays`),
-  Keldi/Ketdi qarorini tartib bilan chiqaradi va serverga yuboradi. **N = 0** — tarix olinmaydi: kursor terminalning joriy
-  oxirgi SerialNo'siga qo'yiladi, davomat faqat hozirdan (log: `Dastlabki import o'tkazib yuborildi: kursor N`). Voqea Id
-  deterministik (`hik-event:{DeviceId(seriya)}:{voqea SerialNo}`, DeviceId = `hik-terminal:{seriya}`; eski desktop importi
-  (16.11) bilan bir xil — eski agentdan o'tishda tiklash importi takrorlamaydi) — serverda allaqachon bor voqealar «takror»
-  deb qaytadi va qayta
-  yozilmaydi; agent ularni yetkazilgan deb belgilaydi. Tartib: avval terminaldagi serverda yo'q tabellar xodim sifatida
+  xom tanishlar sifatida tartib bilan serverga yuboradi (qarorni server chiqaradi). **N = 0** — tarix olinmaydi: kursor
+  terminalning joriy oxirgi SerialNo'siga qo'yiladi, davomat faqat hozirdan (log: `Dastlabki import o'tkazib yuborildi: kursor N`).
+  Serverda shu tanish (o'rnatma, seriya, SerialNo, vaqt) allaqachon bo'lsa yoki eski agent voqeasi bilan mos kelsa (yuqorida) —
+  «takror» deb qaytadi, qayta yozilmaydi; agent ularni yetkazilgan deb belgilaydi. **Diqqat (0.3.5):** eski agent voqealari
+  yangi formulada boshqa Id'ga ega — qurilmasi tiklanmagan eski voqeaga mos tanish (masalan, merge'da A o'rnatmada qoldirilgan
+  oy) qayta o'qilsa YANGI voqea bo'lib yoziladi. Shuning uchun ishlab turgan agentning kursori yo'qotilmaydi: yangi agent eski
+  `agent.db` bilan, o'sha papkada ishga tushiriladi (`docs/otkazish-b.md`), «Dastlabki import» faqat haqiqiy yangi o'rnatishda. Tartib: avval terminaldagi serverda yo'q tabellar xodim sifatida
   serverga (import), so'ng voqealar — shunda noma'lum tabel voqealari ham tushadi. Server bo'lmasa (oflayn) dastlabki import
   keyingi pollga qoldiriladi (kursor 0 qoladi). Log: `Terminaldan dastlabki import: N voqea (30 kun)`.
 - **Xodimsiz o'rnatma (Bosqich 8 §0.2).** Serverdan xodimlar **0** bo'lsa (Kompyuter ID xato bo'lishi mumkin — 05.12 hodisasi)
