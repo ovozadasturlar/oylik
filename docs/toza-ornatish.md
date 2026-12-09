@@ -38,62 +38,87 @@ Server CLI: `docker exec <konteyner> dotnet Oylik.Server.dll admin …` (chiqish
    sonlari — foydalanuvchi tasdiqlaydi.
 4. **Eski agent qayerda** ishlayotgani (kompyuter, xizmat yoki tray, Startup) aniqlanadi; unga yetib borish yo'li (SSH yoki mijozdagi
    odam) kelishiladi.
+5. **Agent kompyuteri** — terminalni KO'RADIGAN va doim yoqiq kompyuter (uyqu o'chiq). Tarmoqda simli portlar o'zaro ajratilgan
+   bo'lishi mumkin — server kompyuteri terminalni ko'rmasligi mumkin. Tanlangan kompyuterdan terminal manziliga TCP tekshiruvi
+   (`Test-NetConnection <terminal> -Port 80`) — `TcpTestSucceeded: True` bo'lmasa, agent u yerga qo'yilmaydi. Odatda bu eski agent
+   turgan kompyuter: eski agent to'xtaydi, yangisi o'sha kompyuterga xizmat bo'lib tushadi (eski agent papkasidan foydalanilmaydi).
+6. **Vaqt zonasi:** har desktop va agent kompyuterida Windows vaqt zonasi = o'rnatma zonasi (server `Oylik:TimeZone`, sukut
+   Asia/Tashkent).
+7. **Ma'lumot papkalari:** har desktop kompyuterda Oylik ma'lumot papkasi aniqlanadi — `OYLIK_HOME` (Machine) o'rnatilgan bo'lsa o'sha,
+   aks holda `%LOCALAPPDATA%\Oylik`. Agent uchun alohida neytral papka tanlanadi (masalan `<Oylik papkasi>gent-data`) — desktop
+   papkasi bilan bir xil EMAS.
+8. **Dev mashqida qo'shimcha:** xizmatni bir foydalanuvchi (Admin, SSH) `--home <papka>` bilan o'rnatadi, Sozlamalar'ni boshqa
+   (konsoldagi oddiy) foydalanuvchi ochadi va server/terminal qo'shadi — ishlashi tasdiqlanadi.
 
 ## 1. O'tish kuni (tartib)
 
-1. **Eski agentni to'xtatish — QATTIQ SHART.** Kalit bekor qilish yetmaydi: eski agent serverdan 401 olsa ham terminal bilan
+Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomonidagi sessiya); **[ekran]** — dastur oynasida bosish
+(foydalanuvchi o'zi, masofadan ekran orqali yoki joyida). Parollar va kodlarni faqat foydalanuvchi teradi.
+
+1. **[SSH yoki ekran] Eski agentni to'xtatish — QATTIQ SHART.** Kalit bekor qilish yetmaydi: eski agent serverdan 401 olsa ham terminal bilan
    ishlashda davom etadi (keshidagi xodimlarni yozadi, nofaollarini yuzi bilan o'chiradi) — yangi agent bilan bitta terminalga ikki
    «yozuvchi». Tartib: xizmat — `sc stop OylikAgent` va `sc config OylikAgent start= disabled` (Admin); tray — tray menyusidan chiqish;
-   Startup'dagi yorliq olib tashlanadi; exe boshqa nomga o'zgartiriladi (`Oylik.Agent.exe.old-<sana>`). Agent papkasi (`agent.json`,
-   `agent.db`, `agent.secrets`, exe) zaxiraga — qaytarish uchun.
-   **Tasdiq:** SSH bilan — jarayon yo'q, Startup'da yo'q; SSH bo'lmasa — mijozdagi odam tray'dan chiqaradi va serverdan eski agent
-   kalitining oxirgi ko'rinish vaqti 10 daqiqa o'zgarmasligi tekshiriladi (`admin list` — 0.3.5 da agent kaliti oxirgi ko'rinishi va
-   faol telefonlar soni ham chiqadi). **Tasdiqsiz keyingi qadamga o'tilmaydi.**
-2. **Server yangilanadi:** `docker compose stop oylik-server` → `pg_dump` (`docs/server-postgres.md`; fayl nomi sana bilan, server
+   Startup'dagi yorliq olib tashlanadi; exe boshqa nomga o'zgartiriladi (`Oylik.Agent.exe.old-<sana>`). Jarayon chiqqandan KEYIN
+   agent papkasi BUTUNLAY zaxiraga (eski agentda `agent.json`/`agent.secrets` bo'lmasligi mumkin — hammasi `agent.db` va
+   `-wal`/`-shm` da) — qaytarish uchun.
+   **Tasdiq:** SSH bilan — jarayon yo'q, Startup'da yo'q. SSH bo'lmasa — mijozdagi odam tray'dan chiqaradi va serverda tekshiriladi:
+   yangilanishdan OLDIN eski serverda agent kaliti oxirgi ko'rinishi ham, admin CLI ham yo'q — dalil terminal holati vaqti
+   (`TerminalStatuses."ReportedAt"`, odatda ~1 daqiqada yangilanadi): faqat-o'qish SQL bilan 10 daqiqa o'smasligi; yangilanishdan
+   keyin yana `admin list` (0.3.5: agent kaliti oxirgi ko'rinishi, faol telefonlar soni). **Tasdiqsiz keyingi qadamga o'tilmaydi;
+   qattiq chegara — 5-qadamdan (yangi agent terminalga ulanishidan) oldin.**
+2. **[SSH] Server yangilanadi:** `docker compose stop oylik-server` → `pg_dump` (`docs/server-postgres.md`; fayl nomi sana bilan, server
    tashqarisiga ham nusxa) → `docker load -i oylik-server-<sana>.tar` → `.env` da `OYLIK_VERSION=<sana>` → `docker compose up -d
    --no-deps oylik-server` → `GET /api/health`: `status: ok`, `version: 0.3.5`; loglarda migratsiyalar xatosiz. `db` xizmatiga,
    jildga va compose faylining qolgan qismiga tegilmaydi.
-3. **Eski o'rnatmalar kalitlarini bekor qilish** (har eski o'rnatma uchun): avval
+3. **[SSH] Eski o'rnatmalar kalitlarini bekor qilish** (har eski o'rnatma uchun): avval
    `admin revoke-keys --installation <A> --dry-run` (sonlar: kompyuter, agent, telefon kalitlari) → foydalanuvchi tasdig'i →
    `admin revoke-keys --installation <A>` → `admin list`: shu o'rnatmada faol kalit 0. Eski o'rnatmalar o'chirilmaydi (arxiv).
-4. **Yangi o'rnatma** (asosiy kompyuterda, yangi `Oylik.exe`): eski `%LOCALAPPDATA%\Oylik` papkasi nusxalanadi (zaxira), undagi
-   `server.json` bo'lsa — `server.json.eski-<sana>` ga o'zgartiriladi (o'chirilmaydi). `Oylik.exe` o'rnatish ekranini ochadi →
+4. **[SSH, so'ng ekran] Yangi o'rnatma** (asosiy kompyuterda, yangi `Oylik.exe`): ma'lumot papkasi (0-bo'lim 7-band) nusxalanadi
+   (zaxira), undagi `server.json` bo'lsa — `server.json.eski-<sana>` ga o'zgartiriladi (o'chirilmaydi). Eski `Oylik.exe` va uning
+   yorliqlari yangisi bilan almashtiriladi (eski exe qolsa — yangi bo'sh lokal baza ochadi, chalg'itadi). `Oylik.exe` o'rnatish ekranini ochadi →
    **«Yangi o'rnatma (ro'yxatdan o'tish)»** → server manzili, o'rnatma nomi, ro'yxat kaliti (foydalanuvchi teradi) → admin paroli
    BIR MARTA ekranda ko'rinadi — foydalanuvchi o'zi saqlaydi. Kirish → Sozlamalar → **«Agent uchun kod»** (faqat Admin; 10 daqiqa).
-5. **Yangi agent — asosiy kompyuterda, Windows xizmati** (login'siz ishlaydi): `Oylik.Agent.exe` doimiy papkaga (masalan
-   `C:\Oylik\agent\`) → Admin konsolida `Oylik.Agent.exe --install-service` → `Oylik.Agent.exe` (argumentsiz) — tray va
+5. **[SSH, so'ng ekran] Yangi agent — agent kompyuterida (0-bo'lim 5-band), Windows xizmati** (login'siz ishlaydi, LocalSystem;
+   sirlar DPAPI LocalMachine — xizmat ham, tray ham o'qiydi): `Oylik.Agent.exe` doimiy papkaga; agent ma'lumot papkasi (0-bo'lim
+   7-band) yaratiladi, ruxsati: SYSTEM va konsoldagi foydalanuvchi — o'zgartirish. Admin konsolida
+   `Oylik.Agent.exe --install-service --home "<agent papkasi>"` — `--home` MAJBURIY (berilmasa papka o'rnatayotgan foydalanuvchi
+   profilidan yoki desktopning `OYLIK_HOME` idan olinadi — tray boshqa papkani ochadi). Tray: barcha foydalanuvchilar Startup'iga
+   `"<exe>" --tray --home "<agent papkasi>"` yorlig'i (installer chiqishida aynan shu qator); konsoldagi foydalanuvchi uni ochadi →
    «Sozlamalar…». Eski agent papkasi ISHLATILMAYDI (yangi, bo'sh agent bazasi).
    - Sozlamalar → **Server**: manzil + agent ulanish kodi → ulandi (yangi agentda terminal yo'q — eski o'rnatma tekshiruvi
      ishlamaydi, to'siqsiz ulanadi).
    - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** = joriy oyning 1-sanasidan bugungacha kunlar + 1
-     (oldingi oy oxirgi kunining dumi o'sha oyga tushadi — joriy oy hisobiga ta'sir qilmaydi). So'ng terminal qo'shiladi: manzil,
+     (oldingi oy oxirgi kunining dumi o'sha oyga tushadi — joriy oy hisobiga ta'sir qilmaydi; chegara 30 kun — o'tish oyning
+     29-sanasidan kechikmasin). So'ng terminal qo'shiladi: manzil,
      login, parol (foydalanuvchi teradi).
    - Agent «Bu o'rnatmada xodim yo'q … «Davom et» bosilguncha boshlanmaydi» deb kutadi — shu paytgacha terminalga hech narsa
      yozilmaydi va o'chirilmaydi. **Terminal holatidagi foydalanuvchilar va yuzlar soni** (desktop → Sozlamalar → Terminallar)
      0-bo'lim 3-banddagi sonlar bilan solishtiriladi; mos bo'lmasa — to'xtash.
    - O'tish davomida agentning terminal amallari («Xodimlarni qayta yozish», «Terminalni tozalash») BOSILMAYDI.
-6. **«Davom et»** — bir martalik «terminaldan qabul qilish»: har ismli terminal foydalanuvchisidan xodim (tabel = terminal raqami,
+6. **[ekran] «Davom et»** — bir martalik «terminaldan qabul qilish»: har ismli terminal foydalanuvchisidan xodim (tabel = terminal raqami,
    ism = terminaldagi ism; ismsiz yoki raqami noto'g'ri — o'tkazib yuboriladi), so'ng dastlabki tanishlar. Yuzlar terminalda joyida
    qoladi (agent ularni o'chirmaydi va ustiga yozmaydi). Desktop → Xodimlar: son = terminalning ismli foydalanuvchilari soni.
    Excel yoki qo'lda xodim kiritilmaydi (Excel importi tabelni o'zi beradi — terminal raqamlari bilan mos kelmaydi).
 7. **Qabul** (2-bo'lim) — o'chirishdan OLDIN.
-8. **Ortiqcha yozuvlarni o'chirish** (0-bo'lim 3-banddagi raqamlar, foydalanuvchining shu paytdagi tasdig'i bilan): desktop →
+8. **[ekran] Ortiqcha yozuvlarni o'chirish** (0-bo'lim 3-banddagi raqamlar, foydalanuvchining shu paytdagi tasdig'i bilan): desktop →
    Xodimlar → o'chirish. Agent ularni terminaldan (yuzi bo'lsa — yuzi bilan) o'chiradi; boshqa foydalanuvchilarga tegmaydi.
    Terminalda qo'lda o'chirilmaydi (dastur orqali — auditda).
-9. **Okladlar** — buxgalter: birinchi marta xodim kartasida qo'lda yoki Excel importi bilan; importda ko'rib chiqish oynasidagi
+9. **[ekran] Okladlar** — buxgalter: birinchi marta xodim kartasida qo'lda yoki Excel importi bilan; importda ko'rib chiqish oynasidagi
    **«yangi yaratiladi: N»** 0 bo'lishi kerak (0 emas — ism yozilishi terminaldagidan farq qilmoqda: to'xtash, import qilinmaydi).
    Joriy oy ochiladi.
-10. **Boshqa desktoplar:** 4-qadamdagi kabi zaxira + `server.json` nomini o'zgartirish → «Mavjud o'rnatmaga ulanish» → ulanish kodi.
-11. **Telefonlar** (APK v14, ustidan yangilash): Sozlamalar → Telefonlar → «QR ko'rsatish» → telefonda qayta bog'lash. Bitta telefon
+10. **[SSH, so'ng ekran] Boshqa desktoplar:** 4-qadamdagi kabi zaxira, `server.json` nomini o'zgartirish, eski exe va
+    yorliqlarni almashtirish → «Mavjud o'rnatmaga ulanish» → ulanish kodi.
+11. **[ekran, telefon] Telefonlar** (APK v14, ustidan yangilash): Sozlamalar → Telefonlar → «QR ko'rsatish» → telefonda qayta bog'lash. Bitta telefon
     — bitta qator (qayta bog'lash o'sha qatorni yangilaydi). Sinov: «Keldi» → desktop Davomatda ko'rinadi.
-12. **Yakun:** `pg_dump` (o'tishdan keyingi), natijalar `oy` ga (sonlar, ismsiz).
+12. **[SSH] Yakun:** `pg_dump` (o'tishdan keyingi), natijalar `oy` ga (sonlar, ismsiz).
 
 ## 2. Qabul ro'yxati
 
 - `/api/health` — `version: 0.3.5`; eski o'rnatmalarda faol kalit 0 (`admin list`); eski agent kaliti oxirgi ko'rinishi o'zgarmaydi.
 - Xodimlar soni = terminalning ismli foydalanuvchilari; tabellar terminal raqamlari bilan bir xil (desktopda 3–5 ta tanlab).
 - Terminal holatida yuzlar soni o'tishdan oldingiga teng (8-qadamdan keyin — o'chirilganlarning yuzlari ayirmasi).
-- Davomat: bir nechta xodimda joriy oyning 1-sanasidan beri tanishlar bor; undan oldingi oy tanishlari joriy oy hisobiga kirmaydi.
+- Davomat: bir nechta xodimda joriy oyning 1-sanasidan beri tanishlar bor — eski serverda yo'q bo'lgan kunlarda ham (ular faqat
+  terminaldan qayta o'qiladi); undan oldingi oy tanishlari joriy oy hisobiga kirmaydi.
 - Yangi tanish (terminal oldida) 1 daqiqa ichida Davomatda; telefon «Keldi» — ham.
 - Terminal holatida xato yo'q (LastError bo'sh).
 
