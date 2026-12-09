@@ -42,6 +42,8 @@ Server CLI: `docker exec <konteyner> dotnet Oylik.Server.dll admin …` (chiqish
    bo'lishi mumkin — server kompyuteri terminalni ko'rmasligi mumkin. Tanlangan kompyuterdan terminal manziliga TCP tekshiruvi
    (`Test-NetConnection <terminal> -Port 80`) — `TcpTestSucceeded: True` bo'lmasa, agent u yerga qo'yilmaydi. Odatda bu eski agent
    turgan kompyuter: eski agent to'xtaydi, yangisi o'sha kompyuterga xizmat bo'lib tushadi (eski agent papkasidan foydalanilmaydi).
+   Eski agentning terminal rejimi (tugma bilan / avtomatik — eski `agent.db` sozlamasida `TerminalRequireConfirm`, yangisida
+   `agent.json` `mode`) va terminal ekranida Kelish/Ketish tugmalari bor-yo'qligi yozib olinadi — yangi agent shu rejimda sozlanadi.
 6. **Vaqt zonasi:** har desktop va agent kompyuterida Windows vaqt zonasi = o'rnatma zonasi (server `Oylik:TimeZone`, sukut
    Asia/Tashkent).
 7. **Ma'lumot papkalari:** har desktop kompyuterda Oylik ma'lumot papkasi aniqlanadi — `OYLIK_HOME` (Machine) o'rnatilgan bo'lsa o'sha,
@@ -119,13 +121,18 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    kaliti va terminal paroli qayta kiritiladi.
    - Sozlamalar → **Server**: manzil + agent ulanish kodi → ulandi (yangi agentda terminal yo'q — eski o'rnatma tekshiruvi
      ishlamaydi, to'siqsiz ulanadi).
-   - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** = joriy oyning 1-sanasidan bugungacha kunlar + 1
-     (oldingi oy oxirgi kunining dumi o'sha oyga tushadi — joriy oy hisobiga ta'sir qilmaydi; chegara 30 kun — o'tish oyning
-     29-sanasidan kechikmasin). So'ng terminal qo'shiladi: manzil,
+   - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** (N). Oyna boshi («Davom et» bosilgan vaqt − N kun)
+     HECH KIM ICHKARIDA BO'LMAGAN paytga tushsin — joriy oyning 1-sanasidan oldingi eng yaqin dam olish kuni (mijoz o'sha kuni
+     ishlamagani eski bazadagi kunlik tanishlardan tekshiriladi). Sabab: tugma holatisiz tarixiy tanishlarda server birinchi
+     tanishni Keldi deb oladi — oyna smena o'rtasidan boshlansa birinchi dam olish kunigacha juftlar teskari bo'ladi. Oldingi oy
+     dumi o'sha oyga tushadi (joriy oy hisobiga ta'sir qilmaydi); chegara 30 kun. So'ng terminal qo'shiladi: manzil,
      login, parol (foydalanuvchi teradi). Saqlashda agent terminalga ulanib seriyasini oladi — terminal javob bermasa saqlanmaydi
      («Terminal javob bermadi»): 0-bo'lim 5-banddagi TCP tekshiruvi shu kompyuterdan.
-   - Agent «Bu o'rnatmada xodim yo'q … «Davom et» bosilguncha boshlanmaydi» deb kutadi — shu paytgacha terminalga hech narsa
-     yozilmaydi va o'chirilmaydi. **Terminal holatidagi foydalanuvchilar va yuzlar soni** (desktop → Sozlamalar → Terminallar)
+   - Agent «Bu o'rnatmada xodim yo'q … «Davom et» bosilguncha boshlanmaydi» deb kutadi — shu paytgacha terminalga xodim va yuz
+     yozilmaydi va o'chirilmaydi; faqat terminal rejimi (tugma/avtomatik) agent sozlamasidagidek yoziladi — rejim ESKI agentdagi
+     bilan bir xil tanlanadi (0-bo'limda yozib olingan). 4–6-qadamlar orasida desktopda xodim QO'SHILMAYDI (tasdiq sharti «0 xodim»:
+     bitta xodim qo'shilsa terminaldan qabul so'ramasdan boshlanadi). «Davom et» oynada ko'rinmasa — tray'ni yopib (ikonka →
+     Chiqish; xizmat ishlayveradi) yorliqdan qayta ochish. **Terminal holatidagi foydalanuvchilar va yuzlar soni** (desktop → Sozlamalar → Terminallar)
      0-bo'lim 3-banddagi sonlar bilan solishtiriladi; mos bo'lmasa — to'xtash.
    - O'tish davomida agentning terminal amallari («Xodimlarni qayta yozish», «Terminalni tozalash») BOSILMAYDI.
 6. **[ekran] «Davom et»** — bir martalik «terminaldan qabul qilish»: har ismli terminal foydalanuvchisidan xodim (tabel = terminal raqami,
@@ -156,6 +163,8 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
 - Davomat: bir nechta xodimda joriy oyning 1-sanasidan beri tanishlar bor — eski serverda yo'q bo'lgan kunlarda ham (ular faqat
   terminaldan qayta o'qiladi); undan oldingi oy tanishlari joriy oy hisobiga kirmaydi.
 - Yangi tanish (terminal oldida) 1 daqiqa ichida Davomatda; telefon «Keldi» — ham.
+- Har xodimning joriy oydagi birinchi voqeasi — ertalabki Keldi, juftlar 12 soatdan qisqa (teskari juftlar — 14 soatlik «tungi
+  smena» — dastlabki oyna boshi smena o'rtasiga tushgan: to'xtash, `oylik` ga).
 - Terminal holatida xato yo'q (LastError bo'sh).
 
 ## 3. Qaytarish
