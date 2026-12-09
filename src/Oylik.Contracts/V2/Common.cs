@@ -123,6 +123,10 @@ public static class ProblemCodes
     public const string JoinKindMismatch = "JOIN_KIND_MISMATCH";
     /// <summary>503 (+ Retry-After): server texnik xizmat rejimida (`admin maintenance on`) — yozuv qabul qilinmaydi, keyinroq qayta urinish; o'qish ishlaydi.</summary>
     public const string Maintenance = "MAINTENANCE";
+    /// <summary>409 (POST attendance/events, <c>ResolvesEventId</c>): o'sha juftsiz voqea allaqachon juftlashgan yoki bekor qilingan — klient ro'yxatni yangilaydi.</summary>
+    public const string AlreadyResolved = "ALREADY_RESOLVED";
+    /// <summary>400 (POST attendance/events, <c>ResolvesEventId</c>): vaqt <c>PendingEventDto</c> oralig'idan tashqarida yoki tur mos emas. Detail — oraliq (mahalliy HH:mm).</summary>
+    public const string OutsideWindow = "OUTSIDE_WINDOW";
 }
 
 /// <summary>Xato tanasi (RFC 7807 + <c>code</c>). <paramref name="Current"/> — 409 ROW_CONFLICT da joriy yozuv (JSON).</summary>

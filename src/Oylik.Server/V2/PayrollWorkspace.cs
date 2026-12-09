@@ -294,6 +294,16 @@ public sealed class PayrollWorkspace
         return id => scheduled.Contains(id) ? Domain.AttendanceRules.ScheduleMaxPair(ContextFor(id)) : null;
     }
 
+    /// <summary>0.3.5: Tasdiqlash oralig'i — juftlash bilan aynan bir xil chegara (<see cref="MaxPairResolver"/>: kunbay A2, jadvalli H14).</summary>
+    /// <param name="employeeEvents">Shu xodim voqealari (ko'p issue uchun oldindan guruhlangan); null — hammasi.</param>
+    public Domain.PairingWindow? WindowFor(Domain.AttendanceIssue issue, IEnumerable<Domain.AttendanceEvent>? employeeEvents = null) =>
+        Domain.AttendanceRules.PairingWindowFor(issue, employeeEvents ?? _events, Zone, MaxPairResolver()(issue.EmployeeId));
+
+    /// <summary>0.3.5: taklif (oraliq ichida yoki null) — jadvalli xodimda smenadan, bo'lmasa 18:00 / 08:00.</summary>
+    public DateTimeOffset? SuggestFor(Domain.AttendanceIssue issue, Domain.PairingWindow window) =>
+        Domain.AttendanceRules.SuggestResolveTime(issue, window, Zone,
+            Staff.FirstOrDefault(e => e.Id == issue.EmployeeId) is { PayMode: Domain.PayMode.Schedule } ? ContextFor(issue.EmployeeId) : null);
+
     public Domain.ScheduleContext ContextFor(Guid employeeId) => new(
         _assignments.Where(a => a.EmployeeId == employeeId),
         Schedules,

@@ -559,9 +559,10 @@ public static partial class Strings
     public static string AddIn => L("Keldi qo'shish", "Добавить «Пришёл»");
     public static string ConfirmedNote => L("Tasdiqlash ro'yxatidan", "Из списка подтверждения");
     public static string InvalidTime => L("Vaqt noto'g'ri (masalan 18:00)", "Неверное время (например 18:00)");
-    public static string ShiftTooLong(int hours) => F(
-        $"Keldi va Ketdi orasi {hours} soatdan oshmasligi kerak.",
-        $"Между «Пришёл» и «Ушёл» должно быть не больше {hours} часов.");
+    /// <summary>0.3.5: Tasdiqlash kartasi — qo'shiladigan vaqt oralig'i (server; shu oraliqdagi vaqt juftlik hosil qiladi).</summary>
+    public static string PendingWindow(string range) => F($"{range} oralig'ida", $"в интервале {range}");
+    public static string PendingNoWindow => L("Oraliq yo'q — ortiqcha voqeani bekor qiling", "Промежутка нет — отмените лишнее событие");
+    public static string PendingOutsideWindow(string range) => F($"Vaqt {range} oralig'ida bo'lsin.", $"Время должно быть в интервале {range}.");
 
     public static string EventIn => L("Keldi", "Пришёл");
     public static string EventOut => L("Ketdi", "Ушёл");

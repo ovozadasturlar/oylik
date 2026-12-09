@@ -61,6 +61,14 @@ public enum AttendanceIssueKind
 
 public sealed record AttendanceIssue(Guid EmployeeId, AttendanceIssueKind Kind, AttendanceEvent Event);
 
+/// <summary>
+/// 0.3.5: juftsiz voqeani yopadigan voqea vaqti oralig'i — butun daqiqalar, ikkala chegara KIRADI (<see cref="AttendanceRules.PairingWindowFor"/>).
+/// </summary>
+public sealed record PairingWindow(DateTimeOffset Start, DateTimeOffset End)
+{
+    public bool Contains(DateTimeOffset t) => t.UtcTicks >= Start.UtcTicks && t.UtcTicks <= End.UtcTicks;
+}
+
 public sealed record AttendanceMonthSummary(int AttendedDays, decimal TotalHours, decimal DayEquivalent)
 {
     public static AttendanceMonthSummary Empty { get; } = new(0, 0, 0);
@@ -211,6 +219,97 @@ public static class AttendanceRules
             .DefaultIfEmpty(0)
             .Max();
         return durations > 0 ? durations + (int)Contracts.Api.ShiftPairingSlack.TotalMinutes : null;
+    }
+
+    /// <summary>
+    /// 0.3.5 (qoidalar o'zgarmaydi — faqat taklif/tekshiruv): <paramref name="issue"/> ni yopadigan voqea oralig'i. Shu oraliqdagi har vaqt
+    /// (<see cref="Analyze"/> bilan aynan bir xil tartib va chegara) shu voqea bilan juftlashadi va yangi juftsiz voqea qoldirmaydi:
+    /// <list type="bullet">
+    /// <item>Ochiq Keldi T → Ketdi: [T dan keyingi butun daqiqa, min(keyingi voqea − 1 s, T + chegara(T sanasi)) pastga];</item>
+    /// <item>yetim Ketdi T → Keldi: [max(oldingi voqea + 1 s, T dan chegara ichidagi eng erta Keldi) yuqoriga, T − 1 s pastga]
+    /// (Keldi chegarasi o'z sanasi bo'yicha — T ga tutash uzluksiz qism).</item>
+    /// </list>
+    /// Bekor qilinganlar hisobga olinmaydi (A1). Oraliq bo'sh yoki voqea topilmasa — null.
+    /// </summary>
+    /// <param name="maxPair">Juftlash chegarasi (<see cref="Analyze"/> ga berilgani; null — <see cref="MaxShift"/>).</param>
+    public static PairingWindow? PairingWindowFor(AttendanceIssue issue, IEnumerable<AttendanceEvent> events, TimeZoneInfo zone,
+        Func<DateOnly, TimeSpan>? maxPair = null)
+    {
+        TimeSpan Limit(DateOnly date) => maxPair?.Invoke(date) ?? MaxShift;
+        var second = TimeSpan.FromSeconds(1);
+        var ordered = Ordered(events.Where(e => e.EmployeeId == issue.EmployeeId)).ToList();
+        var index = ordered.FindIndex(e => e.Id == issue.Event.Id);
+        if (index < 0)
+            return null;
+        var t = ordered[index].OccurredAt;
+        DateTimeOffset start, end;
+        if (issue.Kind == AttendanceIssueKind.OpenNoOut)
+        {
+            var upper = t + Limit(LocalDate(t, zone));
+            if (index + 1 < ordered.Count && ordered[index + 1].OccurredAt - second < upper)
+                upper = ordered[index + 1].OccurredAt - second;
+            start = TruncateToMinute(t).AddMinutes(1);
+            end = TruncateToMinute(upper);
+        }
+        else
+        {
+            var lower = EarliestIn(t, zone, Limit);
+            if (index > 0 && ordered[index - 1].OccurredAt + second > lower)
+                lower = ordered[index - 1].OccurredAt + second;
+            start = CeilingToMinute(lower);
+            end = TruncateToMinute(t - second);
+        }
+        return start <= end ? new PairingWindow(TimeZoneInfo.ConvertTime(start, zone), TimeZoneInfo.ConvertTime(end, zone)) : null;
+    }
+
+    /// <summary>
+    /// Yetim Ketdi <paramref name="outAt"/> uchun eng erta Keldi: X sanasidagi chegara bo'yicha outAt − X ≤ chegara(X) bo'lgan, outAt ga tutash
+    /// uzluksiz qismning boshi (kunlar bo'yicha orqaga; chegara sanaga qarab o'zgarsa uzilish shu yerda).
+    /// </summary>
+    private static DateTimeOffset EarliestIn(DateTimeOffset outAt, TimeZoneInfo zone, Func<DateOnly, TimeSpan> limit)
+    {
+        var date = LocalDate(outAt, zone);
+        var lower = outAt;
+        for (var i = 0; i < 7; i++, date = date.AddDays(-1))
+        {
+            var bound = outAt - limit(date);
+            if (bound >= lower)
+                return lower; // bu kunda (tutash) mos vaqt yo'q
+            var midnight = LocalMidnight(date, zone);
+            if (bound > midnight)
+                return bound;
+            lower = midnight;
+        }
+        return lower;
+    }
+
+    /// <summary>
+    /// 0.3.5: taklif — har doim <paramref name="window"/> ichida yoki null. Jadvalli xodim (<paramref name="schedule"/>): voqea sanasi (yoki
+    /// oldingi kun — tungi smena) smenasi oxiri (ochiq Keldi) / boshi (yetim Ketdi); so'ng mahalliy 18:00 (Keldi kuni yoki ertasi) /
+    /// 08:00 (Ketdi kuni yoki oldingi kun). Birinchi oraliqqa tushgani.
+    /// </summary>
+    public static DateTimeOffset? SuggestResolveTime(AttendanceIssue issue, PairingWindow window, TimeZoneInfo zone, ScheduleContext? schedule = null)
+    {
+        var date = LocalDate(issue.Event.OccurredAt, zone);
+        var openIn = issue.Kind == AttendanceIssueKind.OpenNoOut;
+        var candidates = new List<DateTimeOffset>();
+        if (schedule is not null)
+            foreach (var shift in new[] { schedule.ShiftFor(date), schedule.ShiftFor(date.AddDays(-1)) })
+                if (shift is not null)
+                    candidates.Add(openIn ? shift.End : shift.Start);
+        var fallback = openIn ? new TimeOnly(18, 0) : new TimeOnly(8, 0);
+        foreach (var day in openIn ? new[] { date, date.AddDays(1) } : [date, date.AddDays(-1)])
+            candidates.Add(LocalMidnight(day, zone) + fallback.ToTimeSpan());
+        return candidates.Where(window.Contains).Select(c => (DateTimeOffset?)TimeZoneInfo.ConvertTime(c, zone)).FirstOrDefault();
+    }
+
+    private static DateTimeOffset CeilingToMinute(DateTimeOffset t) =>
+        t.UtcTicks % TimeSpan.TicksPerMinute == 0 ? t.ToUniversalTime() : TruncateToMinute(t).AddMinutes(1);
+
+    private static DateTimeOffset LocalMidnight(DateOnly date, TimeZoneInfo zone)
+    {
+        var local = date.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(local, zone.GetUtcOffset(local));
     }
 
     /// <summary>A10: shu xodimning shu turdagi voqeasi 2 daqiqa ichida bo'lgan bo'lsa — o'sha voqea (yangi qabul qilinmaydi).</summary>

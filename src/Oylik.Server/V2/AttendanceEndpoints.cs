@@ -213,10 +213,45 @@ public static class AttendanceEndpoints
         var rows = await ws.Db.Events.AsNoTracking().Where(e => e.InstallationId == caller.InstallationId && ids.Contains(e.Id)).ToDictionaryAsync(e => e.Id);
         var sources = await SourcesAsync(ws.Db, caller.InstallationId);
         var names = ws.Staff.ToDictionary(e => e.Id, e => e.FullName);
-        return Results.Ok(issues.Where(i => rows.ContainsKey(i.Event.Id)).Select(i => new PendingEventDto(
-            ToDto(rows[i.Event.Id], sources), i.EmployeeId, names.GetValueOrDefault(i.EmployeeId, "?"),
-            i.Kind == Domain.AttendanceIssueKind.OpenNoOut ? PendingKind.OpenNoOut : PendingKind.OrphanOut, null)).ToList());
+        var withIssues = issues.Select(i => i.EmployeeId).ToHashSet();
+        var byEmployee = ws.Events.Where(e => withIssues.Contains(e.EmployeeId)).GroupBy(e => e.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
+        return Results.Ok(issues.Where(i => rows.ContainsKey(i.Event.Id)).Select(i =>
+        {
+            // 0.3.5: oraliq va taklif — shu oraliqdagi vaqt har doim juftlik hosil qiladi (taklif aylanib qolmaydi)
+            var window = ws.WindowFor(i, byEmployee.GetValueOrDefault(i.EmployeeId) ?? []);
+            return new PendingEventDto(ToDto(rows[i.Event.Id], sources), i.EmployeeId, names.GetValueOrDefault(i.EmployeeId, "?"),
+                i.Kind == Domain.AttendanceIssueKind.OpenNoOut ? PendingKind.OpenNoOut : PendingKind.OrphanOut,
+                window is null ? null : ws.SuggestFor(i, window), window?.Start, window?.End);
+        }).ToList());
     });
+
+    /// <summary>Oraliq matni (xato xabari uchun) — mahalliy HH:mm; chegaralar boshqa-boshqa kunda bo'lsa sana bilan.</summary>
+    private static string WindowText(Domain.PairingWindow window) =>
+        window.Start.Date == window.End.Date ? $"{window.Start:HH:mm} – {window.End:HH:mm}" : $"{window.Start:dd.MM HH:mm} – {window.End:dd.MM HH:mm}";
+
+    /// <summary>
+    /// 0.3.5: <see cref="CreateManualEventRequest.ResolvesEventId"/> — Tasdiqlash ro'yxatidan: voqea shu xodimniki, hozir ham juftsiz, tur mos va
+    /// vaqt oraliqda bo'lsagina yoziladi (null). Hal bo'lgan (juftlashgan yoki bekor qilingan) — 409 ALREADY_RESOLVED; qolgani — 400 OUTSIDE_WINDOW.
+    /// </summary>
+    private static async Task<IResult?> CheckResolvesAsync(CreateManualEventRequest req, Guid resolves, Guid installationId, PayrollWorkspace ws)
+    {
+        var target = await ws.Db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == resolves && e.InstallationId == installationId);
+        if (target is null || target.EmployeeId != req.EmployeeId)
+            return V2Results.Problem(StatusCodes.Status400BadRequest, ProblemCodes.OutsideWindow, "Tasdiqlanadigan voqea bu xodimniki emas.");
+        await ws.EnsureEventsAsync([new Domain.MonthKey(target.OccurredAt.Year, target.OccurredAt.Month)]);
+        var issue = ws.Analysis.GetValueOrDefault(req.EmployeeId)?.Issues.FirstOrDefault(i => i.Event.Id == resolves);
+        if (issue is null)
+            return V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.AlreadyResolved, "Bu voqea allaqachon hal qilingan — ro'yxat yangilandi.");
+        var expected = issue.Kind == Domain.AttendanceIssueKind.OpenNoOut ? AttendanceType.Out : AttendanceType.In;
+        if (req.Type != expected)
+            return V2Results.Problem(StatusCodes.Status400BadRequest, ProblemCodes.OutsideWindow,
+                expected == AttendanceType.Out ? "Bu voqea uchun Ketdi qo'shiladi." : "Bu voqea uchun Keldi qo'shiladi.");
+        if (ws.WindowFor(issue) is not { } window)
+            return V2Results.Problem(StatusCodes.Status400BadRequest, ProblemCodes.OutsideWindow, "Oraliq yo'q — ortiqcha voqeani bekor qiling.");
+        return window.Contains(req.OccurredAt)
+            ? null
+            : V2Results.Problem(StatusCodes.Status400BadRequest, ProblemCodes.OutsideWindow, $"Vaqt {WindowText(window)} oralig'ida bo'lsin.");
+    }
 
     // ---------- A11: qo'lda voqea va bekor qilish ----------
 
@@ -244,6 +279,8 @@ public static class AttendanceEndpoints
         if (ws.Staff.FirstOrDefault(e => e.Id == req.EmployeeId) is not { } employee)
             return V2Results.NotFound("Xodim topilmadi.");
         await ws.EnsureEventsAsync([new Domain.MonthKey(req.OccurredAt.Year, req.OccurredAt.Month)]);
+        if (req.ResolvesEventId is { } resolves && await CheckResolvesAsync(req, resolves, caller.InstallationId, ws) is { } rejected)
+            return rejected; // idempotentlik kalitidan KEYIN — takror so'rov avvalgi natijani oladi
 
         var engine = new Domain.AttendanceEngine(ws.Clock);
         var domainEvent = engine.AddManual(employee, req.Type == AttendanceType.In ? Domain.AttendanceEventType.In : Domain.AttendanceEventType.Out,

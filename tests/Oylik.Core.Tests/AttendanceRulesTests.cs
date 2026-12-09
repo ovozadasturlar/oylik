@@ -20,6 +20,65 @@ public class AttendanceRulesTests
     private static EmployeeAttendance Analyze(DateTimeOffset? now, params AttendanceEvent[] events) =>
         AttendanceRules.Analyze(Emp, events, Zone, now ?? FarFuture);
 
+    // ----- 0.3.5: Tasdiqlash oralig'i (qoidalar o'zgarmaydi — oraliqdagi har vaqt juftlashadi) -----
+
+    private static PairingWindow? WindowOf(AttendanceEvent[] events, Func<DateOnly, TimeSpan>? maxPair = null)
+    {
+        var issue = AttendanceRules.Analyze(Emp, events, Zone, FarFuture, maxPair).Issues.First();
+        return AttendanceRules.PairingWindowFor(issue, events, Zone, maxPair);
+    }
+
+    /// <summary>Oraliqning ikkala chegarasi va undan bir daqiqa tashqari: ichida — juftlik, issue yo'q; tashqarida — juftlik emas.</summary>
+    private static void AssertExactWindow(AttendanceEvent[] events, AttendanceEventType add, Func<DateOnly, TimeSpan>? maxPair)
+    {
+        var window = WindowOf(events, maxPair)!;
+        foreach (var (at, pairs) in new[] { (window.Start, true), (window.End, true), (window.Start.AddMinutes(-1), false), (window.End.AddMinutes(1), false) })
+        {
+            var added = add == AttendanceEventType.In ? In(at) : Out(at);
+            var before = AttendanceRules.Analyze(Emp, events, Zone, FarFuture, maxPair).Issues.Count();
+            var after = AttendanceRules.Analyze(Emp, [.. events, added], Zone, FarFuture, maxPair).Issues.Count();
+            (after == before - 1).Should().Be(pairs, $"{at:dd.MM HH:mm} — oraliq {window.Start:dd.MM HH:mm}–{window.End:dd.MM HH:mm}");
+        }
+    }
+
+    [Fact]
+    public void Pairing_window_bounds_are_exact_for_open_in_and_orphan_out()
+    {
+        // ochiq Keldi: keyingi Keldi gacha; yetim Ketdi: oldingi Ketdi dan keyin; soniyalar — butun daqiqaga
+        var open = new[] { In(At(16, 9, 55).AddSeconds(55)), In(At(16, 11, 14).AddSeconds(11)), Out(At(16, 11, 15).AddSeconds(20)) };
+        WindowOf(open).Should().Be(new PairingWindow(At(16, 9, 56), At(16, 11, 14)));
+        AssertExactWindow(open, AttendanceEventType.Out, null);
+
+        var orphan = new[] { In(At(16, 11, 14)), Out(At(16, 11, 15).AddSeconds(20)), Out(At(16, 14, 37).AddSeconds(36)) };
+        WindowOf(orphan).Should().Be(new PairingWindow(At(16, 11, 16), At(16, 14, 37)));
+        AssertExactWindow(orphan, AttendanceEventType.In, null);
+    }
+
+    [Fact]
+    public void Pairing_window_for_orphan_out_follows_the_limit_of_the_in_date()
+    {
+        // Yetim Ketdi 17.10 10:00:30, oldingi voqea yo'q. Chegara Keldi sanasi bo'yicha: 17-da 13 soat, 16-da 16 soat → 16.10 18:01 dan
+        TimeSpan Long(DateOnly d) => d.Day == 17 ? TimeSpan.FromHours(13) : TimeSpan.FromHours(16);
+        var events = new[] { Out(At(17, 10).AddSeconds(30)) };
+        WindowOf(events, Long).Should().Be(new PairingWindow(At(16, 18, 1), At(17, 10)));
+        AssertExactWindow(events, AttendanceEventType.In, Long);
+
+        // 16-da chegara qisqa (5 soat) — 16.10 23:59 dagi Keldi juftlashmaydi; oraliq 17.10 00:00 dan (uzluksiz qism)
+        TimeSpan Short(DateOnly d) => d.Day == 17 ? TimeSpan.FromHours(13) : TimeSpan.FromHours(5);
+        WindowOf(events, Short).Should().Be(new PairingWindow(At(17, 0), At(17, 10)));
+        AssertExactWindow(events, AttendanceEventType.In, Short);
+    }
+
+    [Fact]
+    public void Suggestion_is_inside_the_window_or_null()
+    {
+        var issue = new AttendanceIssue(Emp, AttendanceIssueKind.OpenNoOut, In(At(16, 8)));
+        AttendanceRules.SuggestResolveTime(issue, new PairingWindow(At(16, 8, 1), At(17, 0)), Zone).Should().Be(At(16, 18));
+        AttendanceRules.SuggestResolveTime(issue, new PairingWindow(At(16, 8, 1), At(16, 17, 59)), Zone).Should().BeNull();
+        var night = new AttendanceIssue(Emp, AttendanceIssueKind.OrphanOut, Out(At(17, 6, 5)));
+        AttendanceRules.SuggestResolveTime(night, new PairingWindow(At(16, 7), At(17, 6, 4)), Zone).Should().Be(At(16, 8), "Ketdi kuni 08:00 sig'masa — oldingi kun");
+    }
+
     [Fact]
     public void A2_A7_day_shift_0802_to_1732_is_9_5_hours()
     {

@@ -132,9 +132,10 @@
                         </TextBlock>
                         <TextBlock Text="{Binding Problem}" FontSize="12" Foreground="{DynamicResource WarnTitle}" TextWrapping="Wrap" />
                       </StackPanel>
+                      <TextBlock x:Name="PendingWindow" Text="{Binding WindowText}" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
                       <WrapPanel ItemSpacing="6" LineSpacing="6">
                         <TextBlock Text="{Binding InputLabel}" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-                        <TextBox Text="{Binding Time}" Width="64" Height="32" MinHeight="32" Padding="6,0" VerticalContentAlignment="Center" />
+                        <TextBox Text="{Binding Time}" IsEnabled="{Binding HasWindow}" Width="64" Height="32" MinHeight="32" Padding="6,0" VerticalContentAlignment="Center" />
                         <Button Content="{Binding SaveText}" Command="{Binding SaveCommand}" Height="32" Theme="{DynamicResource SolidButton}" Classes="Primary" />
                         <Button Content="{r:T VoidShort}" Command="{Binding VoidCommand}" Height="32" Foreground="{DynamicResource DangerText}" />
                       </WrapPanel>

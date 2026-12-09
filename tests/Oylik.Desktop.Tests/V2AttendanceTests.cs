@@ -289,10 +289,78 @@ public sealed class V2AttendanceTests : IAsyncLifetime
         Cell(vm, _olim, 9).Should().Match<AttendanceCellV2>(c => c.Day.Status == DayStatus.Full && c.Day.WorkedMinutes == 570);
 
         var sanjar = vm.Pending[0];
-        sanjar.Time = "07:00"; // A4: 23 soat — juda uzun
+        sanjar.Time = "07:00"; // A4: 23 soat — juda uzun; 0.3.5: oraliqdan tashqari — saqlanmaydi
         await sanjar.SaveCommand.ExecuteAsync(null);
-        vm.Error.Should().Be(Strings.ShiftTooLong(Core.Domain.AttendanceRules.MaxShiftHours));
+        vm.Error.Should().Be(Strings.PendingOutsideWindow(sanjar.WindowRange));
+        sanjar.WindowRange.Should().Be("10.10 08:01 – 11.10 00:00");
         vm.Pending.Should().ContainSingle();
+    }
+
+    /// <summary>
+    /// 0.3.5: kartada server oralig'i (3 tilda), taklif yo'q — vaqt bo'sh; oraliqdan tashqari vaqt saqlanmaydi; oraliq yo'q — kiritish va saqlash
+    /// o'chiq; boshqa kompyuterda hal qilingan (409 ALREADY_RESOLVED) — xato emas, ro'yxat yangilanadi.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Pending_card_shows_the_window_and_never_saves_outside_it()
+    {
+        static DateTimeOffset T(int day, int h, int m, int s) => new(2026, 10, day, h, m, s, TimeSpan.FromHours(5));
+        await EventAsync(_sanjar, AttendanceType.In, T(7, 7, 47, 49));
+        await EventAsync(_sanjar, AttendanceType.In, T(7, 7, 47, 59)); // oldingi Keldi uchun oraliq yo'q
+        await EventAsync(_sanjar, AttendanceType.In, T(8, 11, 14, 11));
+        await EventAsync(_sanjar, AttendanceType.Out, T(8, 11, 15, 20));
+        await EventAsync(_sanjar, AttendanceType.Out, T(8, 14, 37, 36)); // yetim
+        var vm = await PageAsync();
+        async Task<int> EventsOn(int day) =>
+            (await _other.GetAsync<DayDetailDto>($"{ApiV2.Routes.AttendanceDay}?employeeId={_sanjar}&date=2026-10-{day:00}")).Events.Count;
+
+        var orphan = vm.Pending.Single(p => p.Pending.EmployeeId == _sanjar && !p.IsOpenIn);
+        (orphan.Time, orphan.HasWindow, orphan.WindowRange, orphan.WindowText).Should().Be(("", true, "11:16 – 14:37", "11:16 – 14:37 oralig'ida"));
+        try
+        {
+            Strings.SetLanguage(UiLanguage.Ru);
+            orphan.WindowText.Should().Be("в интервале 11:16 – 14:37");
+            Strings.SetLanguage(UiLanguage.UzCyrl);
+            orphan.WindowText.Should().Be("11:16 – 14:37" + UzCyrillic.FromLatin(" oralig'ida"));
+            Strings.PendingNoWindow.Should().Be(UzCyrillic.FromLatin("Oraliq yo'q — ortiqcha voqeani bekor qiling"));
+        }
+        finally
+        {
+            Strings.SetLanguage(UiLanguage.UzLatn);
+        }
+
+        foreach (var time in new[] { "08:00", "11:15", "14:38" })
+        {
+            orphan.Time = time;
+            await orphan.SaveCommand.ExecuteAsync(null);
+            vm.Error.Should().Be(Strings.PendingOutsideWindow("11:16 – 14:37"), time);
+        }
+        orphan.Time = "25:00";
+        await orphan.SaveCommand.ExecuteAsync(null);
+        vm.Error.Should().Be(Strings.InvalidTime);
+        (await EventsOn(8)).Should().Be(3, "oraliqdan tashqari — serverga yuborilmadi");
+
+        var empty = vm.Pending.Single(p => p.Pending.Event.OccurredAt == T(7, 7, 47, 49));
+        (empty.HasWindow, empty.Time, empty.WindowText, empty.SaveCommand.CanExecute(null)).Should().Be((false, "", Strings.PendingNoWindow, false));
+        await vm.ResolvePendingAsync(empty);
+        vm.Error.Should().Be(Strings.PendingNoWindow);
+        (await EventsOn(7)).Should().Be(2);
+
+        orphan.Time = "11:16"; // chegara kiradi
+        await orphan.SaveCommand.ExecuteAsync(null);
+        vm.Error.Should().BeNull();
+        vm.Pending.Should().NotContain(p => p.Pending.Event.Id == orphan.Pending.Event.Id);
+        vm.Pending.Where(p => p.Pending.EmployeeId == _sanjar).Should().HaveCount(2, "yangi juftsiz voqea paydo bo'lmadi");
+        (await _other.GetAsync<DayDetailDto>($"{ApiV2.Routes.AttendanceDay}?employeeId={_sanjar}&date=2026-10-08")).Pairs.Should().HaveCount(2);
+
+        // Boshqa kompyuter allaqachon yopgan — 409 ALREADY_RESOLVED: xato emas, ro'yxat yangilanadi, ikkinchi Ketdi yozilmaydi
+        var olim = vm.Pending.Single(p => p.Pending.EmployeeId == _olim);
+        olim.Time.Should().Be("18:00", "taklif oraliq ichida");
+        await _other.PostAsync<EventV2Dto>(ApiV2.Routes.AttendanceEvents,
+            new CreateManualEventRequest(_olim, AttendanceType.Out, At(9, 17), "boshqa joyda", Guid.NewGuid(), olim.Pending.Event.Id));
+        await vm.ResolvePendingAsync(olim);
+        vm.Error.Should().BeNull();
+        vm.Pending.Should().NotContain(p => p.Pending.EmployeeId == _olim);
+        (await _other.GetAsync<DayDetailDto>($"{ApiV2.Routes.AttendanceDay}?employeeId={_olim}&date=2026-10-09")).Events.Should().HaveCount(2);
     }
 
     [AvaloniaFact]
@@ -476,8 +544,13 @@ public sealed class V2AttendanceLayoutTests : IDisposable
                 new EventV2Dto(Guid.NewGuid(), AttendanceType.In, new DateTimeOffset(2026, 10, 1, 8, 0, 0, TimeSpan.FromHours(5)), LongDoor, Guid.NewGuid(), false, null, false, null, true),
                 new EventV2Dto(Guid.NewGuid(), AttendanceType.Out, new DateTimeOffset(2026, 10, 2, 8, 0, 0, TimeSpan.FromHours(5)), LongDoor, Guid.NewGuid(), false, new string('и', 200), false, null, false),
             ], [new PairDto(new DateTimeOffset(2026, 10, 1, 8, 0, 0, TimeSpan.FromHours(5)), new DateTimeOffset(2026, 10, 2, 8, 0, 0, TimeSpan.FromHours(5)), 1440, false)], 1440),
-            [new PendingEventDto(new EventV2Dto(Guid.NewGuid(), AttendanceType.In, new DateTimeOffset(2026, 10, 9, 8, 0, 0, TimeSpan.FromHours(5)), LongDoor, null, true, null, false, null, false),
-                e1, employees[0].FullName, PendingKind.OpenNoOut, null)]);
+            [
+                new PendingEventDto(new EventV2Dto(Guid.NewGuid(), AttendanceType.In, new DateTimeOffset(2026, 10, 9, 8, 0, 0, TimeSpan.FromHours(5)), LongDoor, null, true, null, false, null, false),
+                    e1, employees[0].FullName, PendingKind.OpenNoOut, null, new DateTimeOffset(2026, 10, 9, 23, 51, 0, TimeSpan.FromHours(5)),
+                    new DateTimeOffset(2026, 10, 10, 15, 50, 0, TimeSpan.FromHours(5))), // ikki kunli oraliq — eng uzun matn
+                new PendingEventDto(new EventV2Dto(Guid.NewGuid(), AttendanceType.In, new DateTimeOffset(2026, 10, 9, 7, 47, 49, TimeSpan.FromHours(5)), LongDoor, null, false, null, false, null, false),
+                    e1, employees[0].FullName, PendingKind.OpenNoOut, null), // oraliq yo'q
+            ]);
         var vm = new AttendancePageViewModel(api, UserRole.Admin, () => null, () => First, V2AttendanceTests.Uz);
         await vm.LoadAsync();
         vm.Error.Should().BeNull();
@@ -505,6 +578,16 @@ public sealed class V2AttendanceLayoutTests : IDisposable
         }
         foreach (var tb in page.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("rowname")))
             tb.TextTrimming.Should().NotBe(TextTrimming.None);
+
+        // 0.3.5: Tasdiqlash kartasi — oraliq matni (yoki «Oraliq yo'q») to'liq ko'rinadi, o'raladi
+        var windows = page.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Name == "PendingWindow").ToList();
+        windows.Select(t => t.Text).Should().Equal(Strings.PendingWindow("09.10 23:51 – 10.10 15:50"), Strings.PendingNoWindow);
+        windows.Should().OnlyContain(t => t.IsEffectivelyVisible && t.TextWrapping == TextWrapping.Wrap && t.Bounds.Width > 0);
+        foreach (var tb in windows)
+        {
+            tb.Measure(new Size(tb.Bounds.Width, double.PositiveInfinity));
+            tb.DesiredSize.Height.Should().BeLessThanOrEqualTo(tb.Bounds.Height + 0.5, $"{lang}: «{tb.Text}» kesilmaydi");
+        }
 
         // Kun tafsiloti: manba «…» bilan, «Bekor qilish» va «soat farqi» belgisi ko'rinadi (qoplanmaydi)
         var source = page.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "EventSource");

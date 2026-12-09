@@ -65,14 +65,26 @@ public enum PendingKind
     OrphanOut = 2,
 }
 
-/// <summary>Tasdiqlash kerak (A2–A3): juftsiz voqea; <paramref name="SuggestedAt"/> — jadval smenasidan taklif (ixtiyoriy).</summary>
-public sealed record PendingEventDto(EventV2Dto Event, Guid EmployeeId, string FullName, PendingKind Kind, DateTimeOffset? SuggestedAt);
+/// <summary>
+/// Tasdiqlash kerak (A2–A3): juftsiz voqea. 0.3.5 (foydalanuvchi qarori, 2026-12-09 — taklif har doim juftlik hosil qilsin):
+/// <paramref name="WindowStart"/>…<paramref name="WindowEnd"/> — qo'shiladigan voqea vaqti oralig'i (ikkala chegara KIRADI, butun daqiqa): shu oraliqdagi
+/// har vaqt shu voqea bilan juftlashadi (A2–A4). Ochiq Keldi uchun Ketdi — Keldi'dan keyin, xodimning keyingi voqeasidan va juftlik chegarasidan
+/// (A2 16 soat; jadvallida H14 xodim chegarasi) oldin. Yetim Ketdi uchun Keldi — oldingi voqeadan va chegaradan keyin, Ketdi'dan oldin.
+/// Oraliq bo'sh (qo'shni voqea bir daqiqa ichida) — ikkala qiymat null: qo'shib bo'lmaydi, faqat ortiqcha voqeani bekor qilish.
+/// <paramref name="SuggestedAt"/> — taklif, har doim oraliq ichida: jadval smenasi oxiri/boshi, bo'lmasa 18:00/08:00; oraliqqa sig'masa null.
+/// </summary>
+public sealed record PendingEventDto(EventV2Dto Event, Guid EmployeeId, string FullName, PendingKind Kind, DateTimeOffset? SuggestedAt,
+    DateTimeOffset? WindowStart = null, DateTimeOffset? WindowEnd = null);
 
 /// <summary>
 /// A11: qo'lda voqea (audit bilan). Yopiq oyga ham yoziladi (davomat), oylik hisobi H10 bo'yicha muzlagan.
 /// <paramref name="Id"/> — klient idempotentlik kaliti (voqea Id'si bo'ladi): takror so'rov o'sha voqeani qaytaradi, farqli maydonlar → 409 ID_CONFLICT.
+/// <paramref name="ResolvesEventId"/> — 0.3.5: Tasdiqlash ro'yxatidan (shu juftsiz voqeani yopish uchun). Server tekshiradi: voqea shu xodimniki,
+/// hozir ham juftsiz va turi mos (ochiq Keldi → Out, yetim Ketdi → In), vaqt <see cref="PendingEventDto"/> oralig'ida. Aks holda yozilmaydi:
+/// allaqachon juftlashgan — 409 <c>ALREADY_RESOLVED</c>; oraliqdan tashqari yoki tur mos emas — 400 <c>OUTSIDE_WINDOW</c>.
 /// </summary>
-public sealed record CreateManualEventRequest(Guid EmployeeId, AttendanceType Type, DateTimeOffset OccurredAt, string? Note = null, Guid? Id = null);
+public sealed record CreateManualEventRequest(Guid EmployeeId, AttendanceType Type, DateTimeOffset OccurredAt, string? Note = null, Guid? Id = null,
+    Guid? ResolvesEventId = null);
 
 public sealed record AuditEntryDto(long Id, DateTimeOffset At, string? UserLogin, string? Machine, string Action, Guid? EmployeeId, string? Target, string? OldValue, string? NewValue);
 

@@ -146,7 +146,7 @@ public sealed partial class PendingItemV2 : ObservableObject
         _parent = parent;
         Pending = pending;
         _zone = zone;
-        _time = pending.SuggestedAt is { } s ? TimeZoneInfo.ConvertTime(s, zone).ToString("HH:mm") : IsOpenIn ? "18:00" : "08:00";
+        _time = pending.SuggestedAt is { } s ? TimeZoneInfo.ConvertTime(s, zone).ToString("HH:mm") : ""; // 0.3.5: taklif yo'q — bo'sh
     }
 
     public PendingEventDto Pending { get; }
@@ -163,9 +163,26 @@ public sealed partial class PendingItemV2 : ObservableObject
     public string SaveText => IsOpenIn ? Strings.Save : Strings.AddIn;
     public DateOnly Date => DateOnly.FromDateTime(Local.DateTime);
 
+    /// <summary>0.3.5: server oralig'i bor — kiritish va saqlash shu oraliqda; yo'q — faqat ortiqcha voqeani bekor qilish.</summary>
+    public bool HasWindow => Pending is { WindowStart: not null, WindowEnd: not null };
+
+    /// <summary>Oraliq «11:16 – 14:37»; chegara voqea kunidan boshqa kunda bo'lsa sana bilan («16.11 23:51 – 17.11 05:59»).</summary>
+    public string WindowRange
+    {
+        get
+        {
+            if (!HasWindow)
+                return "";
+            var (start, end) = (TimeZoneInfo.ConvertTime(Pending.WindowStart!.Value, _zone), TimeZoneInfo.ConvertTime(Pending.WindowEnd!.Value, _zone));
+            return start.Date == Local.Date && end.Date == Local.Date ? $"{start:HH:mm} – {end:HH:mm}" : $"{start:dd.MM HH:mm} – {end:dd.MM HH:mm}";
+        }
+    }
+
+    public string WindowText => HasWindow ? Strings.PendingWindow(WindowRange) : Strings.PendingNoWindow;
+
     [ObservableProperty] private string _time;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasWindow))]
     private Task Save() => _parent.ResolvePendingAsync(this);
 
     [RelayCommand]
@@ -174,16 +191,24 @@ public sealed partial class PendingItemV2 : ObservableObject
     [RelayCommand]
     private Task Show() => _parent.ShowPendingAsync(this);
 
-    /// <summary>Ketdi — Keldi'dan keyingi birinchi shu vaqt (tungi smena: ertasi kun); Keldi — Ketdi'dan oldingi oxirgi shu vaqt.</summary>
+    /// <summary>
+    /// 0.3.5: kiritilgan HH:mm — oraliqqa tushadigan sana bilan (yarim tun o'tishi ham): Ketdi — oraliqdagi birinchi shu vaqt, Keldi — oxirgisi.
+    /// Format xato, oraliq yo'q yoki oraliqdan tashqari — null (saqlanmaydi).
+    /// </summary>
     public DateTimeOffset? ResolveTime()
     {
-        if (!TimeInput.TryParseTime(Time, out var t))
+        if (!HasWindow || !TimeInput.TryParseTime(Time, out var t))
             return null;
-        var local = Local;
-        var candidate = new DateTimeOffset(local.Date + t.ToTimeSpan(), local.Offset);
-        if (IsOpenIn && candidate <= local) candidate = candidate.AddDays(1);
-        if (!IsOpenIn && candidate >= local) candidate = candidate.AddDays(-1);
-        return candidate;
+        var (start, end) = (Pending.WindowStart!.Value, Pending.WindowEnd!.Value);
+        var matches = new List<DateTimeOffset>();
+        for (var day = TimeZoneInfo.ConvertTime(start, _zone).Date; day <= TimeZoneInfo.ConvertTime(end, _zone).Date; day = day.AddDays(1))
+        {
+            var local = day + t.ToTimeSpan();
+            var candidate = new DateTimeOffset(local, _zone.GetUtcOffset(local));
+            if (candidate >= start && candidate <= end)
+                matches.Add(candidate);
+        }
+        return matches.Count == 0 ? null : IsOpenIn ? matches[0] : matches[^1];
     }
 
     public void RefreshTexts()
@@ -192,6 +217,7 @@ public sealed partial class PendingItemV2 : ObservableObject
         OnPropertyChanged(nameof(Problem));
         OnPropertyChanged(nameof(InputLabel));
         OnPropertyChanged(nameof(SaveText));
+        OnPropertyChanged(nameof(WindowText));
     }
 }
 
@@ -612,15 +638,20 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
     {
         if (!CanEdit)
             return;
-        if (item.ResolveTime() is not { } at)
+        // 0.3.5: faqat server oralig'idagi vaqt — juftlik albatta hosil bo'ladi (taklif aylanib qolmaydi)
+        if (!item.HasWindow)
+        {
+            Error = Strings.PendingNoWindow;
+            return;
+        }
+        if (!TimeInput.TryParseTime(item.Time, out _))
         {
             Error = Strings.InvalidTime;
             return;
         }
-        // Kunbay xodim — A4 chegarasi (jadvallida server H14 bo'yicha hal qiladi)
-        if (RowOf(item.Pending.EmployeeId) is not { IsSchedule: true } && (at - item.Pending.Event.OccurredAt).Duration() > AttendanceRules.MaxShift)
+        if (item.ResolveTime() is not { } at)
         {
-            Error = Strings.ShiftTooLong(AttendanceRules.MaxShiftHours);
+            Error = Strings.PendingOutsideWindow(item.WindowRange);
             return;
         }
         var type = item.IsOpenIn ? AttendanceType.Out : AttendanceType.In;
@@ -628,7 +659,7 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
         try
         {
             await _api.PostAsync<EventV2Dto>(ApiV2.Routes.AttendanceEvents,
-                new CreateManualEventRequest(item.Pending.EmployeeId, type, at, Strings.ConfirmedNote, item.RequestId));
+                new CreateManualEventRequest(item.Pending.EmployeeId, type, at, Strings.ConfirmedNote, item.RequestId, item.Pending.Event.Id));
         }
         catch (ServerUnavailableException)
         {
@@ -637,6 +668,15 @@ public sealed partial class AttendancePageViewModel : ObservableObject, IDisposa
         catch (ApiException ex) when (ex.Code == ProblemCodes.IdConflict)
         {
             conflict = V2Errors.Text(ex); // avvalgi urinish boshqa vaqt bilan saqlangan — ro'yxat yangilanadi
+        }
+        catch (ApiException ex) when (ex.Code == ProblemCodes.AlreadyResolved)
+        {
+            // boshqa joyda hal qilingan — xato emas, ro'yxat yangilanadi
+        }
+        catch (ApiException ex) when (ex.Code == ProblemCodes.OutsideWindow)
+        {
+            Error = ex.Message; // ma'lumot o'zgargan (yangi voqea oraliqni toraytirdi) — server matni oraliq bilan
+            return;
         }
         catch (ApiException ex)
         {
