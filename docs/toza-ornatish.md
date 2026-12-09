@@ -86,17 +86,17 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    ```
    $exeDir = "C:\Program Files\Oylik Agent"      # exe — oddiy foydalanuvchi almashtira olmaydigan joyda (xizmat LocalSystem)
    $exe    = "$exeDir\Oylik.Agent.exe"
-   $home   = "<agent papkasi>"                    # 0-bo'lim 7-band; desktop papkasi EMAS
+   $agentHome = "<agent papkasi>"                 # 0-bo'lim 7-band; desktop papkasi EMAS
    $user   = (Get-CimInstance Win32_ComputerSystem).UserName   # konsoldagi foydalanuvchi; bo'sh bo'lsa — foydalanuvchidan so'rang
-   New-Item -ItemType Directory -Force $exeDir, $home | Out-Null
+   New-Item -ItemType Directory -Force $exeDir, $agentHome | Out-Null
    Copy-Item <paket>\Oylik.Agent.exe $exe
    icacls $exeDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
-   icacls $home   /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "${user}:(OI)(CI)M"
-   icacls $home                                   # faqat 3 qator: SYSTEM, Administrators, konsol foydalanuvchisi
-   $p = Start-Process $exe -ArgumentList "--install-service --home `"$home`"" -Wait -PassThru; $p.ExitCode   # 0 kutiladi
+   icacls $agentHome   /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "${user}:(OI)(CI)M"
+   icacls $agentHome                                   # faqat 3 qator: SYSTEM, Administrators, konsol foydalanuvchisi
+   $p = Start-Process $exe -ArgumentList "--install-service --home `"$agentHome`"" -Wait -PassThru; $p.ExitCode   # 0 kutiladi
    sc.exe qc OylikAgent                           # BINARY_PATH_NAME: --service --home "<agent papkasi>"
    $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Oylik Agent.lnk")
-   $s.TargetPath = $exe; $s.Arguments = "--tray --home `"$home`""; $s.WorkingDirectory = $exeDir; $s.Save()
+   $s.TargetPath = $exe; $s.Arguments = "--tray --home `"$agentHome`""; $s.WorkingDirectory = $exeDir; $s.Save()
    query user                                     # faqat konsol sessiyasi; boshqalari (ochiq qolgan RDP) — logoff <id>
    ```
    `--home` MAJBURIY (berilmasa papka o'rnatayotgan foydalanuvchi profilidan yoki desktopning `OYLIK_HOME` idan olinadi).
