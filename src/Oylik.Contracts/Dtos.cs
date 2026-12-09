@@ -84,9 +84,12 @@ public sealed record PairingQrPayload(string Server, Guid InstallationId, string
 /// server o'rnatmani faol (muddati o'tmagan, ishlatilmagan) kod bo'yicha o'zi topadi. Endpoint urinishlar soni bo'yicha cheklanadi.
 /// </summary>
 /// <param name="HardwareId">0.3.5: telefonning doimiy, xeshlangan identifikatori (Android ANDROID_ID'dan SHA-256, 32 kichik hex; xom qiymat
-/// yuborilmaydi). Server shu o'rnatmada shu identifikatorli eski faol telefonni uzadi — qayta bog'lash dublikat yaratmaydi. null — eski
-/// ilova yoki aniqlab bo'lmadi (hech narsa almashtirilmaydi; telefon nomi foydalanuvchi kiritadi — nom bo'yicha moslanmaydi).</param>
-public sealed record PairDeviceRequest(Guid? InstallationId, string Code, string DeviceName, string? HardwareId = null);
+/// yuborilmaydi). Bitta telefon — bitta qator (foydalanuvchi qarori, 2026-12-09): shu o'rnatmada shu identifikatorli qator (faol yoki uzilgan)
+/// bo'lsa, yangisi yaratilmaydi — o'sha qator qayta bog'lanadi (yangi token, nom, <c>PairedAt</c> = bog'langan vaqt, faol). null — eski ilova
+/// yoki aniqlab bo'lmadi (telefon nomi foydalanuvchi kiritadi — nom bo'yicha moslanmaydi).</param>
+/// <param name="PreviousToken">0.3.5: telefonda saqlangan eski token (bo'lsa). Server uni shu o'rnatmadagi qatorga moslasa — o'sha qator qayta
+/// bog'lanadi va identifikatorsiz eski (v12 gacha) qatorga <paramref name="HardwareId"/> yoziladi. Token — egalik isboti; nom bo'yicha emas.</param>
+public sealed record PairDeviceRequest(Guid? InstallationId, string Code, string DeviceName, string? HardwareId = null, string? PreviousToken = null);
 
 /// <summary>InstallationId — qaysi o'rnatmaga ulangani (qo'lda bog'lashda telefon uni faqat shu javobdan biladi).</summary>
 public sealed record PairDeviceResponse(Guid DeviceId, string DeviceToken, Guid InstallationId);
@@ -286,6 +289,13 @@ public static class SyncHubMethods
 public static class Api
 {
     public const string ApiKeyHeader = "X-Api-Key";
+
+    /// <summary>
+    /// 0.3.5: telefon har so'rovida (Bearer token bilan) o'z <see cref="PairDeviceRequest.HardwareId"/> qiymatini shu sarlavhada yuboradi.
+    /// Token qatorida identifikator yo'q bo'lsa (v12 dan v13 ga ustidan yangilangan telefon) — server uni yozadi; keyingi qayta bog'lash o'sha qatorga
+    /// tushadi. Qatorda boshqa identifikator bo'lsa yoki shu o'rnatmada boshqa qator shu identifikatorga ega bo'lsa — o'zgartirilmaydi. Noto'g'ri format — e'tiborsiz.
+    /// </summary>
+    public const string HardwareIdHeader = "X-Oylik-Hardware-Id";
     public const int PairingCodeLength = 6;
     public static readonly TimeSpan PairingCodeLifetime = TimeSpan.FromMinutes(10);
     public const int MaxEventsPageSize = 500;
