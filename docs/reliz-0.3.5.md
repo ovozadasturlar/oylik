@@ -24,8 +24,23 @@ Server, desktop, agent va APK (v14) yangilanadi. Eski ma'lumotsiz o'tish (manba 
 | Excel importi xodimni ism kaliti bilan topadi (terminaldan lotin, Excel'da kirill — bitta xodim; so'z tartibi, apostrof farqsiz; q/k, x/h, o'/u — boshqa odam); bitta kalitga ikki xodim — bog'lanmaydi va yaratilmaydi, ogohlantirish | Server, Desktop | api-v2 |
 | Avtomatik rejimdagi terminalda 2 daqiqa ichidagi ikkinchi yuz tanishi «Ketdi» bo'lib qolmaydi — o'tkaziladi (xodimning oxirgi voqeasi qaysi turda va manbadan bo'lsa ham) | Core, Server | TZ A10 |
 | Kompyuter va agent ulanish kodini faqat Admin yaratadi (Buxgalter — 403, tushunarli matn); telefon kodi — Admin yoki Buxgalter | Server, Desktop | api-v2 |
+| Agent xizmat sifatida ishlaganda (tray — alohida jarayon) Sozlamalar oynasi holatni har ochilishda bazadan qayta o'qiydi: xodimsiz o'rnatmada «Davom et» ko'rinadi; ulanish xizmat bilgan server ID bilan tekshiriladi | Agent | toza-ornatish |
+| Terminaldan dastlabki import oynasi N kun oldingi sananing mahalliy 00:00 idan (o'sha soatdan emas) — kunduzgi xodimning birinchi juftlari teskari bo'lmaydi; tungi smena (yarim tunda ichkarida bo'lganlar) — qabulda Keldi vaqti bilan tekshiriladi | Agent | agent, toza-ornatish |
+| Terminaldagi ism belgisi eskirganda (yuz olingan/yuklangandan keyin) ham xodimni qayta nomlash terminalga yetadi | Agent | agent |
 | Server buyrug'i `admin revoke-keys` (`--dry-run` bilan): o'rnatmaning barcha kalitlari, telefonlari, sessiyalari va ochiq kodlari bekor qilinadi (audit, chiqishda faqat sonlar); `admin list` — faol telefonlar soni va agent oxirgi ko'rinishi | Server | server-postgres, toza-ornatish |
 
 Yangilashdan keyin: telefon v14 ga ustidan yangilansa birinchi so'rovdayoq identifikatorini o'z qatoriga yozadi — keyingi qayta
 bog'lash shu qatorni yangilaydi (qo'lda «Uzish» kerak emas). Telefon zavod sozlamalariga qaytarilsa identifikator o'zgaradi va
 eski token ham yo'qoladi — yangi qator ochiladi, eskisi qo'lda uziladi. 0.3.4 tarkibi — `docs/reliz-0.3.4.md`. Mijozga 0.3.5 o'rnatiladi.
+
+## Fayllar
+
+| Fayl | sha256 | Manba commit |
+|---|---|---|
+| `oylik-server-20261209.tar.gz` (server tasviri) | `d2803d7907bc2a35ab592f56f471e747ba887f73845c0fe4a740501b5f8b7efc` | fe331bb |
+| `Oylik.exe` (desktop) | `7b2f50f274575ad314b58277437bd39db670be97237c2660e35b290bc1e86dcb` | fe331bb |
+| `OylikQorovul-1.0-v14.apk` | `616d58b382158ff4734792374d8523b904bd132267e6de05e397c9fb3d3d8673` | fe331bb |
+| `Oylik.Agent.exe` (0.3.5.0) | `377f55896ab4fdf6614b797b2387667f3e20980d813f83154a947f466542e414` | 0db2979 |
+
+fe331bb..0db2979 orasida `src` da faqat uchta agent fayli (`src/Oylik.Data/Agent`: AgentBridge, AgentSettingsModel, AgentStore)
+o'zgargan — server, desktop va APK qayta yig'ilmagan. Teg `v0.3.5` — shu yozuv qo'shilgan commit.
