@@ -82,6 +82,16 @@ public sealed class PayrollWorkspace
     public DateTimeOffset Now => clock.GetUtcNow();
     public DateOnly Today => Domain.AttendanceRules.LocalDate(Now, Zone);
 
+    /// <summary>
+    /// Voqea oyi — o'rnatma mintaqasidagi mahalliy sana bo'yicha (PostgreSQL OccurredAt'ni UTC qaytaradi: 01.12 02:00 +05 = 30.11 21:00 UTC —
+    /// UTC oyi noyabr, juftlash va davomat esa dekabr).
+    /// </summary>
+    public Domain.MonthKey MonthOf(DateTimeOffset t)
+    {
+        var day = Domain.AttendanceRules.LocalDate(t, Zone);
+        return new Domain.MonthKey(day.Year, day.Month);
+    }
+
     /// <summary>Sozlamadagi zona (default Asia/Tashkent); topilmasa — +05:00 (O'zbekistonda yozgi vaqt yo'q).</summary>
     public static TimeZoneInfo ResolveZone(string? id)
     {

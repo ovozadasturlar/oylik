@@ -238,7 +238,7 @@ public static class AttendanceEndpoints
         var target = await ws.Db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == resolves && e.InstallationId == installationId);
         if (target is null || target.EmployeeId != req.EmployeeId)
             return V2Results.Problem(StatusCodes.Status400BadRequest, ProblemCodes.OutsideWindow, "Tasdiqlanadigan voqea bu xodimniki emas.");
-        await ws.EnsureEventsAsync([new Domain.MonthKey(target.OccurredAt.Year, target.OccurredAt.Month)]);
+        await ws.EnsureEventsAsync([ws.MonthOf(target.OccurredAt)]);
         var issue = ws.Analysis.GetValueOrDefault(req.EmployeeId)?.Issues.FirstOrDefault(i => i.Event.Id == resolves);
         if (issue is null)
             return V2Results.Problem(StatusCodes.Status409Conflict, ProblemCodes.AlreadyResolved, "Bu voqea allaqachon hal qilingan — ro'yxat yangilandi.");
@@ -278,7 +278,7 @@ public static class AttendanceEndpoints
                 : V2Results.IdConflict("Bu Id bilan boshqa voqea allaqachon saqlangan.");
         if (ws.Staff.FirstOrDefault(e => e.Id == req.EmployeeId) is not { } employee)
             return V2Results.NotFound("Xodim topilmadi.");
-        await ws.EnsureEventsAsync([new Domain.MonthKey(req.OccurredAt.Year, req.OccurredAt.Month)]);
+        await ws.EnsureEventsAsync([ws.MonthOf(req.OccurredAt)]);
         if (req.ResolvesEventId is { } resolves && await CheckResolvesAsync(req, resolves, caller.InstallationId, ws) is { } rejected)
             return rejected; // idempotentlik kalitidan KEYIN — takror so'rov avvalgi natijani oladi
 
@@ -323,7 +323,7 @@ public static class AttendanceEndpoints
         var row = await ws.Db.Events.FirstOrDefaultAsync(e => e.Id == id && e.InstallationId == caller.InstallationId);
         if (row is null)
             return V2Results.NotFound("Voqea topilmadi.");
-        await ws.EnsureEventsAsync([new Domain.MonthKey(row.OccurredAt.Year, row.OccurredAt.Month)]);
+        await ws.EnsureEventsAsync([ws.MonthOf(row.OccurredAt)]);
         var domainEvent = PayrollWorkspace.ToDomain(row);
         var engine = new Domain.AttendanceEngine(ws.Clock);
         try

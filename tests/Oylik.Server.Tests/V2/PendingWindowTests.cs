@@ -15,14 +15,16 @@ public sealed class PendingWindowTests : IAsyncLifetime
     private static readonly TimeSpan Uz = TimeSpan.FromHours(5);
     private readonly TestServer _server = new();
     private HttpClient _admin = null!;
+    private string _apiKey = "";
+    private string _password = "";
 
     private static DateTimeOffset At(int day, int hour, int minute, int second = 0) => new(2026, 11, day, hour, minute, second, Uz);
 
     public async Task InitializeAsync()
     {
         _server.Clock.Now = At(17, 20, 0); // 17.11 seshanba kechqurun — 16.11 voqealari 16 soatdan o'tgan
-        var (_, _, apiKey, password) = await _server.RegisterV2Async();
-        (_admin, _) = await _server.LoginV2Async(apiKey, "admin", password);
+        (_, _, _apiKey, _password) = await _server.RegisterV2Async();
+        (_admin, _) = await _server.LoginV2Async(_apiKey, "admin", _password);
     }
 
     public Task DisposeAsync()
@@ -181,6 +183,25 @@ public sealed class PendingWindowTests : IAsyncLifetime
         (await PendingAsync(worker)).Select(Window).Should().Equal(
             (At(16, 8, 6), At(16, 21, 5), At(16, 17, 0)),
             (At(17, 4, 10), At(17, 17, 9), At(17, 8, 0)));
+    }
+
+    /// <summary>
+    /// Oy boshidagi yarim tundan keyingi yetim Ketdi 01.12 00:30 (+05) — UTC bo'yicha 30.11 19:30 (PostgreSQL shunday qaytaradi): voqea oyi
+    /// mahalliy sanadan (dekabr) olinadi; oraliq oldingi oyga o'tadi va noyabrdagi Keldi bilan yopiladi (409 emas).
+    /// </summary>
+    [Fact]
+    public async Task Orphan_out_just_after_month_start_midnight_resolves_with_an_in_from_the_previous_month()
+    {
+        _server.Clock.Now = new DateTimeOffset(2026, 12, 1, 10, 0, 0, Uz);
+        (_admin, _) = await _server.LoginV2Async(_apiKey, "admin", _password);
+        var employee = await EmployeeAsync("Tungi Qorovul");
+        await EventAsync(employee, AttendanceType.Out, new DateTimeOffset(2026, 12, 1, 0, 30, 0, Uz).ToUniversalTime());
+
+        var orphan = (await PendingAsync(employee)).Single();
+        orphan.Kind.Should().Be(PendingKind.OrphanOut);
+        Window(orphan).Should().Be((At(30, 8, 30), new DateTimeOffset(2026, 12, 1, 0, 29, 0, Uz), null), "16 soat orqaga — noyabrga o'tadi; 08:00 sig'maydi");
+        await Ok<EventV2Dto>(await ResolveAsync(orphan, At(30, 22, 0)));
+        (await PendingAsync(employee)).Should().BeEmpty();
     }
 
     [Fact]
