@@ -172,8 +172,12 @@ Oylik.sln
   5. **Tartib:** oldingi oy ochiq bo'lsa yopish rad etiladi (`PreviousPeriodOpen`: «Avval oldingi oyni yoping — <Oy>») — qarz faqat ochiq keyingi oyga ko'chadi.
 - **R7.** Yopiq oy — faqat o'qish: DaysWorked, DailyRate, MonthlySalary, avanslar o'zgarmaydi.
 - **R8.** Qayta ochish (`Reopen`): istalgan yopiq oy qayta ochiladi; undan keyingi barcha yopiq oylar ham (eng yangisidan boshlab) qayta ochiladi — zanjir buzilmasin (mijoz talabi, 2026-12-03; tasdiqda ro'yxat ko'rsatiladi). Har bir qayta ochilgan oy manba bo'lgan CarryOverDebt yozuvlari keyingi oydan o'chiriladi; Status = Open; Schedule qatorlari H10 bo'yicha qayta hisoblanadi. Qayta yopish tartib bilan (R6.5), har yopishda R6 qaytadan ishlaydi. Audit har oy uchun yoziladi.
-- **R9.** Ochiq oyda qatorda Oklad/Kunlik o'zgartirilsa → shu oy nusxasi **va** xodim kartasidagi joriy qiymat ikkalasi yangilanadi (keyingi oylar uchun). Yopiq oylar o'zgarmaydi.
-  Teskarisi ham (foydalanuvchi qarori, 2026-12-08, 0.3.4): xodim kartasida (Xodimlar bo'limi) Oklad yoki qo'lda Kunlik o'zgartirilsa → karta **va** shu xodimning barcha ochiq oylardagi qatorlari yangilanadi; yopiq oylar o'zgarmaydi. Sabab: Xodimlar'da qo'shilgan yangi xodim ochiq oyga oklad 0 bilan tushib, keyin kiritilgan oklad oyga o'tmay qolardi.
+- **R9.** Oklad/Kunlik o'zgarishi faqat **joriy oydan boshlab** ta'sir qiladi (foydalanuvchi qarori, 2026-12-09, 0.3.5: «oylik o'zgartirilganda faqat shu oydan keyingi oylarga ta'sir qilsin, avvalgi oylarga ta'sir qilmasin»). Joriy oy — o'rnatma vaqt zonasidagi kalendar oy (eng yangi ochiq oy emas).
+  1. Xodim kartasida (Xodimlar bo'limi) Oklad yoki qo'lda Kunlik o'zgartirilsa → karta **va** joriy oy hamda undan keyingi ochiq oylardagi qatorlari yangilanadi. Joriy oydan oldingi oylar — ochiq yoki qayta ochilgan bo'lsa ham — o'zgarmaydi. Joriy oy davri hali yaratilmagan bo'lsa — faqat karta.
+  2. Oy qatorida o'zgartirilsa: qator oyi joriy oy yoki undan keyin → o'sha qator, karta va keyingi ochiq oylar qatorlari; qator oyi joriy oydan oldin → **faqat o'sha qator** (karta va boshqa oylar o'zgarmaydi). O'tgan oyni tuzatish — o'sha oy qatorining o'zida.
+  3. Excel oy importi qatorlarga yozsa — 2-band kabi (o'tgan oy importi kartani o'zgartirmaydi).
+  4. Yopiq oylar hech qachon o'zgarmaydi (R7). Qarz ko'chishi (R6) bunga bog'liq emas.
+  Avvalgi qoida (0.3.4, 2026-12-08: karta → barcha ochiq oylar) shu bilan almashtirildi; uning sababi (Xodimlar'da qo'shilgan yangi xodim joriy oyga oklad 0 bilan tushadi) 1-band bilan qoplanadi — yangi xodim joriy oy qatorida bo'ladi.
 - **R10.** Qatorni oydan olib tashlash: faqat `DaysWorked = 0` va avans yo'q bo'lsa; aks holda taqiqlanadi.
 - **R11.** Qisqa kiritish (`ShortInputEnabled`, sozlamada o'chiriladi): Oklad katagida qiymat < 1 000 → × 1 000 000 (`6` → 6 000 000, `6,5` → 6 500 000); Kunlik va Avans katagida qiymat < 10 000 → × 1 000 (`200` → 200 000, `1500` → 1 500 000). Kiritilgach to'liq raqam ko'rsatiladi.
 
