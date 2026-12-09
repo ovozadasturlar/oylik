@@ -1035,6 +1035,111 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         log.Should().NotContain(l => l.Contains("ko'chirildi"));
     }
 
+    /// <summary>
+    /// 0.3.5 F2 (1): o'rnatuvchi agent.json ni (server, terminal — seriyasiz, parolsiz) yangi agent birinchi ishga tushishidan OLDIN yozgan,
+    /// agent.db esa eski (v3): sozlama agent.json dan, lekin eski kursor (42) seriya kalitiga va yo'q terminal paroli ko'chadi; server kaliti —
+    /// agent.secrets dagisi. Birinchi tick dastlabki import (30 kun) QILMAYDI — faqat kursordan keyingi tanishlar.
+    /// </summary>
+    [Fact]
+    public async Task Agent_json_written_before_first_start_keeps_the_old_agent_db_cursor_and_skips_the_initial_import()
+    {
+        await _store.UpdateStateAsync(s =>
+        {
+            s.ServerUrl = "http://old-server.test";
+            s.ApiKey = SecretProtector.Protect("old-key");
+            s.TerminalUrl = TerminalUrl;
+            s.TerminalPassword = SecretProtector.Protect("pass");
+            s.TerminalEnabled = true;
+            s.TerminalSerial = FakeTerminal.Serial;
+            s.TerminalLastSerial = 42;
+        });
+        var urlKey = TerminalConfig.KeyOf("", TerminalUrl);
+        _store.Secrets.SetTerminalPassword(urlKey, null); // o'rnatuvchi parolni yozmagan
+        _store.Dispose();
+        SqliteConnection.ClearAllPools();
+        var path = Path.Combine(_root, "agent.db");
+        await using (var raw = new SqliteConnection($"Data Source={path}"))
+        {
+            await raw.OpenAsync();
+            await using var cmd = raw.CreateCommand();
+            cmd.CommandText = "DROP TABLE TerminalCursors; UPDATE State SET SchemaVersion = 1;"; // v3 bazasi: kursor faqat State ustunida
+            await cmd.ExecuteNonQueryAsync();
+        }
+        SqliteConnection.ClearAllPools();
+
+        var log = new List<string>();
+        _store = new AgentStore(path, log.Add);
+        await _store.OpenAsync();
+        _store.Config.Server.Should().Be(new ServerConfig(null, "http://server.test"), "agent.json ustun");
+        _store.Config.Terminals.Should().ContainSingle().Which.Serial.Should().BeEmpty("agent.json o'zgarmadi");
+        _store.Secrets.ServerApiKey.Should().Be("agent-key", "agent.secrets dagi kalit — eski bazadagi emas");
+        (await Cursor()).Should().Be(42, "eski kursor seriya kalitiga ko'chdi");
+        _store.Secrets.GetTerminalPassword(urlKey).Should().Be("pass", "agent.secrets da yo'q edi — eski bazadan");
+        _store.State.TerminalLastSerial.Should().Be(0, "eski ustunlar tozalandi");
+        _store.State.TerminalPassword.Should().BeNull();
+        _store.State.ApiKey.Should().BeNull();
+        log.Should().ContainSingle(l => l.Contains("kursor 42 saqlandi") && l.Contains("terminal paroli ko'chirildi"));
+
+        _clock.Now = At(18);
+        for (var i = 1; i <= 42; i++)
+            _terminal.Events.Add((i, "1", At(8).AddDays(-20).AddMinutes(i), null)); // eski agent allaqachon yuborgan
+        _terminal.Events.Add((43, "1", At(8), null));
+        _terminal.Events.Add((44, "1", At(17), null));
+        var bridgeLog = new List<string>();
+        using var bridge = Bridge(log: bridgeLog);
+        var tick = await bridge.TickAsync();
+        tick.TerminalConnected.Should().BeTrue(tick.TerminalError);
+        tick.EventsAdded.Should().Be(2, "faqat kursordan keyingilar");
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - bridge.Options.EventsLookBack, "dastlabki import (30 kun) yo'q");
+        _server.Taps.Select(t => t.SerialNo).Should().Equal(43L, 44L);
+        bridgeLog.Should().NotContain(l => l.Contains("dastlabki import"));
+        (await Cursor()).Should().Be(44);
+        _store.Secrets.GetTerminalPassword(FakeTerminal.Serial).Should().Be("pass", "seriya aniqlanib parol seriya kalitiga ko'chdi");
+    }
+
+    /// <summary>
+    /// 0.3.5 F2 (3): terminal ro'yxatdan o'chirilib, o'sha qurilma (seriya) qayta qo'shilsa — kursor qolgan, tarix qayta import qilinmaydi.
+    /// Seriyasi bilinmagan (manzil kalitli) terminal o'chirilsa — kursori ham o'chadi (shu manzilga boshqa qurilma qo'yilishi mumkin).
+    /// </summary>
+    [Fact]
+    public async Task Removing_a_terminal_keeps_its_serial_cursor_so_adding_the_same_device_back_does_not_reimport_history()
+    {
+        _clock.Now = At(18);
+        _terminal.Events.Add((1, "1", At(8).AddDays(-3), null));
+        _terminal.Events.Add((2, "1", At(8), null));
+        var log = new List<string>();
+        using (var first = Bridge(log: log))
+            (await first.TickAsync()).EventsAdded.Should().Be(2, "birinchi ulanish — dastlabki import");
+        (await Cursor()).Should().Be(2);
+
+        var model = new AgentSettingsModel(_store, _clock, terminalClientFactory: (url, pass) => new HikTerminalClient(url, "admin", pass, new HttpClient(_terminal)));
+        await model.RemoveTerminalAsync(FakeTerminal.Serial);
+        _store.Config.Terminals.Should().BeEmpty();
+        (await Cursor()).Should().Be(2, "seriya kursori qoladi");
+
+        var added = await model.SaveTerminalAsync(new TerminalConfig { Url = TerminalUrl, Mode = TerminalMode.Auto }, "pass");
+        added.Outcome.Should().Be(AgentTerminalOutcome.Ok, added.Error);
+        added.Terminal!.Key.Should().Be(FakeTerminal.Serial, "o'sha qurilma");
+        _terminal.Events.Add((3, "1", At(17), null));
+        _clock.Now += TimeSpan.FromSeconds(10);
+        var queries = _terminal.EventQueriesFrom.Count;
+        using var bridge = Bridge(log: log); // agent qayta ishga tushdi — xotiradagi «import qilingan» belgisi yo'q, faqat kursor
+        var tick = await bridge.TickAsync();
+        tick.EventsAdded.Should().Be(1, "faqat yangi tanish");
+        _terminal.EventQueriesFrom.Skip(queries).Should().ContainSingle().Which.Should().Be(_clock.Now - bridge.Options.EventsLookBack, "dastlabki import qaytmadi");
+        _server.Taps.Select(t => t.SerialNo).Should().Equal(1L, 2L, 3L);
+        log.Should().ContainSingle(l => l.Contains("dastlabki import"));
+
+        // Seriyasi bilinmagan terminal: kursor manzil kalitida — o'chirilsa o'chadi.
+        var otherUrl = "http://192.0.2.11";
+        await _store.SaveConfigAsync(c => c.WithTerminal(new TerminalConfig { Url = otherUrl, Name = "Garaj", Enabled = false }));
+        var otherKey = TerminalConfig.KeyOf("", otherUrl);
+        await _store.SetCursorAsync(otherKey, 7);
+        await model.RemoveTerminalAsync(otherKey);
+        (await _store.GetCursorAsync(otherKey)).Should().Be(0, "manzil kursori boshqa qurilmaga o'tmasin");
+        (await Cursor()).Should().Be(3);
+    }
+
     [Fact]
     public async Task Agent_db_v2_is_upgraded_in_place_keeping_cache_and_cursor()
     {

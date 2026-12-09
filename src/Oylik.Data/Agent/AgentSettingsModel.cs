@@ -869,14 +869,19 @@ public sealed class AgentSettingsModel(
         }
     }
 
-    /// <summary>Bosqich 8: terminalni ro'yxatdan o'chiradi — paroli (agent.secrets) va kursori ham; voqealar (outbox) qoladi.</summary>
+    /// <summary>
+    /// Bosqich 8: terminalni ro'yxatdan o'chiradi — paroli (agent.secrets); voqealar (outbox) qoladi. 0.3.5 F2: seriya kalitidagi kursor
+    /// QOLADI — o'sha qurilma (seriya) qayta qo'shilsa davom etadi, 30 kunlik dastlabki import eski tanishlarni qayta yubormaydi. Manzil
+    /// kalitidagi (seriya hali bilinmagan) kursor o'chadi — shu manzilga boshqa qurilma qo'yilsa, uning voqealari eski kursor tufayli o'tib ketmasin.
+    /// </summary>
     public async Task RemoveTerminalAsync(string key, CancellationToken ct = default)
     {
         if (!store.IsOpen)
             await store.OpenAsync(ct);
         var name = store.Config.FindByKey(key)?.Name ?? key;
         await store.SaveConfigAsync(c => c.WithoutTerminal(key), ct); // Save → Secrets.KeepOnly
-        await store.RemoveCursorAsync(key, ct);
+        if (key.StartsWith("url:", StringComparison.Ordinal)) // TerminalConfig.KeyOf: seriya bilinmagan
+            await store.RemoveCursorAsync(key, ct);
         Current = await SnapshotAsync(ct);
         _log($"Terminal ro'yxatdan o'chirildi: {name}");
         Saved?.Invoke();

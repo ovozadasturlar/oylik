@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Oylik.Contracts;
+using Oylik.Data.Terminal;
 
 namespace Oylik.Data.Agent;
 
@@ -451,7 +452,9 @@ public sealed class AgentStore : IDisposable
         }
         else if (state.HasLegacySettings)
         {
-            // agent.json allaqachon bor (odam yozgan) — v3 ustunlari e'tiborsiz, lekin sirlar bazada qolmasin.
+            // agent.json allaqachon bor (odam/o'rnatuvchi yozgan) — sozlama undan; eski bazadagi kursor (va yo'q parol) yo'qolmasin (F2),
+            // so'ng v3 ustunlari tozalanadi (sirlar bazada qolmasin).
+            await AdoptLegacyCursorAsync(db, state, ct);
             await ClearLegacyAsync(db, ct);
         }
         ConfigFile.EnsureSchemaFile();
@@ -511,6 +514,45 @@ public sealed class AgentStore : IDisposable
         }
         await ClearLegacyAsync(db, ct);
         _log($"Sozlama agent.db dan {AgentConfigFile.FileName} ga ko'chirildi ({config.Terminals.Count} terminal{(notes.Count > 0 ? "; " + string.Join("; ", notes) : "")})");
+    }
+
+    /// <summary>
+    /// 0.3.5 F2: agent.json birinchi ishga tushishdan OLDIN bor (yaroqli), agent.db esa eski (v3 ustunlari) — sozlama agent.json dan (ustun),
+    /// lekin eski bazadagi terminal kursori yo'qolmaydi. Kursorsiz dastlabki import (30 kun) eski tanishlarni qayta yuborardi, voqea Id
+    /// formulasi o'zgargani uchun serverda ular YANGI voqea bo'lib yaratilardi. Kursor kaliti: eski seriya bilinsa — seriya (agent.json dagi
+    /// terminal seriyasi hali aniqlanmagan bo'lsa ham: birinchi ulanishda manzil kaliti seriyaga ko'chganda shu kursor topiladi; boshqa
+    /// qurilma bo'lsa — unga tegmaydi); bilinmasa — shu manzildagi agent.json terminali, u ham yo'q bo'lsa eski manzil kaliti. Bazada
+    /// kattaroq kursor bo'lsa — o'sha qoladi. Terminal paroli — faqat mos agent.json terminalida agent.secrets'da parol yo'q bo'lsa.
+    /// Server kaliti ko'chmaydi: agent.json serveri boshqa bo'lishi mumkin; kalitsiz agent Sozlamalar → Server bilan qayta ulanadi.
+    /// </summary>
+    private async Task AdoptLegacyCursorAsync(AgentDbContext db, AgentState state, CancellationToken ct)
+    {
+        var serial = state.TerminalSerial?.Trim() ?? "";
+        var url = state.TerminalUrl is { Length: > 0 } u ? HikTerminalClient.NormalizeUrl(u) : "";
+        var terminals = ConfigFile.Current.Terminals;
+        var match = serial.Length > 0 ? terminals.FirstOrDefault(t => t.Serial == serial) : null;
+        match ??= url.Length > 0 ? terminals.FirstOrDefault(t => t.Url == url && (t.Serial.Length == 0 || serial.Length == 0)) : null;
+        var notes = new List<string>();
+        if (state.TerminalLastSerial > 0 && (serial.Length > 0 || url.Length > 0))
+        {
+            var key = serial.Length > 0 ? serial : match?.Key ?? TerminalConfig.KeyOf("", url);
+            await UpsertCursorAsync(db, key, state.TerminalLastSerial, force: false, ct);
+            notes.Add($"kursor {state.TerminalLastSerial} saqlandi ({match?.Name ?? "agent.json da mos terminal hali yo'q"})");
+        }
+        if (match is not null && state.TerminalPassword is { Length: > 0 } && Secrets.GetTerminalPassword(match.Key) is null)
+        {
+            if (SecretProtector.Unprotect(state.TerminalPassword) is { Length: > 0 } password)
+            {
+                Secrets.SetTerminalPassword(match.Key, password);
+                notes.Add($"terminal paroli ko'chirildi ({match.Name})");
+            }
+            else
+                notes.Add("terminal paroli shu hisobda ochilmadi — qaytadan kiritiladi");
+        }
+        if (state.ApiKey is { Length: > 0 } && Secrets.ServerApiKey is null)
+            notes.Add("server kaliti ko'chirilmadi (sozlama agent.json dan) — Sozlamalar → Server orqali ulaning");
+        if (notes.Count > 0)
+            _log($"{AgentConfigFile.FileName} bor — eski agent.db dan: {string.Join("; ", notes)}");
     }
 
     private async Task ClearLegacyAsync(AgentDbContext db, CancellationToken ct)
