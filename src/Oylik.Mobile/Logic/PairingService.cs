@@ -76,14 +76,15 @@ public sealed class PairingService(LocalStore store, IOylikApi api, ITokenStore 
         try
         {
             var current = await store.GetSettingsAsync();
-            if (current.IsPaired && installationId is { } inst && current.InstallationId == inst && !string.IsNullOrEmpty(await tokens.GetAsync()))
+            var storedToken = await tokens.GetAsync();
+            if (current.IsPaired && installationId is { } inst && current.InstallationId == inst && !string.IsNullOrEmpty(storedToken))
             {
                 // Shu korxonaga allaqachon bog'langan (masalan, QR ikkinchi marta skanerlandi) — kodni qayta ishlatmaymiz.
                 Diag.Log("pair: allaqachon bog'langan, so'rov yuborilmadi");
                 return null;
             }
 
-            // Qayta o'rnatish / qayta bog'lashda server shu telefonning eski yozuvini uzadi (dublikat «Qorovul-1» bo'lmaydi).
+            // Bitta telefon — bitta qator: server shu HardwareId (yoki eski token) qatorini qayta bog'laydi, yangisini yaratmaydi.
             var hardwareId = HardwareId.Read(deviceIds);
             Diag.Log($"pair: qurilma identifikatori {(hardwareId is null ? "yo'q" : "bor")}");
             var request = new PairDeviceRequest(installationId, code!, deviceName, hardwareId);
@@ -91,7 +92,7 @@ public sealed class PairingService(LocalStore store, IOylikApi api, ITokenStore 
             string used;
             try
             {
-                (res, used) = await PairViaAsync(server, local, request, ct);
+                (res, used) = await PairViaAsync(server, local, request, PreviousToken(current, installationId, storedToken), ct);
             }
             catch (ApiException ex)
             {
@@ -161,8 +162,10 @@ public sealed class PairingService(LocalStore store, IOylikApi api, ITokenStore 
     /// Health javob bersa — kod FAQAT lokalga (oddiy timeout bilan) yuboriladi; u yerda xato bo'lsa globalga qayta yuborilmaydi
     /// (kod ishlatilgan bo'lishi mumkin).
     /// </summary>
+    /// <param name="previous">Eski token (<see cref="PreviousToken(DeviceSettings, Guid?, string?)"/>) — faqat so'rov telefon saqlagan manzilga
+    /// ketsa qo'shiladi: boshqa manzilga (masalan, begona QR) token — egalik isboti — yuborilmaydi.</param>
     private async Task<(PairDeviceResponse Response, string Server)> PairViaAsync(
-        string server, string? local, PairDeviceRequest request, CancellationToken ct)
+        string server, string? local, PairDeviceRequest request, (DeviceSettings Settings, string Token)? previous, CancellationToken ct)
     {
         var target = server;
         if (local is not null)
@@ -177,9 +180,24 @@ public sealed class PairingService(LocalStore store, IOylikApi api, ITokenStore 
                 Diag.Log("pair: lokal javob bermadi — asosiy manzil");
             }
         }
-        Diag.Log($"pair: so'rov {ServerRoutes.Host(target)}");
+        if (previous is { } p && IsStoredAddress(p.Settings, target)) request = request with { PreviousToken = p.Token };
+        Diag.Log($"pair: so'rov {ServerRoutes.Host(target)}, eski token {(request.PreviousToken is null ? "yo'q" : "bor")}");
         return (await api.PairAsync(target, request, ct), target);
     }
+
+    /// <summary>
+    /// 0.3.5: telefonda saqlangan token — <see cref="PairDeviceRequest.PreviousToken"/> (server shu qatorni qayta bog'laydi). Faqat shu
+    /// o'rnatmaga: QR boshqa korxonaniki bo'lsa — yo'q. Token logga, xatoga, UI'ga chiqmaydi. Uzish va 401 tokenni o'chiradi — u holda server
+    /// HardwareId bo'yicha topadi.
+    /// </summary>
+    private static (DeviceSettings Settings, string Token)? PreviousToken(DeviceSettings current, Guid? installationId, string? storedToken) =>
+        string.IsNullOrEmpty(storedToken) || current.InstallationId == Guid.Empty
+        || (installationId is { } inst && inst != current.InstallationId)
+            ? null
+            : (current, storedToken);
+
+    private static bool IsStoredAddress(DeviceSettings s, string target) =>
+        new[] { s.ServerUrl, s.LocalServerUrl, s.ActiveServerUrl }.Any(a => !string.IsNullOrEmpty(a) && SameServer(a, target));
 
     public static string Describe(ApiException ex) => ex switch
     {

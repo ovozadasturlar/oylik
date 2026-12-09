@@ -6,8 +6,12 @@ using Oylik.Contracts;
 namespace Oylik.Mobile.Logic.Sync;
 
 /// <summary>Haqiqiy server: faqat <see cref="Api.Routes"/> va <see cref="Api.Json"/>.</summary>
-public sealed class HttpOylikApi(HttpClient http) : IOylikApi
+/// <param name="deviceIds">0.3.5: Bearer so'rovlarida <see cref="Api.HardwareIdHeader"/> uchun (<see cref="HardwareId"/>); null — sarlavha yo'q.</param>
+public sealed class HttpOylikApi(HttpClient http, IDeviceIdSource? deviceIds = null) : IOylikApi
 {
+    /// <summary>ANDROID_ID ilova ishlab turganda o'zgarmaydi — bir marta hisoblanadi (xom qiymat saqlanmaydi, faqat xesh).</summary>
+    private readonly Lazy<string?> _hardwareId = new(() => HardwareId.Read(deviceIds));
+
     public Task<HealthResponse> HealthAsync(string server, CancellationToken ct = default) =>
         SendAsync<HealthResponse>(HttpMethod.Get, server, Api.Routes.Health, null, null, ct);
 
@@ -38,7 +42,12 @@ public sealed class HttpOylikApi(HttpClient http) : IOylikApi
         if (!Uri.TryCreate(server.TrimEnd('/') + "/", UriKind.Absolute, out var baseUri))
             throw new ApiException(null, "Server manzili noto'g'ri: " + server);
         using var req = new HttpRequestMessage(method, new Uri(baseUri, path.TrimStart('/')));
-        if (token is not null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (token is not null)
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            // Server token qatoriga HardwareId yozadi (v12 dan ustidan yangilangan telefon) — keyingi qayta bog'lash o'sha qatorga tushadi.
+            if (_hardwareId.Value is { } hardwareId) req.Headers.Add(Api.HardwareIdHeader, hardwareId);
+        }
         if (body is not null) req.Content = JsonContent.Create(body, body.GetType(), options: Api.Json);
 
         HttpResponseMessage res;

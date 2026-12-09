@@ -160,10 +160,30 @@ public sealed class FakeOylikApi(TimeProvider clock) : IOylikApi
         lock (_gate)
             if (SingleUseCodes && !_usedCodes.Add(request.Code))
                 throw new ApiException(HttpStatusCode.BadRequest, "400 Kod noto'g'ri yoki muddati o'tgan");
-        var deviceId = Guid.NewGuid();
         var token = Convert.ToHexString(Guid.NewGuid().ToByteArray());
-        lock (_gate) _tokens[token] = deviceId;
+        Guid deviceId;
+        lock (_gate)
+        {
+            // 0.3.5, server kabi — bitta telefon, bitta qator: eski token yoki HardwareId bo'yicha o'sha qurilma qayta bog'lanadi, eski tokeni bekor.
+            deviceId = request.PreviousToken is { } previous && _issued.TryGetValue(previous, out var byToken) ? byToken
+                : request.HardwareId is { } hw && _hardware.TryGetValue(hw, out var byHardware) ? byHardware
+                : Guid.NewGuid();
+            foreach (var old in _tokens.Where(t => t.Value == deviceId).Select(t => t.Key).ToList()) _tokens.Remove(old);
+            if (request.HardwareId is { } id) _hardware[id] = deviceId;
+            _tokens[token] = deviceId;
+            _issued[token] = deviceId;
+        }
         return new PairDeviceResponse(deviceId, token, request.InstallationId ?? DemoInstallationId);
+    }
+
+    /// <summary>Berilgan hamma tokenlar (uzilganlari ham) va HardwareId → qurilma: qayta bog'lashda o'sha qator.</summary>
+    private readonly Dictionary<string, Guid> _issued = [];
+    private readonly Dictionary<string, Guid> _hardware = [];
+
+    /// <summary>Token hozir faolmi (testlar: qayta bog'langach eski token bekor).</summary>
+    public bool IsActiveToken(string token)
+    {
+        lock (_gate) return _tokens.ContainsKey(token);
     }
 
     public async Task<IReadOnlyList<EmployeeDto>> GetEmployeesAsync(ApiSession s, DateTimeOffset? updatedSince, CancellationToken ct = default)

@@ -95,7 +95,7 @@ public sealed class HardwareIdTests : IAsyncLifetime
 
         (await pairing.PairAsync(Global, FakeOylikApi.DemoInstallationId, "482913", "Qorovul-1", syncNow: false)).Should().BeNull();
 
-        using var body = JsonDocument.Parse(wire.Bodies.Should().ContainSingle().Subject);
+        using var body = JsonDocument.Parse(wire.Requests.Should().ContainSingle().Subject.Body);
         body.RootElement.GetProperty("hardwareId").GetString().Should().Be(Expected);
         body.RootElement.GetRawText().Should().NotContainEquivalentOf(Raw);
     }
@@ -115,7 +115,8 @@ public sealed class HardwareIdTests : IAsyncLifetime
         (await new PairingService(reinstalled.Store, _server, tokens, sync, phone)
             .PairAsync(Global, FakeOylikApi.DemoInstallationId, "531642", "Qorovul-1", syncNow: false)).Should().BeNull();
 
-        _server.PairRequests.Should().HaveCount(3).And.OnlyContain(r => r.HardwareId == Expected);
+        _server.PairRequests.Should().HaveCount(3).And.OnlyContain(r => r.HardwareId == Expected)
+            .And.OnlyContain(r => r.PreviousToken == null, "uzish tokenni o'chiradi, qayta o'rnatishda token yo'q — server HardwareId bo'yicha topadi");
     }
 
     [Theory]
@@ -158,18 +159,141 @@ public sealed class HardwareIdTests : IAsyncLifetime
         JsonSerializer.Serialize(await Store.GetSettingsAsync()).Should().NotContainEquivalentOf(Raw);
     }
 
-    /// <summary>Server o'rnida: so'rov tanasini yozib, PairDevice javobini qaytaradi.</summary>
+    // ---------- Eski token (PreviousToken) ----------
+
+    private async Task<string> PairedTokenAsync(IDeviceIdSource? phone)
+    {
+        (await PairAsync(phone)).Should().BeNull();
+        return (await _tokens.GetAsync())!;
+    }
+
+    /// <summary>Qo'lda (InstallationId'siz) bog'lash — telefon allaqachon bog'langan bo'lsa ham so'rov ketadi (token saqlangan holat).</summary>
+    private Task<string?> PairManualAsync(IDeviceIdSource? phone, string server = Global, string code = "627085") =>
+        Pairing(phone).PairAsync(server, null, code, "Qorovul-1", syncNow: false);
+
+    [Fact]
+    public async Task Stored_token_goes_out_as_previous_token_and_is_replaced()
+    {
+        var phone = new Phone(() => Raw);
+        var old = await PairedTokenAsync(phone);
+        var device = (await Store.GetSettingsAsync()).DeviceId;
+
+        (await PairManualAsync(phone)).Should().BeNull();
+
+        _server.PairRequests.Should().HaveCount(2);
+        _server.PairRequests[0].PreviousToken.Should().BeNull("birinchi bog'lash — telefonda token yo'q");
+        _server.PairRequests[1].PreviousToken.Should().Be(old);
+        _server.PairRequests[1].HardwareId.Should().Be(Expected);
+        var fresh = await _tokens.GetAsync();
+        fresh.Should().NotBeNullOrEmpty().And.NotBe(old, "yangi token eskisining o'rniga saqlanadi");
+        _server.IsActiveToken(old).Should().BeFalse();
+        (await Store.GetSettingsAsync()).DeviceId.Should().Be(device, "bitta telefon — bitta qator");
+    }
+
+    [Theory]
+    [InlineData("boshqa server")]
+    [InlineData("boshqa o'rnatma")]
+    public async Task Stored_token_is_not_sent_to_another_server_or_installation(string target)
+    {
+        var phone = new Phone(() => Raw);
+        await PairedTokenAsync(phone);
+
+        var err = target == "boshqa server"
+            ? await PairManualAsync(phone, "https://boshqa.example.uz")
+            : await Pairing(phone).PairAsync(Global, Guid.NewGuid(), "627085", "Qorovul-1", syncNow: false);
+
+        err.Should().BeNull();
+        _server.PairRequests.Should().HaveCount(2).And.OnlyContain(r => r.PreviousToken == null, "token — egalik isboti, begona manzilga ketmaydi");
+    }
+
+    [Fact]
+    public async Task Tokens_and_raw_id_never_reach_logs_or_error_messages()
+    {
+        var phone = new Phone(() => Raw);
+        var log = new List<string>();
+        var errors = new List<string>();
+        var previous = Diag.Sink;
+        Diag.Sink = m => { lock (log) log.Add(m); };
+        string old, fresh;
+        try
+        {
+            old = await PairedTokenAsync(phone);
+            foreach (var code in new[] { "429429", "409409", "000000" })
+                errors.Add((await PairManualAsync(phone, code: code)).Should().NotBeNull().And.Subject!);
+            (await PairManualAsync(phone)).Should().BeNull();
+            fresh = (await _tokens.GetAsync())!;
+        }
+        finally
+        {
+            Diag.Sink = previous;
+        }
+
+        _server.PairRequests.Skip(1).Should().OnlyContain(r => r.PreviousToken == old, "xato urinishlarda ham eski token ketgan — tekshiruv ma'noli");
+        string[] secrets = [old, fresh, Raw];
+        lock (log)
+        {
+            log.Should().Contain(l => l.Contains("eski token bor"));
+            log.Concat(errors).Should().NotContain(l => secrets.Any(s => l.Contains(s, StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
+    // ---------- Sarlavha: har Bearer so'rovda ----------
+
+    private static readonly int BearerEndpoints =
+        typeof(IOylikApi).GetMethods().Count(m => m.GetParameters().Any(p => p.ParameterType == typeof(ApiSession)));
+
+    private static async Task<List<Sent>> CallEveryEndpointAsync(IDeviceIdSource? phone)
+    {
+        var wire = new CapturingHandler();
+        IOylikApi api = new HttpOylikApi(new HttpClient(wire), phone);
+        var session = new ApiSession(Global, "bearer-token");
+        await api.HealthAsync(Global);
+        await api.PairAsync(Global, new PairDeviceRequest(null, "482913", "Qorovul-1", Expected));
+        await api.GetEmployeesAsync(session, null);
+        await api.PostEventsAsync(session, []);
+        await api.VoidEventAsync(session, Guid.NewGuid(), new VoidEventRequest("xato bosildi"));
+        await api.GetEventsAsync(session, 0, 10);
+        wire.Requests.Count(r => r.Bearer).Should().Be(BearerEndpoints, "IOylikApi'ning har Bearer endpointi chaqirildi");
+        return wire.Requests;
+    }
+
+    [Fact]
+    public async Task Every_bearer_request_carries_the_hardware_id_header_others_do_not()
+    {
+        var sent = await CallEveryEndpointAsync(new Phone(() => Raw));
+
+        sent.Where(r => r.Bearer).Should().OnlyContain(r => r.HardwareIds.SequenceEqual(new[] { Expected }));
+        sent.Where(r => !r.Bearer).Should().HaveCount(2).And.OnlyContain(r => r.HardwareIds.Length == 0, "health va pair — tokensiz");
+        sent.Should().OnlyContain(r => !r.Text.Contains(Raw, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("manba yo'q")]
+    [InlineData("null")]
+    public async Task Without_an_id_no_header_is_sent(string kind)
+    {
+        var sent = await CallEveryEndpointAsync(kind == "null" ? new Phone(() => null) : null);
+        sent.Should().OnlyContain(r => r.HardwareIds.Length == 0);
+    }
+
+    /// <param name="Text">Sarlavhalar + tana (xom qiymat qidirish uchun).</param>
+    private sealed record Sent(string Path, bool Bearer, string[] HardwareIds, string Body, string Text);
+
+    /// <summary>Server o'rnida: so'rovni yozib oladi, endpoint shakliga mos bo'sh javob qaytaradi.</summary>
     private sealed class CapturingHandler : HttpMessageHandler
     {
-        public List<string> Bodies { get; } = [];
+        public List<Sent> Requests { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            Bodies.Add(await request.Content!.ReadAsStringAsync(ct));
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = JsonContent.Create(new PairDeviceResponse(Guid.NewGuid(), "t", FakeOylikApi.DemoInstallationId), options: Api.Json),
-            };
+            var path = request.RequestUri!.AbsolutePath;
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+            var ids = request.Headers.TryGetValues(Api.HardwareIdHeader, out var values) ? values.ToArray() : [];
+            Requests.Add(new Sent(path, request.Headers.Authorization is not null, ids, body, request.Headers + body));
+            object reply = path == Api.Routes.PairDevice ? new PairDeviceResponse(Guid.NewGuid(), "t", FakeOylikApi.DemoInstallationId)
+                : path == Api.Routes.Employees ? Array.Empty<EmployeeDto>()
+                : new { };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(reply, reply.GetType(), options: Api.Json) };
         }
     }
 }
