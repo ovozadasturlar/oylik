@@ -121,11 +121,13 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    kaliti va terminal paroli qayta kiritiladi.
    - Sozlamalar → **Server**: manzil + agent ulanish kodi → ulandi (yangi agentda terminal yo'q — eski o'rnatma tekshiruvi
      ishlamaydi, to'siqsiz ulanadi).
-   - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** (N). Oyna boshi («Davom et» bosilgan vaqt − N kun)
-     HECH KIM ICHKARIDA BO'LMAGAN paytga tushsin — joriy oyning 1-sanasidan oldingi eng yaqin dam olish kuni (mijoz o'sha kuni
-     ishlamagani eski bazadagi kunlik tanishlardan tekshiriladi). Sabab: tugma holatisiz tarixiy tanishlarda server birinchi
-     tanishni Keldi deb oladi — oyna smena o'rtasidan boshlansa birinchi dam olish kunigacha juftlar teskari bo'ladi. Oldingi oy
-     dumi o'sha oyga tushadi (joriy oy hisobiga ta'sir qilmaydi); chegara 30 kun. So'ng terminal qo'shiladi: manzil,
+   - Sozlamalar → **Terminal**: avval **«Dastlabki import: oxirgi necha kun»** (N) — foydalanuvchi qarori: o'tishgacha bo'lgan
+     joriy oy tanishlari kerak bo'lmasa N = 1; kerak bo'lsa — joriy oyning 1-sanasidan bugungacha kunlar + 1 (chegara 30). Oyna
+     boshi mahalliy yarim tunga tekislanadi (yangi agent). XAVF: avtomatik rejimda (tugmasiz) tarixiy tanishlarning turini server
+     tanlaydi — xodimning oynadagi birinchi tanishi Keldi deb olinadi; xodim o'sha yarim tunda ichkarida bo'lgan bo'lsa (tungi
+     smena, kech ketish) uning juftlari birinchi uzun tanaffusgacha teskari. Mijozda yakshanba va tunda ham tanish bor — oynani
+     «bo'sh» paytga qo'yib bo'lmaydi; nazorat — 2-bo'lim qabulidagi xodimma-xodim ko'rik va Davomatda qo'lda tuzatish. Oldingi oy
+     dumi o'sha oyga tushadi (joriy oy hisobiga ta'sir qilmaydi). So'ng terminal qo'shiladi: manzil,
      login, parol (foydalanuvchi teradi). Saqlashda agent terminalga ulanib seriyasini oladi — terminal javob bermasa saqlanmaydi
      («Terminal javob bermadi»): 0-bo'lim 5-banddagi TCP tekshiruvi shu kompyuterdan.
    - Agent «Bu o'rnatmada xodim yo'q … «Davom et» bosilguncha boshlanmaydi» deb kutadi — shu paytgacha terminalga xodim va yuz
@@ -163,8 +165,9 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
 - Davomat: bir nechta xodimda joriy oyning 1-sanasidan beri tanishlar bor — eski serverda yo'q bo'lgan kunlarda ham (ular faqat
   terminaldan qayta o'qiladi); undan oldingi oy tanishlari joriy oy hisobiga kirmaydi.
 - Yangi tanish (terminal oldida) 1 daqiqa ichida Davomatda; telefon «Keldi» — ham.
-- Har xodimning joriy oydagi birinchi voqeasi — ertalabki Keldi, juftlar 12 soatdan qisqa (teskari juftlar — 14 soatlik «tungi
-  smena» — dastlabki oyna boshi smena o'rtasiga tushgan: to'xtash, `oylik` ga).
+- N > 1 bo'lsa: HAR xodim bo'yicha (Davomat, oy ko'rinishi) birinchi voqea — Keldi, juftlar odatdagi smena uzunligida; teskari
+  juftlar (ketish Keldi, ertasi kelish Ketdi — uzun «tungi smena») — o'sha xodimning birinchi kunlari Davomatda qo'lda tuzatiladi
+  (buxgalter, foydalanuvchi tasdig'i bilan); ko'p xodimda bo'lsa — to'xtash, `oylik` ga.
 - Terminal holatida xato yo'q (LastError bo'sh).
 
 ## 3. Qaytarish
