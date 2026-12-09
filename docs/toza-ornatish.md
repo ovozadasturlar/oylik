@@ -138,7 +138,10 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    Terminalda qo'lda o'chirilmaydi (dastur orqali — auditda).
 9. **[ekran] Okladlar** — buxgalter: birinchi marta xodim kartasida qo'lda yoki Excel importi bilan; importda ko'rib chiqish oynasidagi
    **«yangi yaratiladi: N»** 0 bo'lishi kerak (0 emas — ism yozilishi terminaldagidan farq qilmoqda: to'xtash, import qilinmaydi).
-   Joriy oy ochiladi.
+   Joriy oy ochiladi. Birinchi import — FAQAT JORIY oy fayli, «oy sifatida» (R9: karta ham yoziladi). O'tgan oy fayli birinchi
+   bo'lsa karta 0/0 qoladi va keyin joriy qatorda bitta maydon tahriri ikkinchisini kartadagi 0 ga almashtiradi (0.3.6 da tuzatiladi);
+   «Faqat xodimlar» rejimi ham ishlatilmaydi. Dastur EKSPORT qilgan faylni qayta import qilinmaydi (avans ustuni jami avans —
+   «Excel'dan» avansi shishadi, «JAMI» qatori xodim bo'ladi; 0.3.6) — import faqat mijozning o'z manba fayli.
 10. **[SSH, so'ng ekran] Boshqa desktoplar:** 4-qadamdagi kabi zaxira, `server.json` nomini o'zgartirish, eski exe va
     yorliqlarni almashtirish → «Mavjud o'rnatmaga ulanish» → ulanish kodi.
 11. **[ekran, telefon] Telefonlar** (APK v14, ustidan yangilash): Sozlamalar → Telefonlar → «QR ko'rsatish» → telefonda qayta bog'lash. Bitta telefon
