@@ -105,7 +105,9 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
    `--home` MAJBURIY (berilmasa papka o'rnatayotgan foydalanuvchi profilidan yoki desktopning `OYLIK_HOME` idan olinadi).
    Qayta o'rnatish kerak bo'lsa — avval `--uninstall-service`. SSH sessiyasi xizmat bilan gaplasha olmaydi (pipe faqat interaktiv
    foydalanuvchiga) — sozlash faqat ekranda. Tray qulfi butun kompyuter uchun bitta: boshqa sessiyada ochiq tray bo'lsa, konsolda
-   ikonka chiqmaydi — shuning uchun `query user`.
+   ikonka chiqmaydi — shuning uchun `query user`. Agentni faqat papka ruxsati berilgan hisob (`$user`) boshqaradi; noutbukda
+   boshqa Windows hisobi ham ishlatilsa, Admin unga ham ruxsat beradi: `icacls $agentHome /grant "<hisob>:(OI)(CI)M"` (aks holda
+   o'sha hisobning trayi agent papkasini o'qiy olmaydi; xizmat ishlayveradi).
    [ekran] Konsoldagi foydalanuvchi qayta kiradi (yoki yorliqni ochadi) → tray ikonka; serverga ulanmagan agentda «Sozlamalar → Server»
    o'zi ochiladi. Tekshiruv [SSH]:
    `Get-Process Oylik.Agent -IncludeUserName` — 2 jarayon: SYSTEM (xizmat) va konsol foydalanuvchisi (tray). Eski agent papkasi

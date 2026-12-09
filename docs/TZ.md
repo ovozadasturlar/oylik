@@ -192,13 +192,13 @@ Oylik.sln
 - **A7.** `Hours = Minutes ÷ 60` (2 xona); `DayEquivalent = Hours ÷ HoursPerDay` (8).
 - **A8.** Oy xulosasi (xodim bo'yicha): `AttendedDays` = kamida bitta tugallangan juftligi bor kunlar soni; `TotalHours = Σ Hours`; `DayEquivalent = TotalHours ÷ 8`.
 - **A9.** Oylik jadvalida Kun katagi yonida maslahat: `Davomat: 22 kun · 171 s`. **[Ko'chirish]** tugmasi `AttendedDays` ni `DaysWorked` ga yozadi (faqat ochiq oyda, audit bilan). **Avtomatik yozilmaydi.**
-- **A10.** Takror bosish himoyasi: bir xodim uchun bir xil turdagi voqea 2 daqiqa ichida ikkinchi marta → telefon qabul qilmaydi (`Allaqachon belgilangan: 08:02`).
+- **A10.** Takror bosish himoyasi: bir xodim uchun bir xil turdagi voqea 2 daqiqa ichida ikkinchi marta → telefon qabul qilmaydi (`Allaqachon belgilangan: 08:02`). Terminal tanishi, turi server tomonidan tanlanadigan bo'lsa (avtomatik rejim, tugmasiz), xodimning oxirgi voqeasidan (har qanday tur va manba) 2 daqiqa ichida — o'tkazib yuboriladi: aks holda takror tanish Keldi'ni Ketdi'ga aylantirardi (0.3.5). Kirish/Chiqish rejimi va bosilgan tugma — yuqoridagidek.
 - **A11.** Qo'lda tuzatish (desktop): voqea qo'shish (sana, vaqt, tur, izoh) yoki bekor qilish (sabab majburiy). Audit.
 - **A12.** Soat farqi: onlayn jo'natilganda `ReceivedAt − OccurredAt > 10 daqiqa` → ogohlantirish belgisi, rad etilmaydi.
 
 ### 4.3 Ish jadvali va soatbay hisob (2.2-bosqich)
 
-Har xodimda **hisob usuli** (`PayMode`): `Daily` — kunbay (4.1, Kun qo'lda; hozirgi xulq o'zgarmaydi) yoki `Schedule` — jadval bo'yicha (soatbay, quyidagi qoidalar). Usul ochiq oyda o'zgartiriladi (R9 kabi: karta + ochiq oy qatori), yopiq oyda o'zgarmaydi.
+Har xodimda **hisob usuli** (`PayMode`): `Daily` — kunbay (4.1, Kun qo'lda; hozirgi xulq o'zgarmaydi) yoki `Schedule` — jadval bo'yicha (soatbay, quyidagi qoidalar). Usul ochiq oyda o'zgartiriladi (R9 kabi, 0.3.5: karta + joriy va keyingi ochiq oylar qatorlari; joriy oydan oldingi oylar — qayta ochilgan bo'lsa ham — o'zgarmaydi), yopiq oyda o'zgarmaydi.
 
 - **H1. Jadval shabloni** (`WorkSchedule`): `Name`, `Kind` = `Weekly` (hafta kunlari tanlanadi: Du…Ya) yoki `Cycle` (`WorkDays` ish / `OffDays` dam, takrorlanadi: 1/1 — kun ora, 2/2, …); `StartTime` (mahalliy), `Duration` (00:30–24:00), `BreakMinutes` (to'lanmaydigan tanaffus, default 0). Namunalar: `Kunduzgi 08:00–17:00, Du–Sh`; `12 soat 08:00–20:00`; `Sutkalik 08:00–08:00, kun ora` (Cycle 1/1, 24:00).
 - **H2. Xodimga biriktirish:** `ScheduleId`, `CycleAnchor` (Cycle uchun: birinchi ish kuni sanasi). Kunlik istisno (`ScheduleOverride`: sana → `Off` yoki boshqa vaqt/davomiylik) — almashuv, bayram. Audit.

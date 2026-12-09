@@ -47,7 +47,7 @@ server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/inst
 | GET | `/api/v2/periods/{id}/advances?employeeId=` · POST `{employeeId, date, amount, note}` · DELETE `/api/v2/advances/{id}` | Buxgalter | avanslar (5.3) |
 | GET | `/api/v2/periods/{id}/sheet` → `PaySheetDto` | Admin, Buxgalter, Rahbar | vedomost/hisob varaqasi ma'lumoti (5.11) — PDF desktopda yasaladi |
 | GET | `/api/v2/periods/{id}/export` → `ExportDto` | Admin, Buxgalter, Rahbar | Excel eksport ma'lumoti (5.8) — fayl desktopda |
-| POST | `/api/v2/import` `{year, month, rows[], employeesOnly}` → `ImportResponse` | Buxgalter | Excel import (5.7) — fayl desktopda o'qiladi (Client/Excel), tuzilma serverga; `employeesOnly` — faqat xodimlar |
+| POST | `/api/v2/import` `{year, month, rows[], employeesOnly}` → `ImportResponse` | Buxgalter | Excel import (5.7) — fayl desktopda o'qiladi (Client/Excel), tuzilma serverga; `employeesOnly` — faqat xodimlar. 0.3.5: xodim ism bo'yicha `NameMatch` kaliti bilan bog'lanadi (kirill↔lotin, apostrof turlari, so'z tartibi; q/k, x/h, o'/u — boshqa ism); bitta kalitga ikki xodim — bog'lanmaydi va yaratilmaydi (ogohlantirish); oklad/kunlik — TZ R9 (o'tgan oy fayli kartaga tegmaydi) |
 
 ## 4. Xodimlar, tarmoqlar, jadvallar, sozlamalar
 
@@ -67,12 +67,12 @@ server `admin` hisobini ro'yxatdan o'tish kaliti bilan yaratadi (`POST /api/inst
 |---|---|---|---|
 | GET | `/api/v2/attendance?year=&month=&employeeId=` → `AttendanceMonthDto` | hamma | kunlar jadvali (A1–A8 natijasi serverda), kun tafsiloti uchun voqealar, manba nomi (eshik), belgilar |
 | GET | `/api/v2/attendance/today` → `TodayDto` | hamma | Bugun paneli (Ichkarida/Ketdi/Kechikmoqda/Kelmagan, H12) |
-| GET | `/api/v2/attendance/pending` | Buxgalter | Tasdiqlash kerak (OpenNoOut/OrphanOut) |
-| POST | `/api/v2/attendance/events` `{employeeId, type, occurredAt, note}` | Buxgalter | qo'lda voqea (A11, audit) |
+| GET | `/api/v2/attendance/pending` | Buxgalter | Tasdiqlash kerak (OpenNoOut/OrphanOut); 0.3.5: `windowStart`/`windowEnd`, `suggestedAt` oraliq ichida |
+| POST | `/api/v2/attendance/events` `{employeeId, type, occurredAt, note, id, resolvesEventId}` | Buxgalter | qo'lda voqea (A11, audit); `resolvesEventId` — Tasdiqlash ro'yxatidan (0.3.5) |
 | POST | `/api/v2/attendance/events/{id}/void` `{reason}` | Buxgalter | bekor qilish (A11) |
 | GET | `/api/v2/audit?from=&to=&employeeId=&after=` | Admin, Buxgalter | 5.9 |
 
-Telefon (v1; 0.3.5 — pair'ga ixtiyoriy `hardwareId`): `POST /api/devices/pair`, `GET /api/employees`, `POST /api/attendance/events`, `…/void`,
+Telefon (v1; 0.3.5 — pair'ga ixtiyoriy `hardwareId`, `previousToken`; har so'rovda `X-Oylik-Hardware-Id`): `POST /api/devices/pair`, `GET /api/employees`, `POST /api/attendance/events`, `…/void`,
 `GET /api/attendance/events?sinceSeq`. Telefon tokeni v2 ning birorta yo'liga kirolmaydi (test).
 
 ## 6. Terminallar va agent (Bosqich 8, `docs/reja-agent-kopterminal.md`)
@@ -144,13 +144,26 @@ Shartnoma (Contracts) o'zgarishlari — hammasi ixtiyoriy oxirgi parametr (eski 
   MachineGuid + Windows foydalanuvchi SID, agent — MachineGuid; xom qiymat yuborilmaydi). JOIN shu o'rnatmadagi shu turdagi faol
   kalitlarni bekor qiladi: `MachineId` teng, yoki eski (identifikatorsiz) kalitning nomi teng (katta-kichik harfga qaramay). Boshqa
   o'rnatmalarga tegilmaydi; audit `ApiKey · Replaced`, hub ulanishi uziladi; JOIN'dan keyin `Devices` turtkisi.
-- **Telefon qayta bog'lanishi dublikatsiz (0.3.5):** `PairDeviceRequest.HardwareId` — telefon identifikatorining xeshi (32 hex,
-  ANDROID_ID'dan; xom qiymat yuborilmaydi; APK v13+). Bog'lash shu o'rnatmadagi shu `HardwareId`li faol telefonni uzadi («Uzish» bilan
-  bir xil — token 401); nom bo'yicha moslanmaydi, `null` — hech narsa uzilmaydi; audit `Device · Replaced`; merge'da saqlanadi.
+- **Bitta telefon — bitta qator (0.3.5; foydalanuvchi qarori 2026-12-09):** `PairDeviceRequest.HardwareId` — telefon
+  identifikatorining xeshi (32 hex, ANDROID_ID'dan; xom qiymat yuborilmaydi). Shu o'rnatmada shu `HardwareId`li qator (faol yoki
+  uzilgan) bo'lsa yangisi yaratilmaydi — o'sha qator qayta bog'lanadi: yangi token (eskisi 401), yangi nom, `PairedAt` = bog'langan
+  vaqt, faol; `Device.Id` o'zgarmaydi (voqealar manbasi uzluksiz); audit `Device · Rebound`. Bunday qator bo'lmasa — `previousToken`
+  (telefonda qolgan eski token, egalik isboti) shu o'rnatmadagi qatorga mos kelsa o'sha qator qayta bog'lanadi va identifikatorsiz
+  bo'lsa `HardwareId` yoziladi. Telefon har Bearer so'rovida `X-Oylik-Hardware-Id` yuboradi (APK v14+): token qatorida identifikator
+  yo'q bo'lsa (v12 dan ustidan yangilangan) — yoziladi, shu o'rnatmada boshqa qatorda shu qiymat bo'lsa — o'zgartirilmaydi. Nom bo'yicha
+  hech qachon moslanmaydi; terminal qatorlari qayta bog'lanmaydi; merge'da `HardwareId` saqlanadi. Eski `Device · Replaced` yozuvlari
+  (0.3.5 oraliq build'lari) tarixda qoladi. `POST /api/devices/{id}/deactivate` — audit `Device · Deactivated` (faqat faoldan uzilganda).
+- **Tasdiqlash ro'yxati oralig'i (0.3.5; foydalanuvchi qarori 2026-12-09):** `PendingEventDto.WindowStart`/`WindowEnd` — qo'shiladigan
+  voqea vaqti oralig'i (butun daqiqa, chegaralar kiradi): ochiq Keldi uchun Ketdi — Keldi'dan keyin, xodimning keyingi voqeasidan va
+  juftlik chegarasidan (A2 16 s; jadvallida H14) oldin; yetim Ketdi uchun Keldi — oldingi voqeadan va chegaradan keyin, Ketdi'dan oldin.
+  Oraliq bo'sh — ikkalasi `null` (faqat bekor qilish). `SuggestedAt` — har doim oraliq ichida (smena oxiri/boshi, bo'lmasa 18:00/08:00),
+  sig'masa `null`. `CreateManualEventRequest.ResolvesEventId` bilan server idempotentlik kalitidan keyin tekshiradi: hal bo'lgan —
+  `409 ALREADY_RESOLVED`; oraliqdan tashqari yoki tur mos emas — `400 OUTSIDE_WINDOW`. A1–A12 qoidalari o'zgarmagan.
 - **Terminal qatorlari (0.3.5):** `DeviceDto.IsTerminal` — agent terminali yoki ko'chirishdagi «Terminal (ko'chirilgan)»; desktop
   «Telefonlar»da ko'rsatmaydi. `POST /api/devices/{id}/deactivate` terminal qatoriga — 409 (agent sozlamalarida boshqariladi).
 - **Desktop kaliti yolg'iz yozmaydi:** `LegacyDesktopSync` sukut `false`. Desktop kaliti bilan chaqiriladigan pairing-codes, join-codes,
-  devices (ro'yxat/uzish), yuz PUT, terminal buyruqlari — v2 sessiya + rol (Admin yoki Buxgalter) talab qiladi.
+  devices (ro'yxat/uzish), yuz PUT, terminal buyruqlari — v2 sessiya + rol (Admin yoki Buxgalter) talab qiladi. 0.3.5: kompyuter va
+  agent ulanish kodi (join-codes) — faqat Admin (Buxgalter — `403 NO_PERMISSION`); telefon kodi va qurilmalar — Admin yoki Buxgalter.
 - **import-legacy:** fayl `Settings.InstallationId` ≠ so'rov o'rnatmasi → `409 INSTALLATION_MISMATCH`
   (`?allowInstallationMismatch=true` — ongli ravishda; desktop sukut «Yo'q» bilan so'raydi; ogohlantirish yoziladi). Yozuvdan keyin,
   **commit'dan oldin** shu tranzaksiyada bazadan qayta o'qib solishtiriladi: javobdagi `Tables`/`Sums` — bazadan, `Expected` — fayldan

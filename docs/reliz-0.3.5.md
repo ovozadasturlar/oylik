@@ -6,7 +6,7 @@ Server, desktop, agent va APK (v14) yangilanadi. Eski ma'lumotsiz o'tish (manba 
 
 | Xususiyat | Qism | Hujjat |
 |---|---|---|
-| Telefon shu telefondan qayta bog'lansa (qayta o'rnatish ham) eski qatori uziladi: `HardwareId` — ANDROID_ID xeshi; faqat shu o'rnatmada, nom bo'yicha emas; audit `Device · Replaced`; merge'da saqlanadi | Contracts, Server, Mobile (v13) | api-v2 |
+| Bitta telefon — bitta qator: shu telefondan qayta bog'lash (qayta o'rnatish ham) yangi qator ochmaydi — o'sha qator yangi token va nom bilan qayta faollashadi (voqealar manbasi o'sha); topish — telefon identifikatori (ANDROID_ID xeshi) yoki telefonda qolgan eski token; nom bo'yicha emas; v14 eski telefon qatoriga identifikatorini o'zi yozadi; audit `Device · Rebound` | Contracts, Server, Mobile (v13) | api-v2 |
 | «Kompyuterlar»: faqat faol kalitlar; bekor qilinganlar — yig'ilgan «Bekor qilinganlar · N». «Telefonlar»: faqat faol; uzilganlar — «Uzilganlar · N» | Desktop | — |
 | Terminal qatorlari (agent terminali, «Terminal (ko'chirilgan)») «Telefonlar»da ko'rinmaydi va u yerdan uzilmaydi (409); Davomat manba nomi o'zgarmaydi | Contracts, Server, Desktop | api-v2 |
 | Chap menyuda belgilar qaytdi — v1 dagi aynan o'sha belgilar (Bugun — eshik), chizig'i band matni rangida (faol/yorug'/qorong'i) | Desktop | — |
@@ -19,8 +19,13 @@ Server, desktop, agent va APK (v14) yangilanadi. Eski ma'lumotsiz o'tish (manba 
 | Ism solishtirish (birlashtirish tekshiruvi): harf, bo'shliq, apostrof turlari, o'zbek kirill↔lotin, «ye/e» va «iy/i» imlo farqi, so'z tartibi farq qilmaydi; q/k, x/h, o'/u — boshqa ism | Core, Server | — |
 | O'chirilgan xodimning tabel raqami qayta berilmaydi (avtomatik, qo'lda — 409, Excel importi ham), terminal tanishi unga ham, boshqa xodimga ham tushmaydi; agent uni terminaldan yuzi bilan o'chira oladi | Server | — |
 | Excel oyini qayta import qilish avansni ikkilantirmaydi: qatordagi «Excel'dan» avansi fayldagi summaga yangilanadi (0 — o'chadi, audit), qo'lda kiritilgan avansga tegilmaydi; avvalgi importlar qoldirgan takrorlar bittaga yig'iladi | Core, Server | — |
-| TZ R9 o'zgardi: oklad/kunlik o'zgarishi faqat joriy kalendar oydan boshlab — kartada o'zgarsa joriy va keyingi ochiq oylar, o'tgan oy qatorida o'zgarsa faqat o'sha qator (kod — keyingi satr) | TZ | TZ R9 |
+| TZ R9 o'zgardi: oklad/kunlik o'zgarishi faqat joriy kalendar oydan boshlab — kartada o'zgarsa joriy va keyingi ochiq oylar, o'tgan oy qatorida o'zgarsa faqat o'sha qator | TZ | TZ R9 |
+| Oklad/kunlik (R9) va hisob usuli o'zgarishi faqat joriy oydan: kartada — karta va joriy hamda keyingi ochiq oylar; o'tgan oy qatorida — faqat o'sha qator; joriy oydan oldingi qayta ochilgan oy o'zgarmaydi; Excel oy importi — qatordagi tahrir kabi (o'tgan oy fayli kartaga tegmaydi); oy — o'rnatma zonasidagi sana | Core, Server, Desktop | TZ R9, PayMode |
+| Excel importi xodimni ism kaliti bilan topadi (terminaldan lotin, Excel'da kirill — bitta xodim; so'z tartibi, apostrof farqsiz; q/k, x/h, o'/u — boshqa odam); bitta kalitga ikki xodim — bog'lanmaydi va yaratilmaydi, ogohlantirish | Server, Desktop | api-v2 |
+| Avtomatik rejimdagi terminalda 2 daqiqa ichidagi ikkinchi yuz tanishi «Ketdi» bo'lib qolmaydi — o'tkaziladi (xodimning oxirgi voqeasi qaysi turda va manbadan bo'lsa ham) | Core, Server | TZ A10 |
+| Kompyuter va agent ulanish kodini faqat Admin yaratadi (Buxgalter — 403, tushunarli matn); telefon kodi — Admin yoki Buxgalter | Server, Desktop | api-v2 |
+| Server buyrug'i `admin revoke-keys` (`--dry-run` bilan): o'rnatmaning barcha kalitlari, telefonlari, sessiyalari va ochiq kodlari bekor qilinadi (audit, chiqishda faqat sonlar); `admin list` — faol telefonlar soni va agent oxirgi ko'rinishi | Server | server-postgres, toza-ornatish |
 
-Yangilashdan keyin: v12 va eski APK identifikator yubormaydi — ularning eski qatorlari o'zi almashmaydi (bir marta qo'lda «Uzish»);
-v13 bilan qayta bog'langan telefon keyin dublikat yaratmaydi. Telefon zavod sozlamalariga qaytarilsa identifikator o'zgaradi — eski
-qator qo'lda uziladi. 0.3.4 tarkibi — `docs/reliz-0.3.4.md`. Mijozga 0.3.5 o'rnatiladi.
+Yangilashdan keyin: telefon v14 ga ustidan yangilansa birinchi so'rovdayoq identifikatorini o'z qatoriga yozadi — keyingi qayta
+bog'lash shu qatorni yangilaydi (qo'lda «Uzish» kerak emas). Telefon zavod sozlamalariga qaytarilsa identifikator o'zgaradi va
+eski token ham yo'qoladi — yangi qator ochiladi, eskisi qo'lda uziladi. 0.3.4 tarkibi — `docs/reliz-0.3.4.md`. Mijozga 0.3.5 o'rnatiladi.
