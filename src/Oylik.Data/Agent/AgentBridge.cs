@@ -53,6 +53,9 @@ public sealed record AgentBridgeOptions
     /// <summary>Terminal soati bilan farq shundan oshsa — holatda ogohlantirish (reja §2.7; tuzatish keyinroq).</summary>
     public TimeSpan ClockDriftWarning { get; init; } = TimeSpan.FromMinutes(2);
 
+    /// <summary>0.3.5: mahalliy vaqt zonasi — dastlabki import oynasi kun boshidan (<see cref="AgentBridge"/>); null — Windows zonasi. Testlar uchun.</summary>
+    public TimeZoneInfo? LocalZone { get; init; }
+
     public string AgentName { get; init; } = Environment.MachineName;
     public string AgentVersion { get; init; } = typeof(AgentBridge).Assembly.GetName().Version?.ToString(3) ?? "0";
 }
@@ -810,7 +813,7 @@ public sealed class AgentBridge(
             else
             {
                 var days = store.Config.InitialLookBackDays;
-                var lookBack = initial && days > 0 ? TimeSpan.FromDays(days) : _options.EventsLookBack;
+                var lookBack = initial && days > 0 ? InitialLookBack(now, days) : _options.EventsLookBack;
                 if (!initial)
                     lookBack = CatchUpLookBack(terminal, rt, cursorRow, now, lookBack);
                 var recent = await client.FetchFaceEventsAsync(now - lookBack, now.AddMinutes(1), 0, ct);
@@ -839,7 +842,7 @@ public sealed class AgentBridge(
                     if (initial)
                     {
                         rt.InitialImported = true;
-                        _log($"Terminaldan dastlabki import ({terminal.Name}): {added} tanish ({lookBack.TotalDays:0} kun)");
+                        _log($"Terminaldan dastlabki import ({terminal.Name}): {added} tanish ({days} kun)");
                     }
                     else if (added > 0)
                         _log($"Terminaldan {added} yangi tanish ({terminal.Name})");
@@ -889,6 +892,18 @@ public sealed class AgentBridge(
         rt.GapNoticeUntil = now + _options.GapNoticeDuration;
         _log($"Terminal ({terminal.Name}): {rt.GapNotice} (terminaldan {_options.EventsMaxLookBack.TotalDays:0} kunlik tanishlar o'qiladi)");
         return _options.EventsMaxLookBack;
+    }
+
+    /// <summary>
+    /// 0.3.5 (Fable ko'rigi 2): dastlabki import oynasi — <paramref name="days"/> kun oldingi MAHALLIY yarim tundan (o'sha soatdan emas).
+    /// Tarixiy tanishlarda tugma holati yo'q — server kunning birinchi tanishini Keldi deb oladi; oyna smena o'rtasidan boshlansa o'sha
+    /// kunning juftlari teskari bo'lardi.
+    /// </summary>
+    private TimeSpan InitialLookBack(DateTimeOffset now, int days)
+    {
+        var zone = _options.LocalZone ?? TimeZoneInfo.Local;
+        var day = TimeZoneInfo.ConvertTime(now, zone).Date.AddDays(-days);
+        return now - new DateTimeOffset(day, zone.GetUtcOffset(day));
     }
 
     /// <summary>Terminal holati (server, LastError): ulanish xatosi, G6-lite to'qnashuvi va W uzilish yozuvi (muddati o'tmagan) — birga, qisqa.</summary>

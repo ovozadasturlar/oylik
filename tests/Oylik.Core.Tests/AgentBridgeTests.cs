@@ -59,7 +59,11 @@ public sealed class AgentBridgeTests : IAsyncLifetime
 
     private FakeTerminal TerminalFor(string url) => _terminals.GetValueOrDefault(HikTerminalClient.NormalizeUrl(url)) ?? _terminal;
 
-    private AgentBridge Bridge(AgentBridgeOptions? options = null, List<string>? log = null) => new(_store, _clock, options,
+    /// <summary>Testlar mashina zonasiga bog'liq bo'lmasin — <see cref="At(int, int)"/> kabi +05:00.</summary>
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.CreateCustomTimeZone("Test +05", TimeSpan.FromHours(5), "Test +05", "Test +05");
+
+    private AgentBridge Bridge(AgentBridgeOptions? options = null, List<string>? log = null) => new(_store, _clock,
+        (options ?? new AgentBridgeOptions()) with { LocalZone = options?.LocalZone ?? Zone },
         serverFactory: _ => _server,
         terminalFactory: (url, pass) => new HikTerminalClient(url, "admin", pass, new HttpClient(TerminalFor(url))),
         discover: (_, _, _) => Task.FromResult<string?>(null),
@@ -410,7 +414,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         tick.Import!.Added.Should().Be(1, "avval 3d — xodim importi");
         tick.EventsAdded.Should().Be(5, "30 kunlik tarix, noma'lum tabel voqeasi ham (import o'tgan)");
         tick.EventsSent.Should().Be(5);
-        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(AgentConfig.DefaultInitialLookBackDays));
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(new DateTimeOffset(2026, 9, 9, 0, 0, 0, TimeSpan.FromHours(5)), "30 kun oldingi yarim tundan");
         (await Cursor()).Should().Be(5);
         log.Should().Contain("Terminaldan dastlabki import (Terminal 1): 5 tanish (30 kun)");
         _server.Taps.Select(t => t.EmployeeNo).Should().Equal("1", "1", "7", "1", "1");
@@ -806,7 +810,7 @@ public sealed class AgentBridgeTests : IAsyncLifetime
         _clock.Now = At(18);
 
         await bridge.TickAsync();
-        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(3), "agent.json dagi 3 kun");
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(new DateTimeOffset(2026, 10, 6, 0, 0, 0, TimeSpan.FromHours(5)), "agent.json dagi 3 kun — yarim tundan");
     }
 
     [Fact]
@@ -862,8 +866,32 @@ public sealed class AgentBridgeTests : IAsyncLifetime
 
         var tick = await bridge.TickAsync();
         tick.EventsAdded.Should().Be(1);
-        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(_clock.Now - TimeSpan.FromDays(7), "faqat 7 kun");
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(new DateTimeOffset(2026, 10, 2, 0, 0, 0, TimeSpan.FromHours(5)), "faqat 7 kun — yarim tundan");
         log.Should().Contain("Terminaldan dastlabki import (Terminal 1): 1 tanish (7 kun)");
+    }
+
+    /// <summary>
+    /// 0.3.5 (Fable ko'rigi 2): dastlabki import oynasi N kun oldingi MAHALLIY yarim tundan — o'sha kunning ertalabki Keldi'si ham olinadi
+    /// (oyna «hozir − N kun» soatidan boshlansa birinchi tanish kechki Ketdi bo'lib, server uni Keldi deb olardi — juftlar teskari).
+    /// Zona — Windows'niki (bu yerda +05:00); UTC yarim tuni (05:00) emas.
+    /// </summary>
+    [Fact]
+    public async Task Initial_import_starts_at_local_midnight_n_days_ago()
+    {
+        await _store.SaveConfigAsync(c => c.WithInitialLookBackDays(3));
+        using var bridge = Bridge();
+        _clock.Now = At(18);
+        _terminal.FilterByTime = true;
+        _terminal.Events.Add((1, "1", At(23, 59).AddDays(-4), null)); // oynadan oldin
+        _terminal.Events.Add((2, "1", At(0, 1).AddDays(-3), null));   // 3 kun oldin, tun (UTC bo'yicha hali oldingi kun)
+        _terminal.Events.Add((3, "1", At(8).AddDays(-3), null));      // 3 kun oldin, ertalab — «o'sha soat» (18:00) oynasida yo'q edi
+        _terminal.Events.Add((4, "1", At(19).AddDays(-3), null));
+        _terminal.Events.Add((5, "1", At(8), null));
+
+        var tick = await bridge.TickAsync();
+        _terminal.EventQueriesFrom.Should().ContainSingle().Which.Should().Be(new DateTimeOffset(2026, 10, 6, 0, 0, 0, TimeSpan.FromHours(5)));
+        tick.EventsAdded.Should().Be(4, "yarim tundan keyingi hammasi, oldingisi yo'q");
+        _server.Taps.Select(t => t.OccurredAt).Should().Equal(At(0, 1).AddDays(-3), At(8).AddDays(-3), At(19).AddDays(-3), At(8));
     }
 
     [Fact]
