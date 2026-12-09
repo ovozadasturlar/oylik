@@ -2,7 +2,7 @@
 
 0.3.4 dan keyingi foydalanuvchi sinovida «Kompyuterlar»da bir xil nomli to'rt qator (2 faol + 2 bekor qilingan) va «Telefonlar»da ikki
 faol «Qorovul-1» chalkashtirdi. **Server migratsiyasi bor:** `DeviceHardwareId` (`Devices.HardwareId`, nullable, faqat ustun qo'shiladi).
-Server, desktop va APK (v13) yangilanadi; agent o'zgarmagan.
+Server, desktop, agent va APK (v14) yangilanadi. Eski ma'lumotsiz o'tish (manba — terminal) — `docs/toza-ornatish.md`.
 
 | Xususiyat | Qism | Hujjat |
 |---|---|---|
@@ -12,6 +12,10 @@ Server, desktop va APK (v13) yangilanadi; agent o'zgarmagan.
 | Chap menyuda belgilar qaytdi — v1 dagi aynan o'sha belgilar (Bugun — eshik), chizig'i band matni rangida (faol/yorug'/qorong'i) | Desktop | — |
 | Telefonni «Uzish» auditga yoziladi (`Device · Deactivated` — kim, kompyuter, IP; faqat faoldan uzilganda, takror bosish yozuv bermaydi). Audit sahifasida telefon va kompyuter kaliti voqealari 3 tilda tushunarli ibora (avval xom nom, kalit bekor qilinishi esa noto'g'ri «Seans yopildi») | Server, Desktop | — |
 | Davomat «Tasdiqlash kerak»: har juftsiz voqea uchun qo'shish oralig'i (juftlash chegarasi bilan bir xil) va oraliq ichidagi taklif (smena boshi/oxiri yoki 08:00/18:00); oraliqdan tashqari vaqt yozilmaydi, hal bo'lgan voqeani qayta bosish yangi voqea qo'shmaydi — Keldi→Ketdi→Keldi aylanishi yo'q. A1–A12 o'zgarmagan | Contracts, Core, Server, Desktop | api-v2 |
+| Agent uzoq to'xtasa yoki terminal tarmoqdan uzilsa oradagi tanishlar yo'qolmaydi: o'qish oynasi oxirgi muvaffaqiyatli o'qishdan beri (+1 soat, 35 kungacha); undan uzoq bo'lsa terminal holatida «N kun uzilish — <sana> dan oldingi tanishlar o'qilmadi» (7 kun) | Agent | agent |
+| Agent: `agent.json` avvaldan bo'lsa ham eski agent bazasidagi o'qish joyi (kursor) va yo'q terminal paroli ko'chadi — terminal tarixi qayta yuborilmaydi; terminal ro'yxatdan o'chirilib qayta qo'shilsa (o'sha qurilma) davom etadi | Agent | agent |
+| Ism solishtirish (birlashtirish tekshiruvi): harf, bo'shliq, apostrof turlari, o'zbek kirill↔lotin, «ye/e» va «iy/i» imlo farqi, so'z tartibi farq qilmaydi; q/k, x/h, o'/u — boshqa ism | Core, Server | — |
+| TZ R9 o'zgardi: oklad/kunlik o'zgarishi faqat joriy kalendar oydan boshlab — kartada o'zgarsa joriy va keyingi ochiq oylar, o'tgan oy qatorida o'zgarsa faqat o'sha qator (kod — keyingi satr) | TZ | TZ R9 |
 
 Yangilashdan keyin: v12 va eski APK identifikator yubormaydi — ularning eski qatorlari o'zi almashmaydi (bir marta qo'lda «Uzish»);
 v13 bilan qayta bog'langan telefon keyin dublikat yaratmaydi. Telefon zavod sozlamalariga qaytarilsa identifikator o'zgaradi — eski

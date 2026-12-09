@@ -1,5 +1,7 @@
 # O'tkazish yo'riqnomasi — lokal `oylik.db` dan server-markaziy Oylik'ga (B4, versiya 0.3.5)
 
+> **Eski ma'lumot ko'chirilmasa** (eski ma'lumot sinov, manba — terminal) — bu hujjat emas, `docs/toza-ornatish.md`.
+
 Mijoz nomi, IP, parol va kalitlar bu hujjatga yozilmaydi (misollar `192.0.2.x`, `example`). Bajaruvchi — mijoz tomonidagi sessiya;
 `oy` — tekshiruv. Maxfiy qiymatlar (ro'yxat kaliti, admin paroli) faqat ekranda/foydalanuvchida — buyruq tarixiga, faylga, chatga
 yozilmaydi (pastdagi buyruqlar ularni `Read-Host` bilan so'raydi).
@@ -16,7 +18,7 @@ o'z kalitlari bilan ishlashda davom etadi.
 | `Oylik.exe` | har desktop kompyuter |
 | `Oylik.Agent.exe` | agent kompyuteri (terminallar tarmog'ida) |
 | `Oylik.LegacyExport.exe` | eski `oylik.db` turgan kompyuter (bir marta) |
-| APK `OylikQorovul-1.0-v13.apk` (0.3.5: qayta bog'lash dublikatsiz; eski APK ham ishlayveradi) | qorovul telefonlari (ustidan yangilash — imzo o'sha) |
+| APK `OylikQorovul-1.0-v14.apk` (0.3.5: bitta telefon — bitta qator, qayta bog'lash o'sha qatorni yangilaydi; eski APK ham ishlayveradi) | qorovul telefonlari (ustidan yangilash — imzo o'sha) |
 
 > **B4 tekshiruvidan keyin (2026-12-07).** Quyidagi tartib tuzatishlarga tayangan: server CLI (`admin …`, texnik xizmat rejimi,
 > `merge-installation`), import tekshiruvi bazadan, agentni kursor saqlab qayta ulash. Ular tayyor va mustaqil qayta tekshirilmaguncha
