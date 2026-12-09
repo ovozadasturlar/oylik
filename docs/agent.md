@@ -189,7 +189,8 @@ ko'rsatadi; `docs/agent.schema.json` bilan bir xil, agent o'zi yozib qo'yadi) va
   (`clockDriftSec`). `"autoClockFix": true` — agent o'zi terminalga o'z (server bilan sinxron) vaqtini yozadi, kuniga bir marta (log
   «Terminal soati tuzatildi»). Qo'lda: Sozlamalar → Terminal amallari → «Soatni tuzatish» (natija oynada va jurnalda).
 - **Dastlabki import (`initialLookBackDays`, 0–30, standart 30).** Kursori yo'q terminal (yangi terminal yoki `agent.db` yangidan
-  yaratilgan) tarixidan necha kun orqaga o'qiladi; `0` — faqat hozirdan. `agent.json` da bo'lgani uchun baza yo'qolsa ham saqlanadi;
+  yaratilgan) tarixidan necha kun orqaga o'qiladi — 0.3.5: N kun oldingi sananing mahalliy 00:00 idan (o'sha soatdan emas: oyna smena
+  o'rtasidan boshlanib avtomatik rejimda juftlar teskari bo'lmasin); `0` — faqat hozirdan. `agent.json` da bo'lgani uchun baza yo'qolsa ham saqlanadi;
   o'zgarsa keyingi tick'dan. Oynada — Terminallar → «Dastlabki import: N kun». Eski agentning `agent.db` dagi qiymati birinchi
   ishga tushishda bir marta shu maydonga ko'chadi (0–30 ga qisilib).
 - **Xato faylda** (noma'lum rejim/maydon, takror seriya/nom/manzil, nom uzun, JSON sintaksisi) — fayl butunlay rad etiladi, agent
