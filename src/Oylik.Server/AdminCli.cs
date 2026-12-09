@@ -25,6 +25,8 @@ public static class AdminCli
           list                                              o'rnatmalar: Id, nom, xodim/voqea/oy soni, kalitlar
           reset-password --installation <id>                admin paroli (yo'q bo'lsa yaratiladi), admin sessiyalari yopiladi
           join-code --installation <id> --kind desktop|agent  bir martalik ulanish kodi (10 daqiqa)
+          revoke-keys --installation <id> [--dry-run]       o'rnatmaning barcha kalitlari (kompyuter, agent), telefonlari va sessiyalari
+                                                            bekor (toza o'rnatishda eski o'rnatma uchun; avval --dry-run — faqat sanaydi)
           maintenance [on|off]                              texnik xizmat rejimi (argumentsiz — holat)
           merge-installation --from <A> --to <B> [--events-since yyyy-MM-dd] [--dry-run] [--expect <iz>] [--allow-name-mismatch <tabel,…>]
                                                             ikkinchi o'rnatmani haqiqiysiga qo'shish (avval --dry-run)
@@ -42,6 +44,7 @@ public static class AdminCli
                 "list" => await ListAsync(db, output),
                 "reset-password" => await ResetPasswordAsync(Options(args), db, clock, output),
                 "join-code" => await JoinCodeAsync(Options(args), db, clock, output),
+                "revoke-keys" => await RevokeKeysAsync(args, db, clock, output),
                 "maintenance" => await MaintenanceAsync(args, db, clock, output),
                 "merge-installation" => await MergeAsync(args, db, clock, output, zone ?? PayrollWorkspace.ResolveZone(null)),
                 "period-diff" => await PeriodDiff.RunAsync(args, db, clock, zone ?? PayrollWorkspace.ResolveZone(null), output),
@@ -100,12 +103,19 @@ public static class AdminCli
             var periods = await db.Periods.CountAsync(p => EF.Property<Guid>(p, ServerDb.InstallationColumn) == i.Id);
             var users = await db.Users.CountAsync(u => u.InstallationId == i.Id);
             var keys = await db.ApiKeys.AsNoTracking().Where(k => k.InstallationId == i.Id)
-                .Select(k => new { k.Kind, Revoked = k.RevokedAt != null }).ToListAsync();
+                .Select(k => new { k.Kind, Revoked = k.RevokedAt != null, k.LastSeenAt }).ToListAsync();
             var active = keys.Where(k => !k.Revoked).ToList();
             var revoked = keys.Count - active.Count; // B4 (4b-A): bekor qilinganlar faollar qatoriga kirmaydi
+            var phones = await ActivePhonesAsync(db, i.Id);
+            // K: toza o'rnatish (docs/toza-ornatish.md 1-bo'lim) — eski agent to'xtaganini SQL'siz tasdiqlash: agent kalitlarining (bekor
+            // qilinganlari ham) eng so'nggi ko'rinishi, UTC, sekundgacha (kalit daqiqada bir marta yoziladi — ApiKeyAuth.TouchEvery)
+            var agentSeen = keys.Where(k => k.Kind == ClientKind.Agent && k.LastSeenAt is not null).Select(k => k.LastSeenAt!.Value)
+                .OrderByDescending(t => t.UtcTicks).Select(t => (DateTimeOffset?)t).FirstOrDefault();
             output.WriteLine($"{i.Id}  «{i.Name}»  yaratilgan {i.CreatedAt:yyyy-MM-dd}");
             output.WriteLine($"    xodim {staff} (v1 {v1}) · voqea {events} · oy {periods} · hisob {users} · kalitlar: desktop {active.Count(k => k.Kind == ClientKind.Desktop)}, agent {active.Count(k => k.Kind == ClientKind.Agent)}"
-                + (revoked > 0 ? $", bekor qilingan {revoked}" : ""));
+                + (revoked > 0 ? $", bekor qilingan {revoked}" : "")
+                + $" · telefon {phones.Count} · agent oxirgi ko'rinish "
+                + (agentSeen is { } seen ? seen.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + " UTC" : "yo'q"));
         }
         return Ok;
     }
@@ -210,6 +220,69 @@ public static class AdminCli
             output.WriteLine("Server o'zgarishni bir necha soniyada o'qiydi (qayta ishga tushirish shart emas).");
         return Ok;
     }
+
+    /// <summary>Faol telefonlar (terminal qatorlari — telefon emas, tokeni yo'q).</summary>
+    private static async Task<List<Device>> ActivePhonesAsync(ServerDb db, Guid installationId, bool track = false)
+    {
+        var query = db.Devices.Where(d => d.InstallationId == installationId && d.IsActive);
+        return (await (track ? query : query.AsNoTracking()).ToListAsync()).Where(d => !TerminalDevices.IsTerminal(d)).ToList();
+    }
+
+    /// <summary>
+    /// K (toza o'rnatish, docs/toza-ornatish.md 1-bo'lim 3-qadam): o'rnatmaning barcha faol kalitlari (kompyuter, agent) —
+    /// <see cref="ApiKeyAuth.RevokeAsync"/> (ularning sessiyalari ham), faol telefonlari — nofaol (qurilmani o'chirish bilan bir xil:
+    /// token 401, qator qoladi), qolgan ochiq sessiyalar yopiladi, ishlatilmagan ulanish/bog'lash kodlari tugaydi. Har kalit va telefon —
+    /// audit (ApiKey·Revoked / Device·Deactivated, izoh «cli»); bitta saqlash. Chiqish — faqat sonlar (ism, kalit yo'q). Boshqa o'rnatmaga
+    /// tegmaydi; takror ishga tushirish — hammasi 0. Hub ulanishlari bu jarayondan uzilmaydi (ular yozolmaydi — kalit 401).
+    /// </summary>
+    private static async Task<int> RevokeKeysAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output)
+    {
+        var dryRun = args.Skip(2).Contains("--dry-run");
+        var installation = await InstallationAsync(Options([.. args.Where((a, i) => i < 2 || a != "--dry-run")]), db);
+        var now = clock.GetUtcNow();
+        var keys = await db.ApiKeys.Where(k => k.InstallationId == installation.Id && k.RevokedAt == null).ToListAsync();
+        var phones = await ActivePhonesAsync(db, installation.Id, track: !dryRun);
+        var sessions = await db.Sessions.Where(s => s.InstallationId == installation.Id && s.RevokedAt == null).ToListAsync();
+        var joinCodes = await db.JoinCodes.Where(c => c.InstallationId == installation.Id && c.UsedAt == null && c.ExpiresAt > now).ToListAsync();
+        var pairingCodes = await db.PairingCodes.Where(c => c.InstallationId == installation.Id && c.UsedAt == null && c.ExpiresAt > now).ToListAsync();
+        var summary = $"kompyuter kaliti {keys.Count(k => k.Kind == ClientKind.Desktop)}, agent kaliti {keys.Count(k => k.Kind == ClientKind.Agent)}, " +
+                      $"telefon {phones.Count}, sessiya {sessions.Count}, ochiq kod {joinCodes.Count + pairingCodes.Count}";
+        if (dryRun)
+        {
+            output.WriteLine($"--dry-run: bekor qilinadi — {summary}. Hech narsa o'zgarmadi.");
+            return Ok;
+        }
+
+        foreach (var key in await ApiKeyAuth.RevokeAsync(db, keys.Select(k => k.Id).ToList(), now))
+            db.AuditLog.Add(CliAudit(installation.Id, now, "ApiKey", key.Id, "Revoked", $"{key.Name} ({key.Kind})"));
+        foreach (var phone in phones)
+        {
+            phone.IsActive = false;
+            db.AuditLog.Add(CliAudit(installation.Id, now, "Device", phone.Id, "Deactivated", phone.Name));
+        }
+        foreach (var session in sessions.Where(s => s.RevokedAt is null))
+            session.RevokedAt = now;
+        foreach (var code in joinCodes)
+            code.ExpiresAt = now;
+        foreach (var code in pairingCodes)
+            code.ExpiresAt = now;
+        await db.SaveChangesAsync();
+        output.WriteLine($"Bekor qilindi — {summary}.");
+        output.WriteLine("Eski agent jarayoni to'xtatilganini alohida tekshiring: kalitsiz ham terminal bilan ishlashda davom etadi.");
+        return Ok;
+    }
+
+    private static AuditRecord CliAudit(Guid installationId, DateTimeOffset now, string entity, Guid id, string field, string? value) => new()
+    {
+        InstallationId = installationId,
+        At = now,
+        Machine = Machine,
+        Entity = entity,
+        EntityId = id,
+        Field = field,
+        NewValue = value,
+        Comment = "cli",
+    };
 
     /// <summary>B4 (4b-C): <see cref="InstallationMerge"/> — chiqishda xodim ismi yo'q.</summary>
     private static Task<int> MergeAsync(string[] args, ServerDb db, TimeProvider clock, TextWriter output, TimeZoneInfo zone)

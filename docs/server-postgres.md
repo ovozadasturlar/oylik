@@ -191,13 +191,18 @@ ishlab turgan konteyner ichida (veb-server to'xtamaydi, migratsiya qayta qo'llan
 docker exec <konteyner> dotnet Oylik.Server.dll admin list
 docker exec <konteyner> dotnet Oylik.Server.dll admin reset-password --installation <o'rnatma Id>
 docker exec <konteyner> dotnet Oylik.Server.dll admin join-code --installation <o'rnatma Id> --kind desktop   # yoki agent
+docker exec <konteyner> dotnet Oylik.Server.dll admin revoke-keys --installation <o'rnatma Id> --dry-run         # 0.3.5
 ```
 
-- `list` — o'rnatmalar: Id, nom, yaratilgan sana, xodim/voqea/oy/hisob soni, kalitlar (desktop/agent). Xodim ismlari chiqmaydi.
+- `list` — o'rnatmalar: Id, nom, yaratilgan sana, xodim/voqea/oy/hisob soni, kalitlar (desktop/agent), 0.3.5: faol telefonlar soni va
+  agent kalitining oxirgi ko'rinishi (UTC). Xodim ismlari chiqmaydi.
 - `reset-password` — `admin` hisobi yo'q bo'lsa yaratadi, bor bo'lsa yangi parol beradi va faollashtiradi; admin sessiyalari
   yopiladi. Parol faqat konsolga chiqadi — foydalanuvchiga og'zaki/ekranda beriladi, hech qayerga yozilmaydi.
 - `join-code` — 6 xonali kod (10 daqiqa, bir martalik); tur (`desktop`/`agent`) kodga yoziladi, boshqa turdagi mashina u bilan
   ulana olmaydi (`JOIN_KIND_MISMATCH`).
+- `revoke-keys` (0.3.5) — o'rnatmaning barcha faol kalitlari (desktop, agent), telefon tokenlari, ochiq sessiyalari va ishlatilmagan
+  ulanish/bog'lash kodlari bekor qilinadi (audit `cli`; chiqishda faqat sonlar; boshqa o'rnatmaga tegilmaydi; noma'lum Id — xato
+  kodi). `--dry-run` — faqat sanaydi. Eski o'rnatmani yopish uchun (`docs/toza-ornatish.md`); o'rnatma o'chirilmaydi.
 - Noto'g'ri foydalanish — chiqish kodi 2 va yordam matni, hech narsa o'zgarmaydi.
 
 **Ro'yxatdan o'tish kaliti** (`OYLIK_REGISTRATION_KEY`) faqat YANGI o'rnatma yaratadi: mavjud o'rnatma Id'si bilan qayta
