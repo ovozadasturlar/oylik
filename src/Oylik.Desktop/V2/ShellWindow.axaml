@@ -81,7 +81,11 @@
             <DataTemplate x:DataType="v2:NavItem">
               <Button Classes="nav" Classes.active="{Binding IsActive}" HorizontalAlignment="Stretch"
                       Command="{Binding $parent[Window].((v2:ShellViewModel)DataContext).NavigateCommand}" CommandParameter="{Binding Page}">
-                <TextBlock Text="{Binding Title}" />
+                <!-- 0.3.5: belgi (v1 dagidek) — chiziq matn rangida: faol/hover/mavzu bilan birga o'zgaradi -->
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <Path x:Name="NavIcon" Classes="icon" Data="{Binding Icon}" Stroke="{Binding #NavText.Foreground}" />
+                  <TextBlock x:Name="NavText" Text="{Binding Title}" VerticalAlignment="Center" />
+                </StackPanel>
               </Button>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

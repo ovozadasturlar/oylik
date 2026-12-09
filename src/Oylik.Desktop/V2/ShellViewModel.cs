@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -65,6 +66,26 @@ public sealed partial class NavItem(V2Page page) : ObservableObject
     };
 
     public void RefreshTexts() => OnPropertyChanged(nameof(Title));
+
+    /// <summary>
+    /// 0.3.5: menyu belgisi — v1 qobig'idagi (Views/MainWindow) aynan o'sha chiziqli belgilar, 24×24 koordinatada (<c>Path.icon</c>:
+    /// 16 px, chiziq — band matni rangida). Bugun (qorovul) — eshik. Belgisi yo'q sahifa — bo'sh satr (test ushlaydi).
+    /// </summary>
+    public static string IconData(V2Page page) => page switch
+    {
+        V2Page.Payroll => "M3,4 H21 V20 H3 Z M3,10 H21 M9,4 V20",
+        V2Page.Employees => "M12,12 A4,4 0 1 0 12,4 A4,4 0 1 0 12,12 M4,21 C4,16 8,14 12,14 C16,14 20,16 20,21 Z",
+        V2Page.Attendance => "M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 M11,6 H13 V12 L16,14 L15,15.5 L11,13 Z",
+        V2Page.Periods => "M3,5 H21 V21 H3 Z M3,10 H21 M8,3 V7 M16,3 V7",
+        V2Page.Audit => "M4,5 H20 V7 H4 Z M4,11 H15 V13 H4 Z M4,17 H11 V19 H4 Z",
+        V2Page.Settings => "M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 M11,1 H13 V5 H11 Z M11,19 H13 V23 H11 Z M1,11 H5 V13 H1 Z M19,11 H23 V13 H19 Z",
+        V2Page.Today => "M6,21 V3 H18 V21 M3,21 H21 M14,12 H15",
+        _ => "",
+    };
+
+    private Geometry? _icon;
+
+    public Geometry? Icon => _icon ??= IconData(Page) is { Length: > 0 } data ? Geometry.Parse(data) : null;
 }
 
 /// <summary>B2.0: hali ko'chirilmagan bo'lim (keyingi bo'laklarda o'z ViewModel'i bilan almashtiriladi).</summary>

@@ -9,6 +9,7 @@ Server, desktop va APK (v13) yangilanadi; agent o'zgarmagan.
 | Telefon shu telefondan qayta bog'lansa (qayta o'rnatish ham) eski qatori uziladi: `HardwareId` — ANDROID_ID xeshi; faqat shu o'rnatmada, nom bo'yicha emas; audit `Device · Replaced`; merge'da saqlanadi | Contracts, Server, Mobile (v13) | api-v2 |
 | «Kompyuterlar»: faqat faol kalitlar; bekor qilinganlar — yig'ilgan «Bekor qilinganlar · N». «Telefonlar»: faqat faol; uzilganlar — «Uzilganlar · N» | Desktop | — |
 | Terminal qatorlari (agent terminali, «Terminal (ko'chirilgan)») «Telefonlar»da ko'rinmaydi va u yerdan uzilmaydi (409); Davomat manba nomi o'zgarmaydi | Contracts, Server, Desktop | api-v2 |
+| Chap menyuda belgilar qaytdi — v1 dagi aynan o'sha belgilar (Bugun — eshik), chizig'i band matni rangida (faol/yorug'/qorong'i) | Desktop | — |
 
 Yangilashdan keyin: v12 va eski APK identifikator yubormaydi — ularning eski qatorlari o'zi almashmaydi (bir marta qo'lda «Uzish»);
 v13 bilan qayta bog'langan telefon keyin dublikat yaratmaydi. Telefon zavod sozlamalariga qaytarilsa identifikator o'zgaradi — eski

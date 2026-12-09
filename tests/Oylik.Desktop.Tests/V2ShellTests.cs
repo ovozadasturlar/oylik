@@ -448,6 +448,7 @@ public sealed class V2ShellTests : IAsyncLifetime
 
         await SignInAsync(shell, "admin", _password);
         AssertNothingCut(window, "Workspace");
+        AssertMenuIcons(window, shell.Nav.Count);
 
         shell.ShowMissing("Connection refused (192.0.2.10:5000)");
         shell.RetryText = Strings.ServerRetryIn(30);
@@ -466,6 +467,53 @@ public sealed class V2ShellTests : IAsyncLifetime
             await update.StartAsync();
             AssertNothingCut(w, $"Update-{protocol}");
         }
+    }
+
+    /// <summary>0.3.5: har sahifa (qorovulning «Bugun»i ham) menyu belgisiga ega; v1 qobig'idagi belgilar aynan o'sha.</summary>
+    [AvaloniaFact]
+    public void Every_page_has_its_menu_icon()
+    {
+        var v1 = new Dictionary<V2Page, string>
+        {
+            [V2Page.Payroll] = "M3,4 H21 V20 H3 Z M3,10 H21 M9,4 V20",
+            [V2Page.Employees] = "M12,12 A4,4 0 1 0 12,4 A4,4 0 1 0 12,12 M4,21 C4,16 8,14 12,14 C16,14 20,16 20,21 Z",
+            [V2Page.Attendance] = "M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 M11,6 H13 V12 L16,14 L15,15.5 L11,13 Z",
+            [V2Page.Periods] = "M3,5 H21 V21 H3 Z M3,10 H21 M8,3 V7 M16,3 V7",
+            [V2Page.Audit] = "M4,5 H20 V7 H4 Z M4,11 H15 V13 H4 Z M4,17 H11 V19 H4 Z",
+            [V2Page.Settings] = "M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 M11,1 H13 V5 H11 Z M11,19 H13 V23 H11 Z M1,11 H5 V13 H1 Z M19,11 H23 V13 H19 Z",
+        };
+        foreach (var page in Enum.GetValues<V2Page>())
+        {
+            NavItem.IconData(page).Should().NotBeNullOrWhiteSpace($"{page}: belgisiz sahifa");
+            var bounds = new NavItem(page).Icon!.Bounds;
+            (bounds.Width > 0 && bounds.Height > 0 && bounds.Right <= 24 && bounds.Bottom <= 24).Should().BeTrue($"{page}: 24×24 belgi ({bounds})");
+            if (v1.TryGetValue(page, out var data))
+                NavItem.IconData(page).Should().Be(data, $"{page}: v1 belgisi aynan");
+        }
+        Enum.GetValues<V2Page>().Select(NavItem.IconData).Should().OnlyHaveUniqueItems();
+    }
+
+    /// <summary>
+    /// 0.3.5: menyuning har bandida belgi ko'rinadi — 16×16, matndan oldin, chizig'i matn rangida (faol band o'z rangida); belgi yo'q yoki
+    /// chiziqsiz (ko'rinmas) bo'lsa yiqiladi.
+    /// </summary>
+    private static void AssertMenuIcons(Window window, int count)
+    {
+        var buttons = window.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("nav") && b.IsEffectivelyVisible).ToList();
+        buttons.Should().HaveCount(count).And.HaveCountGreaterThan(1);
+        var strokes = new List<IBrush>();
+        foreach (var button in buttons)
+        {
+            var text = button.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "NavText");
+            var icon = button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single(p => p.Name == "NavIcon");
+            icon.IsEffectivelyVisible.Should().BeTrue(text.Text);
+            icon.Data.Should().NotBeNull(text.Text);
+            (icon.Bounds.Width, icon.Bounds.Height, icon.StrokeThickness > 0).Should().Be((16d, 16d, true), text.Text);
+            icon.Stroke.Should().NotBeNull(text.Text).And.BeSameAs(text.Foreground, $"«{text.Text}»: belgi matn rangida");
+            icon.TranslatePoint(default, button)!.Value.X.Should().BeLessThan(text.TranslatePoint(default, button)!.Value.X, "belgi matndan oldin");
+            strokes.Add(icon.Stroke!);
+        }
+        strokes.Distinct().Should().HaveCountGreaterThan(1, "faol bandning belgisi faol rangda");
     }
 
     private ShellWindow Show(ShellViewModel shell)
