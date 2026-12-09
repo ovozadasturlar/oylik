@@ -75,7 +75,7 @@ public static class Endpoints
             .RequireRegistrationLimits().WithAnonymousBodyLimit();
         app.MapPost("/api/installations/{id:guid}/pairing-codes", CreatePairingCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapPost(Api.Routes.PairDevice, PairDevice).WithAnonymousBodyLimit(); // B4 (N1): limit — handler ichida (CodeAttemptLimiter)
-        app.MapPost("/api/installations/{id:guid}/join-codes", CreateJoinCode).RequireCallerWithDesktopUser(CallerKind.Desktop);
+        app.MapPost("/api/installations/{id:guid}/join-codes", CreateJoinCode).RequireCallerWithDesktopUser(CallerKind.Desktop, AuthExtensions.JoinCodeIssuers);
         app.MapPost(Api.Routes.JoinInstallation, JoinInstallation).WithAnonymousBodyLimit();
         app.MapGet(Api.Routes.Devices, ListDevices).RequireCallerWithDesktopUser(CallerKind.Desktop);
         app.MapPost("/api/devices/{id:guid}/deactivate", DeactivateDevice).RequireCallerWithDesktopUser(CallerKind.Desktop);

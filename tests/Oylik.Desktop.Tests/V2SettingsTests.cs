@@ -73,6 +73,22 @@ public sealed class V2SettingsTests : IAsyncLifetime
 
     private async Task<SettingsDto> ServerSettingsAsync() => await _other.GetAsync<SettingsDto>(ApiV2.Routes.Settings);
 
+    /// <summary>A1: kompyuter va agent ulanish kodi — faqat Admin; Buxgalter sessiyasida server 403 → aniq matn, kod ko'rinmaydi.</summary>
+    [AvaloniaFact]
+    public async Task Join_codes_are_admin_only()
+    {
+        V2Permissions.CanOpen(UserRole.Buxgalter, V2Page.Settings).Should().BeFalse("Sozlamalar (kod tugmalari) Buxgalterga ochilmaydi");
+        var api = await ApiAsync("buxgalter", "1234-5678", "bux-pc-2");
+        var vm = new SettingsPageViewModel(api, () => _dialogs, server: api.Settings, selfUserId: api.Session!.User.Id, zone: Uz, clock: _server.Clock);
+        _pages.Add(vm);
+
+        await vm.CreateAgentJoinCodeCommand.ExecuteAsync(null);
+        (vm.HasJoinCode, vm.Error).Should().Be((false, Strings.JoinCodeAdminOnly));
+        vm.DismissErrorCommand.Execute(null);
+        await vm.CreateDesktopJoinCodeCommand.ExecuteAsync(null);
+        (vm.HasJoinCode, vm.Error).Should().Be((false, Strings.JoinCodeAdminOnly));
+    }
+
     /// <summary>B2.8: «Ulanish kodi» — agent o'z Sozlamalar modeli bilan shu kod orqali haqiqiy serverga JOIN qiladi.</summary>
     [AvaloniaFact]
     public async Task Join_code_lets_the_agent_join_this_installation()

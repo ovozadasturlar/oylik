@@ -385,6 +385,8 @@ public static partial class Strings
     public static string JoinCodeIsForAgent => L("Bu kod agent uchun — kompyuter uchun kod yarating.", "Этот код для агента — создайте код для компьютера.");
     public static string JoinCodeUsed => L("Bu kod allaqachon ishlatilgan — yangisini yarating.", "Этот код уже использован — создайте новый.");
     public static string JoinCodeExpired => L("Kod muddati o'tgan — yangisini yarating.", "Срок действия кода истёк — создайте новый.");
+    public static string JoinCodeAdminOnly => L("Kompyuter va agent uchun ulanish kodini faqat Admin yaratadi.",
+        "Код подключения для компьютера и агента создаёт только администратор.");
     public static string JoinTooManyAttempts => L("Urinishlar ko'p — bir daqiqadan keyin qayta urining.", "Слишком много попыток — повторите через минуту.");
 
     // ---------- Rollar va kirish (Bosqich 1) ----------

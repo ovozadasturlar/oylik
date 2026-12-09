@@ -638,15 +638,32 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private Task CreateDesktopJoinCodeAsync() => CreateJoinCodeAsync(ClientKind.Desktop);
 
-    private Task CreateJoinCodeAsync(ClientKind kind) => RunAsync(async () =>
+    /// <summary>A1 (0.3.5): kompyuter va agent kodi — faqat Admin; server 403 bersa (rol sessiya davomida o'zgargan) — aniq matn.</summary>
+    private async Task CreateJoinCodeAsync(ClientKind kind)
     {
         if (KeyApi is not { } api)
             return;
-        var res = await api.CreateJoinCodeAsync(kind);
-        JoinCodeValue = res.Code;
-        JoinCodeKindText = res.Kind == ClientKind.Agent ? Strings.JoinCodeForAgent : Strings.JoinCodeForDesktop;
-        JoinCodeUntil = Strings.JoinCodeValidUntil(TimeZoneInfo.ConvertTime(res.ExpiresAt, _zone));
-    });
+        try
+        {
+            var res = await api.CreateJoinCodeAsync(kind);
+            JoinCodeValue = res.Code;
+            JoinCodeKindText = res.Kind == ClientKind.Agent ? Strings.JoinCodeForAgent : Strings.JoinCodeForDesktop;
+            JoinCodeUntil = Strings.JoinCodeValidUntil(TimeZoneInfo.ConvertTime(res.ExpiresAt, _zone));
+            Error = null;
+        }
+        catch (NoPermissionException)
+        {
+            Error = Strings.JoinCodeAdminOnly;
+        }
+        catch (ServerUnavailableException)
+        {
+            // qobiq qatlami
+        }
+        catch (ApiException ex)
+        {
+            Error = V2Errors.Text(ex);
+        }
+    }
 
     [RelayCommand]
     private async Task CopyJoinCodeAsync()

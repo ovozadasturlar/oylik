@@ -129,9 +129,16 @@ public static class AuthExtensions
     public static TBuilder RequireCaller<TBuilder>(this TBuilder builder, CallerKind kind) where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter(new AuthFilter(kind));
 
-    /// <summary><see cref="RequireCaller{TBuilder}"/> + desktop kaliti bo'lsa v2 sessiya va <see cref="DeviceManagers"/> roli.</summary>
-    public static TBuilder RequireCallerWithDesktopUser<TBuilder>(this TBuilder builder, CallerKind kind) where TBuilder : IEndpointConventionBuilder =>
-        builder.AddEndpointFilter(new AuthFilter(kind)).AddEndpointFilter(new DesktopUserGate(DeviceManagers));
+    /// <summary>
+    /// A1 (0.3.5): kompyuter va agent ulanish kodi — faqat Admin (yangi kalit = o'rnatmaga to'liq kirish yoki terminal egasi). Telefon
+    /// bog'lash kodi va qurilmalar — <see cref="DeviceManagers"/>.
+    /// </summary>
+    public static readonly Contracts.V2.UserRole[] JoinCodeIssuers = [Contracts.V2.UserRole.Admin];
+
+    /// <summary><see cref="RequireCaller{TBuilder}"/> + desktop kaliti bo'lsa v2 sessiya va <paramref name="roles"/> (berilmasa <see cref="DeviceManagers"/>) roli.</summary>
+    public static TBuilder RequireCallerWithDesktopUser<TBuilder>(this TBuilder builder, CallerKind kind, Contracts.V2.UserRole[]? roles = null)
+        where TBuilder : IEndpointConventionBuilder =>
+        builder.AddEndpointFilter(new AuthFilter(kind)).AddEndpointFilter(new DesktopUserGate(roles ?? DeviceManagers));
 }
 
 /// <summary>
