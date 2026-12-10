@@ -146,7 +146,9 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
 8. **[ekran] Ortiqcha yozuvlarni o'chirish** (0-bo'lim 3-banddagi raqamlar, foydalanuvchining shu paytdagi tasdig'i bilan): desktop →
    Xodimlar → o'chirish. Agent ularni terminaldan (yuzi bo'lsa — yuzi bilan) o'chiradi; boshqa foydalanuvchilarga tegmaydi.
    Terminalda qo'lda o'chirilmaydi (dastur orqali — auditda).
-9. **[ekran] Okladlar** — buxgalter: birinchi marta xodim kartasida qo'lda yoki Excel importi bilan; importda ko'rib chiqish oynasidagi
+9. **[ekran] Okladlar** — buxgalter: birinchi marta xodim kartasida qo'lda yoki Excel importi bilan. Qo'lda — FAQAT kartada (Xodimlar),
+   oy qatorida emas: terminaldan kelgan xodim kartasi 0/0, qatorda bitta maydon tahriri ikkinchisini kartadagi 0 ga qaytaradi (0.3.6);
+   karta o'zgarishi joriy va keyingi ochiq oylarga tushadi (R9). Excel ishlatilmasa qolgan qismi o'tkaziladi. Importda ko'rib chiqish oynasidagi
    **«yangi yaratiladi: N»** 0 bo'lishi kerak (0 emas — ism yozilishi terminaldagidan farq qilmoqda: to'xtash, import qilinmaydi).
    Joriy oy ochiladi. Birinchi import — FAQAT JORIY oy fayli, «oy sifatida» (R9: karta ham yoziladi). O'tgan oy fayli birinchi
    bo'lsa karta 0/0 qoladi va keyin joriy qatorda bitta maydon tahriri ikkinchisini kartadagi 0 ga almashtiradi (0.3.6 da tuzatiladi);
