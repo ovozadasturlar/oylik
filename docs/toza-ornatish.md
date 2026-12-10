@@ -126,7 +126,10 @@ Bajaruvchi har qadamda ko'rsatilgan: **[SSH]** — masofadan buyruq (mijoz tomon
      1-sanasigacha kunlar: oyna boshi = bugungi sana − N kun, mahalliy 00:00 (misol: 10.12 da N = 9 → 1-dekabr 00:00 dan; 11.12 da
      N = 10; chegara 30). XAVF: avtomatik rejimda (tugmasiz) tarixiy tanishlarning turini server
      tanlaydi — xodimning oynadagi birinchi tanishi Keldi deb olinadi; xodim o'sha yarim tunda ichkarida bo'lgan bo'lsa (tungi
-     smena, kech ketish) uning juftlari birinchi uzun tanaffusgacha teskari. Mijozda yakshanba va tunda ham tanish bor — oynani
+     smena, kech ketish) uning juftlari birinchi uzun tanaffusgacha teskari. N = 0 da ham shu: tarix olinmaydi (xodimlar baribir
+     terminaldan olinadi, kursor terminaldagi oxirgi voqeaga), lekin O'RNATISH PAYTIDA ichkarida bo'lgan xodimning keyingi tanishi
+     (ketishi) Keldi bo'ladi — N = 1 da kunduzgilar uchun bu yo'q (kechagi kun holatni beradi). Tugma rejimida ikkalasida ham xavf
+     yo'q. Mijozda yakshanba va tunda ham tanish bor — oynani
      «bo'sh» paytga qo'yib bo'lmaydi; nazorat — 2-bo'lim qabulidagi xodimma-xodim ko'rik va Davomatda qo'lda tuzatish. Oldingi oy
      dumi o'sha oyga tushadi (joriy oy hisobiga ta'sir qilmaydi). So'ng terminal qo'shiladi: manzil,
      login, parol (foydalanuvchi teradi). Saqlashda agent terminalga ulanib seriyasini oladi — terminal javob bermasa saqlanmaydi
